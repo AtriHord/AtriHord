@@ -479,7 +479,8 @@ class Service:
     forbidden_dirs: folders the cache must never be in (the app dir, /data2)."""
 
     def __init__(self, queue_path, settings_fn, resolve_fn, worker_fn, favourite_fn=None,
-                 forbidden_dirs=(), clock=time.time, pinned_fn=None, turn_fn=None):
+                 forbidden_dirs=(), clock=time.time, pinned_fn=None, turn_fn=None,
+                 gpu_off_fn=None, worker_holds_fn=None):
         self.last_backfill = None
         self.last_pin_scan = None
         # pinned_fn(root, path) -> the file is in a permanent folder: converted like a favourite
@@ -487,6 +488,11 @@ class Service:
         self.pinned_fn = pinned_fn
         # turn_fn(root, path) -> degrees clockwise the file is filmed on its side (0 = upright)
         self.turn_fn = turn_fn
+        # gpu_off_fn() -> why no conversion may use a GPU now, or None (gpu_control.py): the queue is
+        # kept and grows, nothing is started. worker_holds_fn() -> False for a worker that does not
+        # know that setting and would go on converting: its job is put on hold from here.
+        self.gpu_off_fn = gpu_off_fn or (lambda: None)
+        self.worker_holds_fn = worker_holds_fn or (lambda: True)
         self.settings_fn, self.resolve_fn = settings_fn, resolve_fn
         self.favourite_fn = favourite_fn or (lambda root, path: False)
         self.forbidden = [os.path.realpath(d) for d in forbidden_dirs]
@@ -1037,6 +1043,9 @@ class Service:
             return self._done("idle")
         if now < self.down_until:
             return self._done("backoff")
+        gpu_off = self.gpu_off_fn()
+        if gpu_off:
+            return self._done(self._step_gpu_off(gpu_off, cfg, idx, now))
         try:
             self.last_status = self.worker.status()
             self.fail_count, self.worker_error = 0, None
@@ -1051,6 +1060,18 @@ class Service:
             self.queue.save()
             log("worker: %s (retry in %ds)" % (exc, self.down_until - now))
             return self._done("worker down")
+
+    def _step_gpu_off(self, why, cfg, idx, now):
+        """No GPU for 3D: nothing is sent. What the worker finished is still collected, and a worker
+        that does not know the setting has its running job held (it keeps the finished chunks;
+        _start_next resumes it)."""
+        try:
+            for wk, items in list(self.queue.active_groups().items()):
+                if self._poll(wk, items, cfg, idx, now) == "running" and not self.worker_holds_fn():
+                    self.worker.call("/v1/stereo/jobs/%s/hold" % wk, "POST", timeout=30)
+        except (WorkerDown, WorkerRefused) as exc:
+            log("GPU off, worker not asked: %s" % exc)
+        return "waiting: " + why
 
     def _done(self, what):
         self.last_step = what
@@ -1556,7 +1577,7 @@ class Service:
         out = {"key": key, "lane": it.get("lane"), "attempts": it.get("attempts", 0)}
         if st == "queued":
             pos = self.queue.position(key)
-            return dict(out, state="queued", position=pos, ahead=(pos or 1) - 1,
+            return dict(out, state="queued", gpu_off=self.gpu_off_fn(), position=pos, ahead=(pos or 1) - 1,
                         retry_in_s=max(0, round(float(it.get("not_before") or 0) - self.clock())) or None,
                         error=it.get("error"))
         if st == "failed":
@@ -1580,7 +1601,7 @@ class Service:
         cache = {"dir": self.cache_dir()[0], "problem": self.problem, "max_gb": cap,
                  "entries": len(idx.entries) if idx else 0,
                  "gb": round(idx.total_bytes() / 1024 ** 3, 2) if idx else 0.0}
-        return {"enabled": bool(cfg.get("enabled", True)), "items": items, "cache": cache,
+        return {"enabled": bool(cfg.get("enabled", True)), "gpu_off": self.gpu_off_fn(), "items": items, "cache": cache,
                 "worker": {"error": self.worker_error, "status": self.last_status,
                            "retry_in_s": max(0, round(self.down_until - self.clock()))},
                 "last_step": self.last_step, "backfill": self.last_backfill}

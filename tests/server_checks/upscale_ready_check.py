@@ -48,6 +48,7 @@ def load(name):
 
 
 load("app")
+ns["GPU"] = ns["gpu_control"].Control(lambda: {}, None, None)                # on, everything automatic
 load("media_upscale")
 created = time.time() - 120
 ns["get_authenticated_user"] = lambda: {"username": "alice", "role": "admin"}

@@ -37,6 +37,7 @@ import urllib.error
 import urllib.request
 import uuid
 
+import gpu_control
 import media_ai
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -168,6 +169,8 @@ def load_config(base_dir):
             cfg.update(json.load(fh))
     except (OSError, ValueError):
         pass
+    # Empty in the settings page = the address of the environment, as in server.py.
+    cfg["worker"] = cfg.get("worker") or os.environ.get("MEDIA_VISION_WORKER") or "http://127.0.0.1:8410"
     return cfg
 
 
@@ -261,8 +264,42 @@ class WindowClosed(Exception):
     """The worker is outside its processing window. Not an error."""
 
 
+class GpuOff(WindowClosed):
+    """The GPU setting, or a missing card, keeps this pass off the GPU. The other passes of the
+    rotation may still run: each has its own choice (gpu_control.py)."""
+
+
+GPU_POLL_S = 15         # how often a waiting indexer looks whether the GPU setting changed
+
+
+def gpu_task(tasks):
+    """Which of gpu_control.TASKS a pass is."""
+    return "genre" if str(tasks).strip() == "genre" else "index"
+
+
+def check_gpu(tasks):
+    """Raises GpuOff when the setting keeps this pass off the GPU. Read before every batch, so a
+    switch thrown in the middle of a sweep holds even when the worker does not know the setting."""
+    why = gpu_control.file_refusal(os.path.join(BASE_DIR, "config.json"), gpu_task(tasks))
+    if why:
+        raise GpuOff(json.dumps({"error": why}))
+
+
+def closed(exc):
+    """The exception for a worker's 503: GpuOff when its GPU setting (or a missing card) is why."""
+    text = exc.read().decode("utf-8", "replace")
+    try:
+        detail = json.loads(text)
+    except ValueError:
+        detail = {}
+    if isinstance(detail, dict) and detail.get("gpu"):
+        return GpuOff(json.dumps({"error": str(detail.get("error") or "no GPU")[:300]}))
+    return WindowClosed(text[:200])
+
+
 def post_batch(cfg, items, urgent=False):
     """items: [(label, bytes)]. Returns the worker's per-file results."""
+    check_gpu(cfg["tasks"])
     boundary = uuid.uuid4().hex
     parts = []
     for label, blob in items:
@@ -272,7 +309,7 @@ def post_batch(cfg, items, urgent=False):
             + ('Content-Disposition: form-data; name="file"; filename="%s"\r\n'
                % label.replace('"', "_")).encode()
             + ("Content-Type: %s\r\n\r\n" % ctype).encode() + blob + b"\r\n")
-    for key, value in (("tasks", cfg["tasks"]), ("urgent", "1" if urgent else "0")):
+    for key, value in (("tasks", cfg["tasks"]), ("urgent", "1" if urgent else "0"), ("gpu_task", "index")):
         parts.append(b"--" + boundary.encode() + b"\r\n"
                      + ('Content-Disposition: form-data; name="%s"\r\n\r\n%s\r\n'
                         % (key, value)).encode())
@@ -288,7 +325,7 @@ def post_batch(cfg, items, urgent=False):
             return json.load(r)
     except urllib.error.HTTPError as exc:
         if exc.code == 503:
-            raise WindowClosed(exc.read().decode("utf-8", "replace")[:200])
+            raise closed(exc)
         raise
 
 
@@ -914,6 +951,7 @@ def decode_audio(path):
 
 def post_audio(cfg, pcm, urgent=False):
     """The worker's answer for one track, or None when it cannot use it."""
+    check_gpu("genre")
     url = cfg["worker"].rstrip("/") + "/v1/audio" + ("?urgent=1" if urgent else "")
     req = urllib.request.Request(url, data=pcm, method="POST")
     req.add_header("Content-Type", "application/octet-stream")
@@ -924,7 +962,7 @@ def post_audio(cfg, pcm, urgent=False):
             return json.load(r)
     except urllib.error.HTTPError as exc:
         if exc.code == 503:
-            raise WindowClosed(exc.read().decode("utf-8", "replace")[:200])
+            raise closed(exc)
         if exc.code == 422:                 # too short to analyse: a result, not an outage
             return None
         raise
@@ -1022,6 +1060,18 @@ def resolve_roots(base_dir, wanted):
     return roots
 
 
+def wait_closed(seconds, pipeline):
+    """Sleeps until the worker is worth asking again - less when the GPU setting changes
+    meanwhile, so switching it on again does not take ten minutes to show."""
+    path = os.path.join(BASE_DIR, "config.json")
+
+    def setting():
+        return [gpu_control.file_refusal(path, gpu_task(t)) for t in pipeline]
+    before, until = setting(), time.time() + seconds
+    while time.time() < until and setting() == before:
+        time.sleep(max(0.0, min(GPU_POLL_S, until - time.time())))
+
+
 def main():
     ap = argparse.ArgumentParser(description="Index the library with the vision worker")
     ap.add_argument("--once", action="store_true",
@@ -1055,14 +1105,22 @@ def main():
         # rotation instead of waiting behind a backlog of several days.
         budget = cfg.get("pass_budget_s") if len(pipeline) > 1 else None
         try:
-            busy = False
+            busy, ran, off = False, False, None
             for task in pipeline:
-                done, failed, total = sweep(dict(cfg, tasks=task), BASE_DIR, roots,
-                                            limit=args.limit, urgent=args.urgent,
-                                            budget_s=budget)
+                try:
+                    check_gpu(task)             # before the walk over the library, which takes minutes
+                    done, failed, total = sweep(dict(cfg, tasks=task), BASE_DIR, roots,
+                                                limit=args.limit, urgent=args.urgent,
+                                                budget_s=budget)
+                except GpuOff as exc:
+                    off = exc                   # this pass waits; the next may have a GPU
+                    continue
+                ran = True
                 print(f"[indexer] {task}: {done} indexed, {failed} unusable, "
                       f"{total} were outstanding", flush=True)
                 busy = busy or total > 0
+            if off is not None and not ran:
+                raise off
             if args.once:
                 return 0
             if not busy:
@@ -1078,7 +1136,7 @@ def main():
             if args.once:
                 print(f"[indexer] worker window closed: {exc}", flush=True)
                 return 0
-            time.sleep(cfg["closed_retry_s"])
+            wait_closed(cfg["closed_retry_s"], pipeline)
         except Exception as exc:                  # a sweep must not kill the daemon
             print(f"[indexer] sweep failed: {exc}", flush=True)
             if args.once:

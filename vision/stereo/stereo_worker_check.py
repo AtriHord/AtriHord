@@ -30,6 +30,7 @@ FAKE = os.path.join(HERE, "fake_stereo_driver.py")
 if "def stereo_manage_once(" not in open(WORKER, encoding="utf-8").read():
     sys.exit(f"{WORKER} has no 3D manager (stereo_manage_once) - not imported")
 sys.path.insert(0, os.environ.get("VISION_DIR", "/opt/atrihord-vision"))
+sys.path.insert(0, os.path.dirname(WORKER))      # gpus.py belongs to the worker under test
 
 import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
@@ -65,11 +66,14 @@ def default_cfg():
 
 
 vw.config = lambda: CFG
-vw.gpu_free_mb = lambda: GPU["free"]
+vw.gpu_free_mb = lambda uuid: GPU["free"]
+vw.gpus.policy_path = lambda: os.path.join(TMP, "gpu_policy.json")       # none: on, all automatic
+vw.gpus.listing = lambda fresh=False: ([{"uuid": "GPU-test", "ordinal": 0, "index": 0, "name": "Test",
+                                         "memory_free_mb": GPU["free"]}], None)
 vw.unload_models = lambda reason="": UNLOADS.append((reason, vw._lock.locked()))
 vw.ensure_models = lambda **k: None
 vw.tag = lambda images: [{}] * len(images)
-vw.genre.load = lambda *a, **k: {"provider": "fake", "styles": ["a"]}
+vw.genre.load = lambda *a, **k: {"provider": "CUDAExecutionProvider", "styles": ["a"]}
 vw.genre.analyse = lambda model, audio: (np.array([0.5]), np.zeros(4, np.float32), 1)
 
 client = vw.app.test_client()

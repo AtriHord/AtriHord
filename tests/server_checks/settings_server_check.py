@@ -68,6 +68,8 @@ ns["INDEXER_CONFIG_FILE"] = os.path.join(tmp, "indexer_config.json")
 ns["USAGE_FILE"] = os.path.join(tmp, "pipeline_usage.json")
 ns["DOWNLOAD_VOLUME_FILE"] = os.path.join(tmp, "download_volume.json")
 ns["get_authenticated_user"] = lambda: {"username": "alice", "role": "admin"}
+ns["_gpu_changed"] = lambda: None                  # a new token asks the worker again; there is none here
+ns["GPU"] = type("NoWorker", (), {"sync": staticmethod(lambda: None)})()
 for name in ("_read_roots_unlocked", "_read_users_unlocked", "_read_usage_unlocked", "app", "get_settings", "put_settings", "settings_users",
              "migrate_user_tokens", "user_api_tokens", "public_token_info", "API_TOKEN_SCOPES",
              "API_TOKEN_LABEL_MAX", "settings_user_tokens", "settings_user_token_revoke", "settings_stats", "auto_trash_reasons", "settings_dimensions_run"):
@@ -97,7 +99,32 @@ status, data = call("get_settings", "/api/settings")
 ids = [s["id"] for s in data["schema"]]
 #        vr_share is in the repo's server.py only until it is deployed; stereo3d (2D to 3D) is last
 check("GET schema sections", status == 200 and [i for i in ids if i != "vr_share"] ==
-      ["general", "shares", "downloads", "image_processing", "video_trim", "song_covers", "live_upscale", "stereo3d"], ids)
+      ["general", "shares", "downloads", "image_processing", "vision_worker", "interpolation", "character_blacklist",
+       "video_trim", "song_covers", "live_upscale", "stereo3d"], ids)
+#        a setting nobody can reach is a setting that was lost: everything in config.json has a field, but for
+#        the GPU setting (its own section and routes) and what only a restart can change (Server start)
+def leaves(node, prefix=""):
+    for k, v in node.items():
+        if isinstance(v, dict) and k != "pipeline_wait_seconds":
+            yield from leaves(v, prefix + k + ".")
+        else:
+            yield prefix + k
+
+
+in_page = {f["key"] for s in data["schema"] for f in s["fields"]}
+lost = [k for k in leaves(json.load(open(os.path.join(tmp, "config.json"), encoding="utf-8")))
+        if k not in in_page and not k.startswith("gpu.") and k != "ai_data_dir"]
+check("every config.json setting has a field", not lost, lost)
+lost = [k for k in ns["INDEXER_DEFAULTS"] if "indexer." + k not in in_page]
+check("every indexer setting has a field", not lost, lost)
+stored_token = "s3cret-worker-token"
+status, out = call("put_settings", "/api/settings", "PUT", {"values": {"indexer.token": stored_token}})
+check("the worker token is stored", status == 200 and json.load(open(os.path.join(tmp, "indexer_config.json")))["token"] == stored_token)
+status, out = call("get_settings", "/api/settings")
+check("... and never sent back", out["values"]["indexer.token"] == {"set": True} and stored_token not in json.dumps(out))
+for bad in ("ftp://x", "http://u:p@h:1", "gpu-host:8410", "http://h:99999999", "http://h/?a=1"):
+    status, out = call("put_settings", "/api/settings", "PUT", {"values": {"indexer.worker": bad}})
+    check(f"worker address refused: {bad}", status == 400 and "indexer.worker" in out["errors"], out)
 #        "song_covers" is the temporary cover-repair job: it goes out of this list with it
 missing = [k for k, v in data["values"].items() if v is None]
 check("every setting has a value", not missing, missing)

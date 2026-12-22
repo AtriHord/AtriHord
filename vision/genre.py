@@ -69,13 +69,14 @@ def patches(audio: np.ndarray) -> np.ndarray:
     return np.stack([mel[s:s + PATCH_FRAMES] for s in starts])
 
 
-def load(model_dir, vram_mb=512):
+def load(model_dir, vram_mb=512, device_id=0):
     """{session, styles, input, outputs}. CUDA when the provider loads, else CPU
-    - which it does silently, hence the returned provider for the caller to log."""
+    - which it does silently, hence the returned provider for the caller to refuse."""
     import onnxruntime as ort
     sess = ort.InferenceSession(
         os.path.join(model_dir, MODEL_NAME + ".onnx"),
         providers=[("CUDAExecutionProvider", {
+            "device_id": int(device_id),
             "gpu_mem_limit": int(vram_mb) * 1024 * 1024,
             "arena_extend_strategy": "kSameAsRequested",
         }), "CPUExecutionProvider"])
