@@ -74,6 +74,7 @@ for n in ("_interp_worker", "_interp_worker_request", "interp_worker_status", "_
 ns["INTERP_DOWNLOAD_SEG_TIMEOUT_S"] = 0.3
 ns["vision_worker_address"] = lambda: ("http://worker:8410", "tok")
 ns["interp_settings"] = lambda: {"enabled": True, "max_height": 2160, "max_output_fps": 240}
+ns["GPU"] = ns["gpu_control"].Control(lambda: {}, None, None)                # on, everything automatic
 ns["classify_media_path"] = lambda p: "video"
 FPS = {"value": 25}
 ns["probe_media_details"] = lambda p: {"fps": FPS["value"]}

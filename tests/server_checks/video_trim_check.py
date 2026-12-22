@@ -339,7 +339,7 @@ src = open(os.path.join(STAGE, "server.py"), encoding="utf-8").read()
 tree = ast.parse(src)
 check("server: import, DEFAULT_CONFIG block, config merge, hook, start",
       "import video_trim\n" in src and '"video_trim": dict(video_trim.DEFAULTS)' in src
-      and re.search(r'"video_trim",?\s*(?:"[a-z_]+"\s*)?\)\s*and isinstance', src) and "_video_trim.enqueue_paths(new_paths)" in src
+      and re.search(r'"video_trim",?\s*(?:"[a-z_]+",?\s*)*\)\s*and isinstance', src) and "_video_trim.enqueue_paths(new_paths)" in src
       and "\n_video_trim.start()\n" in src)
 routes = re.findall(r'@app\.route\("(/api/media/trim[^"]*)", methods=\["(\w+)"\]\)\n@require_admin', src)
 check("server: every trim route is admin-only",

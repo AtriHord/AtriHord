@@ -27,6 +27,7 @@ import unicodedata
 from html import escape as html_escape
 import psutil
 import genre_map
+import gpu_control
 import module_manager
 import media_ai
 import media_text_scan
@@ -263,6 +264,8 @@ DEFAULT_CONFIG = {
     # Intros and outros that repeat across a folder's videos, found and cut
     # without a re-encode once approved (video_trim.py).
     "video_trim": dict(video_trim.DEFAULTS),
+    # May a GPU be used, and which one for what (gpu_control.py; Settings > GPU).
+    "gpu": json.loads(json.dumps(gpu_control.DEFAULTS)),
     # New share links expire after this many days; 0 = never.
     "shares": {"default_expiry_days": 0},
     # 2D -> 3D conversion on the vision worker (stereo3d.py). On demand: nothing converts
@@ -310,7 +313,7 @@ def load_config():
                 if key in ("pipeline_wait_seconds", "youtube_playlist_sleep", "live_upscale",
                            "dimensions_backfill", "shares", "song_covers",
                            "twitter_stitch", "image_dedup", "song_merge", "stereo3d", "video_trim",
-                           "character_blacklist") and isinstance(value, dict):
+                           "character_blacklist", "interpolation", "gpu") and isinstance(value, dict):
                     cfg[key].update(value)
                 else:
                     cfg[key] = value
@@ -8923,6 +8926,67 @@ def worker_call(path, timeout=3):
     return out
 
 
+def _gpu_worker_call(method, body):
+    """/v1/gpu on the vision worker, for gpu_control.Control (never cached: a PUT must be seen)."""
+    base, token, explicit = _worker_config()
+    req = urllib.request.Request(base.rstrip("/") + "/v1/gpu", method=method,
+                                 data=json.dumps(body).encode() if body is not None else None)
+    req.add_header("Content-Type", "application/json")
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            data = json.load(r)
+        return {"state": "ok", "data": data if isinstance(data, dict) else {}}
+    except urllib.error.HTTPError as exc:
+        return {"state": {401: "refused", 403: "refused", 404: "unavailable"}.get(exc.code, "unreachable"),
+                "error": "the worker answered %s" % exc.code}
+    except Exception as exc:
+        return {"state": "unreachable" if explicit else "not_configured", "error": str(exc)[:200]}
+
+
+def _gpu_save(value):
+    with _settings_write_lock:
+        CONFIG["gpu"] = value
+        _atomic_json_write(CONFIG_FILE, CONFIG, indent=4)
+
+
+def _gpu_changed():
+    """What was cached under the old setting (or worker) is asked again."""
+    with _worker_call_lock:
+        _worker_call_cache.clear()
+    _interp_worker.update(at=0.0, status=None)
+    _worker_status_cache.update(at=0.0, data=None)
+
+
+GPU = gpu_control.Control(lambda: CONFIG, _gpu_save, _gpu_worker_call, _gpu_changed)
+
+
+@app.route("/api/settings/gpu", methods=["GET"])
+@require_admin
+def get_gpu_settings():
+    """The switch, the choice per task, and the GPUs the vision worker sees. ?refresh=1 asks it now."""
+    if request.args.get("refresh") or GPU.last["state"] == "unasked":
+        GPU.sync()
+    return jsonify(GPU.view())
+
+
+@app.route("/api/settings/gpu", methods=["PUT"])
+@require_admin
+def put_gpu_settings():
+    """Body {"enabled"?, "tasks"?: {id: "auto" | "off" | GPU UUID}}: stored, enforced here at once
+    and handed to the worker (which gets it later when it is away)."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "a JSON object is required"}), 400
+    try:
+        GPU.change(body)
+    except ValueError as exc:
+        return jsonify({"errors": exc.args[0]}), 400
+    print(f"[Info] GPU setting changed by {get_authenticated_user()['username']}: {json.dumps(GPU.policy())}", flush=True)
+    return jsonify(GPU.view())
+
+
 def vision_worker_status():
     """The worker's /v1/status as {"reachable": bool, ...} (what the indexing
     panel always read), cached."""
@@ -9102,11 +9166,12 @@ _image_search_lock = threading.Lock()
 
 
 def _image_search_analyze(blob):
+    GPU.check("search")
     base, token = vision_worker_address()
     boundary = secrets.token_hex(16).encode()
     body = (b"--" + boundary + b'\r\nContent-Disposition: form-data; name="file"; filename="reference.jpg"\r\n'
             b'Content-Type: image/jpeg\r\n\r\n' + blob + b"\r\n")
-    for name, value in (("tasks", "caption,tags,faces"), ("urgent", "1")):
+    for name, value in (("tasks", "caption,tags,faces"), ("urgent", "1"), ("gpu_task", "search")):
         body += (b"--" + boundary + b'\r\nContent-Disposition: form-data; name="' + name.encode()
                  + b'"\r\n\r\n' + value.encode() + b"\r\n")
     body += b"--" + boundary + b"--\r\n"
@@ -10848,11 +10913,12 @@ def analyse_cover(blob):
     worker's /v1/analyze - the passes the indexer asks for, less OCR. Sent as
     urgent: someone is looking at it, and allow_urgent_anytime in the worker's
     config lets that through outside its processing window."""
+    GPU.check("search")
     base, token = vision_worker_address()
     boundary = secrets.token_hex(16).encode()
     body = (b"--" + boundary + b'\r\nContent-Disposition: form-data; name="file"; filename="cover"\r\n'
             b"Content-Type: application/octet-stream\r\n\r\n" + blob + b"\r\n")
-    for name, value in (("tasks", "caption,tags,faces"), ("urgent", "1")):
+    for name, value in (("tasks", "caption,tags,faces"), ("urgent", "1"), ("gpu_task", "search")):
         body += (b"--" + boundary + b'\r\nContent-Disposition: form-data; name="' + name.encode()
                  + b'"\r\n\r\n' + value.encode() + b"\r\n")
     body += b"--" + boundary + b"--\r\n"
@@ -11442,6 +11508,7 @@ class UpscaleLimitError(RuntimeError):
 
 
 def _run_upscale(spec):
+    GPU.check("upscale")
     cfg = upscale_settings()
     base, token = vision_worker_address()
     if spec.get("cover"):
@@ -11487,6 +11554,9 @@ def _run_upscale(spec):
             detail = json.loads(body) or {}
         except ValueError:
             detail = {}
+        if detail.get("gpu"):                    # the worker's GPU setting, or the card is missing
+            GPU.wake.set()
+            raise gpu_control.Refused(detail.get("error") or "no GPU for upscaling")
         if exc.code == 413 and detail.get("max_output_px"):
             raise UpscaleLimitError(detail.get("error") or "over the worker's limit", int(detail["max_output_px"]))
         raise RuntimeError(f"the vision worker refused it (HTTP {exc.code}): "
@@ -11542,6 +11612,12 @@ def _upscale_worker_loop():
             # plans within it at once instead of showing a failure for ten minutes.
             print(f"[Info] live upscale of {spec['path']} re-planned: {exc}", flush=True)
             note_worker_upscale_limit(exc.max_output_px)
+            with _upscale_cv:
+                _upscale_jobs.pop(key, None)
+        except gpu_control.Refused as exc:
+            # Switched off while it waited: not a failure of this picture. The page's next
+            # ask gets the reason (upscale_answer).
+            print(f"[Info] live upscale of {spec['path']} dropped: {exc}", flush=True)
             with _upscale_cv:
                 _upscale_jobs.pop(key, None)
         except Exception as exc:
@@ -11813,7 +11889,8 @@ def upscale_answer(root_id, rel_path, data, url_for):
     except (TypeError, ValueError):
         return {"error": "need_w and need_h must be numbers"}, 400
 
-    spec, status = plan_upscale(root_id, rel_path, need_w, need_h, analyse=not data.get("check_only"))
+    gpu_off = GPU.refusal("upscale")
+    spec, status = plan_upscale(root_id, rel_path, need_w, need_h, analyse=not data.get("check_only") and not gpu_off)
     if status:
         # Not planned this time - no need at this size, over a limit, a cover
         # not analysed yet - but a copy already made is still shown at once.
@@ -11824,11 +11901,13 @@ def upscale_answer(root_id, rel_path, data, url_for):
         # measured. The page asks at once for a song; that ask measures, and a
         # cover found sharp gets its old copy back from the cache.
         if status.pop("unmeasured", False):
-            return status, 200
+            return ({"status": "disabled", "reason": gpu_off} if gpu_off else status), 200
         if status.get("status") not in ("disabled", "missing", "unsupported"):
             hit = cached_upscale_of(root_id, rel_path)
             if hit:
                 return _ready_answer(hit[0], hit[1], url_for), 200
+        if gpu_off and status.get("status") in ("none", "working"):
+            return {"status": "disabled", "reason": gpu_off}, 200
         return status, 200
     key = spec["key"]
     entry = _touch_upscale(key)
@@ -11838,6 +11917,8 @@ def upscale_answer(root_id, rel_path, data, url_for):
                             grain=spec.get("grain"), soft=(spec.get("soft") or {}).get("height") or 0)
     if hit:
         return _ready_answer(hit[0], hit[1], url_for), 200
+    if gpu_off:                      # the copies already made (above) are still shown; no new one is
+        return {"status": "disabled", "reason": gpu_off}, 200
     with _upscale_cv:
         job = _upscale_jobs.get(key)
         if job and job["status"] == "failed" and time.time() - job["at"] < 600:
@@ -12046,11 +12127,16 @@ def media_interp_config():
     if not get_authenticated_user():
         return jsonify({"error": "Unauthorized"}), 401
     cfg = interp_settings()
-    status = interp_worker_status() if cfg.get("enabled") else None
+    gpu_off = GPU.refusal("interp")
+    status = interp_worker_status() if cfg.get("enabled") and not gpu_off else None
     if not cfg.get("enabled"):
         reason = "turned off on the server"
+    elif gpu_off:
+        reason = gpu_off
     elif status is None:
         reason = "the vision worker cannot be reached"
+    elif not status.get("available") and status.get("reason"):
+        reason = status["reason"]
     elif not status.get("available"):
         reason = "not installed on the vision worker (" + ", ".join(status.get("missing") or []) + ")"
     else:
@@ -12074,6 +12160,8 @@ def media_interp_stream():
     cfg = interp_settings()
     if not cfg.get("enabled"):
         return jsonify({"error": "frame interpolation is turned off on the server"}), 403
+    if GPU.refusal("interp"):
+        return jsonify({"error": GPU.refusal("interp")}), 403
     root_id = request.args.get("root", "").strip() or DEFAULT_ROOT_ID
     if not root_visible_to(user, root_id):
         return "403 Forbidden", 403
@@ -12150,6 +12238,8 @@ def media_interp_segment():
     cfg = interp_settings()
     if not cfg.get("enabled"):
         return jsonify({"error": "frame interpolation is turned off on the server"}), 403
+    if GPU.refusal("interp"):
+        return jsonify({"error": GPU.refusal("interp")}), 403
     root_id = request.args.get("root", "").strip() or DEFAULT_ROOT_ID
     if not root_visible_to(user, root_id):
         return "403 Forbidden", 403
@@ -12370,6 +12460,8 @@ def _interp_rendition_request():
     cfg = interp_settings()
     if not cfg.get("enabled"):
         return None, (jsonify({"error": "frame interpolation is turned off on the server"}), 403)
+    if GPU.refusal("interp"):
+        return None, (jsonify({"error": GPU.refusal("interp")}), 403)
     root_id = request.args.get("root", "").strip() or DEFAULT_ROOT_ID
     if not root_visible_to(user, root_id):
         return None, ("403 Forbidden", 403)
@@ -12631,7 +12723,8 @@ def stereo3d_service():
                 STEREO3D_QUEUE_FILE, stereo3d_settings, resolve_media_path, vision_worker_address,
                 lambda r, p: stereo3d_in_permanent_folder(r, p) or stereo3d_is_favourite(r, p),
                 forbidden_dirs=(BASE_DIR, "/data2"), pinned_fn=stereo3d_in_permanent_folder,
-                turn_fn=lambda r, p: turn_of(r, p)[0])
+                turn_fn=lambda r, p: turn_of(r, p)[0],
+                gpu_off_fn=lambda: GPU.refusal("stereo"), worker_holds_fn=GPU.supported)
         return _stereo3d["svc"]
 
 
@@ -12990,7 +13083,7 @@ def modules_remove(mid):
 
 
 # -------------------------------------------------------------------
-# Settings page (web_files/settings.html)
+# Settings (web_files/js/next-settings.js, media.html#settings)
 # -------------------------------------------------------------------
 # The page renders its forms from SETTINGS_SCHEMA, and every save is checked
 # against it HERE - the browser's min/max is a convenience, not a rule. A key
@@ -13001,7 +13094,10 @@ INDEXER_CONFIG_FILE = os.path.join(BASE_DIR, "indexer_config.json")
 # Every pass media_indexer.TASK_MODELS knows: a pipeline holding one the page
 # does not offer could not be saved ("genre" was in it by hand).
 INDEXER_PASSES = ("tags", "faces", "caption,ocr", "genre", "orient")
-INDEXER_DEFAULTS = {"pipeline": ["tags"], "pass_budget_s": 1800, "batch_size": 8, "prep_workers": 6}
+# What media_indexer.py uses when indexer_config.json does not say (its load_config).
+INDEXER_DEFAULTS = {"pipeline": ["tags"], "pass_budget_s": 1800, "batch_size": 8, "prep_workers": 6,
+                    "worker": "", "token": "", "closed_retry_s": 600, "request_timeout_s": 900, "max_image_mb": 64,
+                    "prioritise_faces": False, "auto_recluster": True, "roots": []}
 _settings_write_lock = threading.Lock()
 
 SETTINGS_SCHEMA = [
@@ -13016,6 +13112,9 @@ SETTINGS_SCHEMA = [
          "label": "Empty the trash after",
          "help": "Deleted files - by hand, by a review or by auto-trash - stay restorable this long, "
                  "then go for good. Checked every hour. 0 = never."},
+        {"key": "phone_upload_dir", "type": "text", "label": "Phone photo backup folder",
+         "help": "Absolute path on the server where the phone app's backup lands, usually the folder of a library. "
+                 "Empty = the upload is off. Takes effect at the next server restart."},
     ]},
     {"id": "shares", "title": "Shares", "fields": [
         {"key": "shares.default_expiry_days", "type": "int", "min": 0, "max": 3650, "unit": "days",
@@ -13076,6 +13175,46 @@ SETTINGS_SCHEMA = [
          "help": "Dimensions, frame rate and video length for the filters and the gallery. Otherwise new files are measured only when run by hand."},
         {"key": "dimensions_backfill.hour", "type": "int", "min": 0, "max": 23, "unit": "h",
          "label": "at this hour (server time)"},
+        {"key": "indexer.roots", "type": "lines", "label": "Libraries to look at",
+         "help": "One library ID per line. Empty = every library."},
+        {"key": "indexer.max_image_mb", "type": "int", "min": 1, "max": 1024, "unit": "MB",
+         "label": "Largest picture to look at", "help": "Bigger picture files are left out. Videos are sent as single frames."},
+        {"key": "indexer.prioritise_faces", "type": "bool", "label": "Pictures with faces first",
+         "help": "Otherwise the newest files come first."},
+        {"key": "indexer.auto_recluster", "type": "bool", "label": "Regroup faces by itself",
+         "help": "After the number of faces has grown by a fifth, people are grouped again."},
+    ]},
+    {"id": "vision_worker", "title": "Vision worker", "fields": [
+        {"key": "indexer.worker", "type": "url", "label": "Address",
+         "help": "Of the machine with the GPU, such as http://gpu-host:8410. Empty = MEDIA_VISION_WORKER from the "
+                 "server's environment, or this machine."},
+        {"key": "indexer.token", "type": "secret", "label": "Access token",
+         "help": "The \"token\" in the worker's own config. Stored on the server and never shown again."},
+        {"key": "indexer.closed_retry_s", "type": "int", "min": 10, "max": 86400, "unit": "s",
+         "label": "Ask again after",
+         "help": "How long the indexer waits when the worker is busy, outside its processing hours, or has nothing left to do."},
+        {"key": "indexer.request_timeout_s", "type": "int", "min": 10, "max": 7200, "unit": "s",
+         "label": "Give up on an answer after"},
+    ]},
+    {"id": "interpolation", "title": "Smooth motion", "fields": [
+        {"key": "interpolation.enabled", "type": "bool", "label": "Offer Smooth motion in the video player",
+         "help": "In-between frames made on the vision worker. Each viewer turns it on in the player."},
+        {"key": "interpolation.bitrates_mbps", "type": "ints", "min": 0, "max": 1000, "unit": "Mbit/s",
+         "label": "Bandwidth caps to choose from", "help": "Separated by commas, as the player lists them. 0 = no cap."},
+        {"key": "interpolation.default_mbps", "type": "int", "min": 0, "max": 1000, "unit": "Mbit/s",
+         "label": "Cap a new viewer starts with", "help": "One of the caps above."},
+        {"key": "interpolation.max_output_fps", "type": "int", "min": 30, "max": 480, "unit": "fps",
+         "label": "Highest frame rate", "help": "Whatever the screen reports."},
+        {"key": "interpolation.max_height", "type": "select", "options": [720, 1080, 1440, 2160, 4320],
+         "labels": {"720": "720p", "1080": "1080p", "1440": "1440p", "2160": "2160p (4K)", "4320": "4320p (8K)"},
+         "label": "Largest picture", "help": "Bigger videos are scaled down first. A change makes every video's frames again."},
+    ]},
+    {"id": "character_blacklist", "title": "Character blacklist", "fields": [
+        {"key": "character_blacklist.min_p", "type": "float", "min": 0.05, "max": 1, "step": 0.05,
+         "label": "Tag confidence needed",
+         "help": "A file counts as showing a character when the tagger is at least this sure. An entry can ask for more."},
+        {"key": "character_blacklist.max_per_sweep", "type": "int", "min": 1, "max": 100000,
+         "label": "Files trashed per sweep, at most", "help": "The rest follow in the next sweep, ten minutes later."},
     ]},
     {"id": "video_trim", "title": "Intro & outro cutting", "fields": [
         {"key": "video_trim.enabled", "type": "bool",
@@ -13110,6 +13249,13 @@ SETTINGS_SCHEMA = [
          "label": "Furthest keyframe after an intro",
          "help": "An intro can only be cut at a keyframe. A video without one this close after the intro "
                  "is skipped - it is never re-encoded."},
+        {"key": "video_trim.max_start_offset_s", "type": "float", "min": 0, "max": 30, "step": 0.1, "unit": "s",
+         "label": "Distance from the very start or end",
+         "help": "An intro may begin this late, and an outro end this early."},
+        {"key": "video_trim.fps", "type": "int", "min": 1, "max": 30, "unit": "fps",
+         "label": "Frames compared per second", "help": "A change reads every video again."},
+        {"key": "video_trim.min_free_gb", "type": "int", "min": 0, "max": 10000, "unit": "GB",
+         "label": "Disk space to keep free while cutting"},
     ]},
     {"id": "song_covers", "title": "Song covers", "fields": [
         {"key": "song_covers.enabled", "type": "bool",
@@ -13142,6 +13288,14 @@ SETTINGS_SCHEMA = [
                  "replaces the cover. A black cover is replaced whatever this says."},
         {"key": "song_covers.rescan_days", "type": "int", "min": 1, "max": 90, "unit": "days",
          "label": "Look for new songs to fix every"},
+        {"key": "song_covers.probe_height", "type": "int", "min": 144, "max": 1080, "unit": "px",
+         "label": "Height of the copy that is looked through"},
+        {"key": "song_covers.step_seconds", "type": "float", "min": 0.5, "max": 60, "step": 0.5, "unit": "s",
+         "label": "Time between two frames looked at"},
+        {"key": "song_covers.max_tries", "type": "int", "min": 1, "max": 20,
+         "label": "Attempts per song", "help": "After that a song is left alone until a scan is asked for."},
+        {"key": "song_covers.min_free_gb", "type": "int", "min": 0, "max": 10000, "unit": "GB",
+         "label": "Stop below this much free disk space"},
     ]},
     {"id": "live_upscale", "title": "Live upscaling", "fields": [
         {"key": "live_upscale.enabled", "type": "bool", "label": "Upscale images you keep looking at"},
@@ -13328,7 +13482,11 @@ def settings_values():
     for section in SETTINGS_SCHEMA:
         for field in section["fields"]:
             key = field["key"]
-            if key.startswith("indexer."):
+            if field["type"] == "secret":
+                values[key] = {"set": bool(indexer.get(key.split(".", 1)[1]))}      # never the secret itself
+            elif key == "indexer.roots":
+                values[key] = list(indexer.get("roots") or [])
+            elif key.startswith("indexer."):
                 values[key] = indexer.get(key.split(".", 1)[1])
             elif key == "auto_trash_reasons":
                 values[key] = list(auto_trash_reasons())
@@ -13387,6 +13545,34 @@ def _coerce_setting(field, value):
         if not isinstance(value, str) or len(value) > 500:
             raise ValueError("text of at most 500 characters")
         return value.strip()
+    if kind == "url":
+        text = value.strip() if isinstance(value, str) and len(value) <= 300 else None
+        if text == "":
+            return ""
+        try:
+            parts = urllib.parse.urlsplit(text or "")
+            fine = parts.scheme in ("http", "https") and parts.hostname and (parts.port or 1)
+        except ValueError:
+            fine = False
+        if not fine or parts.username or parts.password or parts.query or parts.fragment or re.search(r"\s", text):
+            raise ValueError("an address like http://gpu-host:8410, or empty")
+        return text.rstrip("/")
+    if kind == "secret":
+        text = value.strip() if isinstance(value, str) and len(value) <= 500 else None
+        if text is None or re.search(r"[^\x21-\x7e]", text):
+            raise ValueError("letters, digits and signs without spaces, or empty to remove it")
+        return text
+    if kind == "ints":
+        if isinstance(value, str):
+            value = [p for p in re.split(r"[,\s]+", value) if p]
+        if not isinstance(value, list) or not 1 <= len(value) <= 20:
+            raise ValueError("one to twenty whole numbers")
+        out = []
+        for item in value:
+            number = _coerce_setting(dict(field, type="int"), item)
+            if number not in out:
+                out.append(number)
+        return out
     if kind == "tags":
         if isinstance(value, str):
             value = [p for p in re.split(r"[,\s]+", value) if p]
@@ -13476,6 +13662,17 @@ def put_settings():
     longest = clean.get("youtube_playlist_sleep.max_seconds", _dig(CONFIG, "youtube_playlist_sleep.max_seconds"))
     if shortest is not None and longest is not None and shortest > longest:
         errors["youtube_playlist_sleep.max_seconds"] = "must not be shorter than the shortest pause"
+    if any(k in clean for k in ("interpolation.default_mbps", "interpolation.bitrates_mbps")):
+        caps = clean.get("interpolation.bitrates_mbps", interp_settings().get("bitrates_mbps"))
+        if clean.get("interpolation.default_mbps", interp_settings().get("default_mbps")) not in (caps or []):
+            errors["interpolation.default_mbps"] = "must be one of the caps above"
+    known_roots = {r["id"] for r in get_all_roots()} if "indexer.roots" in clean else set()
+    strange = [r for r in clean.get("indexer.roots", []) if r not in known_roots]
+    if strange:
+        errors["indexer.roots"] = f"no library has the ID {strange[0]} (there are: {', '.join(sorted(known_roots))})"
+    phone = clean.get("phone_upload_dir")
+    if phone and not (os.path.isabs(phone) and os.path.isdir(phone)):
+        errors["phone_upload_dir"] = "must be the full path of a folder that exists on the server"
     if errors:
         return jsonify({"errors": errors}), 400
 
@@ -13500,10 +13697,55 @@ def put_settings():
                 else:
                     node[parts[-1]] = value
             _atomic_json_write(CONFIG_FILE, CONFIG, indent=4)
+    if "indexer.worker" in clean or "indexer.token" in clean:      # another worker, or a way in: ask it afresh
+        _gpu_changed()
+        GPU.sync()
     if any(k.startswith("stereo3d.") for k in clean):
         _stereo3d_backfill_wake.set()       # the favourites backfill follows the window at once
     print(f"[Info] settings changed by {get_authenticated_user()['username']}: {sorted(clean)}", flush=True)
     return jsonify({"values": settings_values()})
+
+
+# What is read from the environment once, at start (deploy/atrihord.env.example): (name, label,
+# what holds when it is not set). Shown in Settings > Server start, never written: a wrong bind
+# address or sign-in group would lock everybody out with no page left to put it right.
+ENVIRONMENT_SETTINGS = (
+    ("MEDIA_BIND", "Address the server listens on", "127.0.0.1"),
+    ("MEDIA_PORT", "Port", "8000"),
+    ("MEDIA_PROXY_IPS", "Reverse proxies whose sign-in headers count", "only this machine"),
+    ("MEDIA_ADMIN_GROUPS", "Sign-in groups that are admins", "the built-in group names"),
+    ("MEDIA_GUEST_GROUPS", "Sign-in groups that are guests", "the built-in group names"),
+    ("MEDIA_SINGLE_USER", "Single user without a sign-in", "off"),
+    ("MEDIA_AUTH_URL", "Sign-in site", "none"),
+    ("MEDIA_PUBLIC_URL", "Address from outside", "none"),
+    ("MEDIA_VISION_WORKER", "Vision worker, when Settings names none", "this machine, port 8410"),
+    ("MEDIA_LIBRARY_DIR", "Folder of the downloads library", "inside the app folder"),
+    ("MEDIA_CACHE_DIR", "Folder for big rebuildable files", "beside each feature's own files"),
+    ("MEDIA_PREVIEW_DIR", "Folder for thumbnails", "inside the app folder"),
+    ("MEDIA_3D_CACHE", "3D cache, when Settings names none", "~/.cache/atrihord-3d"),
+    ("MEDIA_MUSIC_ORIGINALS_DIR", "Folder for original music files", "beside the library"),
+    ("MEDIA_TEXT_SCAN_DIR", "Folder of the text scan's results", "beside the AI index"),
+    ("MEDIA_MAX_RECENT_MEDIA_ITEMS", "Recent downloads kept (wins over General)", "the value under General"),
+    ("MEDIA_THUMB_BUILD_CONCURRENCY", "Thumbnails made at once", "2"),
+    ("MEDIA_BRIDGE_DOWNLOAD_URL", "Desktop bridge: other download address", "none"),
+    ("MEDIA_BRIDGE_GITHUB_REPO", "Repo of the desktop bridge", "the project's repo"),
+    ("MEDIA_BRIDGE_SOURCE", "Desktop bridge: github or local", "github"),
+    ("MEDIA_MODULES_REPO", "Repo of the optional modules", "the project's repo"),
+    ("MEDIA_MODULES_BRANCH", "Its branch", "the main branch"),
+    ("MEDIA_MODULES_URL", "Address of the module list", "worked out from the repo"),
+    ("MEDIA_MODULES_PUBKEY", "Key the modules are signed with", "the project's key"),
+)
+
+
+@app.route("/api/settings/environment", methods=["GET"])
+@require_admin
+def settings_environment():
+    items = [{"name": name, "label": label, "value": os.environ.get(name) or None, "unset": unset}
+             for name, label, unset in ENVIRONMENT_SETTINGS]
+    from_env = os.environ.get(media_ai.DATA_DIR_ENV)
+    items.append({"name": media_ai.DATA_DIR_ENV if from_env else media_ai.DATA_DIR_KEY, "label": "Folder of the AI index",
+                  "value": from_env or CONFIG.get(media_ai.DATA_DIR_KEY) or None, "unset": "ai_data in the app folder"})
+    return jsonify({"items": items})
 
 
 @app.route("/api/settings/stats", methods=["GET"])
@@ -17058,6 +17300,8 @@ def _interp_redo_run(root_id, rel_path, spec, should_stop):
         return "gone"
     if not spec.get("complete") and int(spec.get("segments") or 0) <= 0:
         return "skip"
+    if GPU.refusal("interp"):
+        raise interp_redo.Backoff(GPU.refusal("interp"))
     status = interp_worker_status()
     if status is None or not status.get("available"):
         raise interp_redo.Backoff("the vision worker cannot be reached or has no interpolation")
@@ -17845,6 +18089,8 @@ def _meta_upscale_enabled():
 
 
 def _meta_upscale_busy():
+    if GPU.refusal("upscale"):       # "waiting": tried again by the hourly round, nothing is marked failed
+        return True
     with _upscale_cv:
         return bool(_upscale_queue) or any(j.get("status") in ("queued", "working") for j in _upscale_jobs.values())
 
@@ -17914,6 +18160,7 @@ def watch_meta_settings_get():
         "imdb_updated": _meta_imdb.updated(),
         "job": {k: _meta_job[k] for k in ("running", "started", "done", "progress", "stats", "error")},
         "upscale": dict({k: _meta_up.get(k) for k in ("running", "waiting", "current", "failed", "error")},
+                        gpu_off=GPU.refusal("upscale"),
                         enabled=_meta_upscale_enabled(), target=watch_metadata.UPSCALE_TARGET,
                         pending=len(up_todo), done=up_done),
     })
@@ -18245,6 +18492,7 @@ def start_pipeline_workers():
 start_pipeline_workers()
 TOOL_UPDATER.start()
 threading.Thread(target=warm_media_caches, daemon=True).start()
+threading.Thread(target=GPU.loop, daemon=True, name="gpu-setting").start()
 threading.Thread(target=_upscale_worker_loop, daemon=True).start()
 threading.Thread(target=_upscale_maintenance_loop, daemon=True).start()
 threading.Thread(target=_stereo3d_loop, daemon=True, name="stereo3d").start()

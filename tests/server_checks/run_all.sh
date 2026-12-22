@@ -11,14 +11,14 @@
 #
 # live_check.py is not run: it is a read-only diagnostic on the REAL library,
 # for when something looks wrong in production (see its docstring).
-# vision_lock_check.py is not run either: it tests vision_worker.py, on the
+# vision_lock_check.py and vision_gpu_check.py are not run either: they test vision_worker.py, on the
 # vision host, and would import the staged server.py as if it were the worker.
 set -u
 STAGE=$(realpath "$1")
 APP=${ATRIHORD_DIR:?set ATRIHORD_DIR to the app folder}
 HERE=$(cd "$(dirname "$0")" && pwd)
 for m in media_ai.py media_faces.py media_indexer.py genre_map.py youtube_music_extractor.py recent_media_store.py music_library.py music_listened.py \
-         music_loudness.py music_tempo.py beat_tempo.py genre_categories.py song_covers.py post_stitch.py song_merge.py video_offsets.py image_dedup.py video_trim.py media_tracks.py; do
+         music_loudness.py music_tempo.py beat_tempo.py genre_categories.py song_covers.py post_stitch.py song_merge.py video_offsets.py image_dedup.py video_trim.py media_tracks.py gpu_control.py stereo3d.py image_search.py; do
     [ -f "$STAGE/$m" ] || cp -p "$APP/$m" "$STAGE/$m"
 done
 # Harnesses of modules that are in the repo but not deployed (yet): they test the module
@@ -30,6 +30,7 @@ for check in "$HERE"/*_check.py; do
     name=$(basename "$check")
     [ "$name" = live_check.py ] && continue
     [ "$name" = vision_lock_check.py ] && continue
+    [ "$name" = vision_gpu_check.py ] && continue
     skip=0
     for pair in $UNDEPLOYED; do
         if [ "${pair%%:*}" = "$name" ] && [ ! -f "$STAGE/${pair##*:}" ] && [ ! -f "$APP/${pair##*:}" ]; then
@@ -40,7 +41,8 @@ for check in "$HERE"/*_check.py; do
     [ "$skip" = 1 ] && continue
     # writeguard.py refuses every write into $APP and turns it into a FAIL line:
     # a harness once rewrote the live config.json through a resolved CONFIG.
-    out=$(cd "$APP" && LIVE_DIR="$APP" timeout 600 "$APP/venv/bin/python" "$HERE/writeguard.py" "$check" "$STAGE/server.py" 2>&1)
+    # PYTHONPATH: a harness that only looks into $APP still finds a module that is new in the stage.
+    out=$(cd "$APP" && LIVE_DIR="$APP" PYTHONPATH="$STAGE" timeout 600 "$APP/venv/bin/python" "$HERE/writeguard.py" "$check" "$STAGE/server.py" 2>&1)
     printf '%-28s %3d pass, %d fail\n' "$name" "$(grep -c '^PASS' <<<"$out")" "$(grep -c '^FAIL' <<<"$out")"
     if ! grep -q '^ALL PASS' <<<"$out" || grep -q '^FAIL' <<<"$out"; then
         grep '^FAIL' <<<"$out" | head -5 | sed 's/^/    /'

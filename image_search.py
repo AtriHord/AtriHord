@@ -8,6 +8,8 @@ from collections import Counter
 import numpy as np
 from PIL import Image, ImageOps
 
+import gpu_control
+
 PHOTO_TAGS = ("realistic", "photo_background", "lips", "depth_of_field")  # same photographic gate as media_faces
 MAX_UPLOAD = 8 * 1024 * 1024
 FEATURE_SIZE = 248
@@ -162,6 +164,9 @@ class ImageSearch:
             faces=[{'embedding_b64':base64.b64encode(f['embedding']).decode(),'cluster_id':f['cluster_id']} for f in c.execute('SELECT embedding,cluster_id FROM faces WHERE media_id=? AND embedding IS NOT NULL',(row['id'],))]
             return {'caption':row['caption'] or '', 'tags':tags,'faces':faces}
         try:return self.analyze(blob)
+        except gpu_control.Refused as e:
+            job['warnings'].append(f'Only pictures that look alike are found: {e}.')
+            return {'caption':'','tags':{},'faces':[]}
         except Exception as e:
             job['warnings'].append('AI analysis is temporarily unavailable; visual matching still works.')
             return {'caption':'','tags':{},'faces':[]}

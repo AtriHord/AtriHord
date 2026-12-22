@@ -30,7 +30,7 @@ nothing left to fix, take the whole thing out again (user, 2026-09-22):
     entry in the config-merge list, the SETTINGS_SCHEMA section, the helpers
     song_covers_settings()/downloads_busy(), the three /api/music/covers*
     routes and _song_covers.start()
-  * in web_files/js/settings.js: the SECTIONS/RENDERERS entries and
+  * in web_files/js/next-settings.js: the SECTIONS/RENDERERS entries and
     renderSongCovers()
   * in web_files/js/music.js: the song menu's "Improve this cover"
   * the "song_covers" block in config.json on prod

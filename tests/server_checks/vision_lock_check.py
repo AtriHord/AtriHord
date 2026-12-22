@@ -29,9 +29,13 @@ if "def ensure_models(" not in open(WORKER, encoding="utf-8").read():
 # genre, grain and upscaler are imported by the worker; they live next to the
 # installed copy, which is what the test file sits beside or is pointed at.
 sys.path.insert(0, os.environ.get("VISION_DIR", "/opt/atrihord-vision"))
+sys.path.insert(0, os.path.dirname(WORKER))      # gpus.py belongs to the worker under test
 spec = importlib.util.spec_from_file_location("vision_worker_under_test", WORKER)
 vw = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(vw)
+
+vw.gpus.policy = lambda: {"enabled": True, "tasks": {}}
+vw.gpus.listing = lambda fresh=False: ([{"uuid": "GPU-test", "ordinal": 0, "index": 0, "name": "Test"}], None)
 
 ok = True
 

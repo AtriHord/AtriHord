@@ -41,6 +41,10 @@ Design notes worth keeping:
   A job is hours of GPU, so it is a subprocess in its own venv (stereo/job/
   stereo_job.py) that the manager starts only when nothing else wants the card,
   and stops (SIGTERM, at most one 20 s chunk lost) the moment something does.
+* **Which GPU does which job is AtriHord's setting** (gpus.py, /v1/gpu). Every job asks
+  gpus.gpu_for() - once when a request arrives and again under the lock, because the
+  setting can change while it queues. One lock for all cards: with two GPUs the models
+  of this process still take turns; only the 3D conversion runs beside them.
 """
 from __future__ import annotations
 
@@ -55,6 +59,7 @@ import numpy as np
 from flask import Flask, jsonify, request
 from PIL import Image
 
+import gpus                     # which GPU does which job; before anything that loads CUDA
 import genre                    # Discogs-EffNet music styles, next to this file
 import grain                    # film grain: measured on the original, put back after the upscale
 import upscaler                 # Real-ESRGAN, next to this file
@@ -129,6 +134,10 @@ def tagger_config() -> dict:
 app = Flask(__name__)
 _lock = threading.Lock()          # one batch on the GPU at a time
 MODELS = {}
+MODEL_GPU = {}                    # "florence" | "tagger" | "faces" | "genre" | "upscaler" -> UUID of its GPU
+MODEL_TASKS = {"florence": ("index", "search"), "tagger": ("index", "search"), "faces": ("index", "search"),
+               "genre": ("genre",), "upscaler": ("upscale",)}
+_device = {"ordinal": 0}          # the card the caller holding _lock works on (use_gpu)
 STATE = {"paused": False, "batches": 0, "images": 0, "seconds": 0.0,
          "started": time.time(), "last_error": None,
          "last_request": time.time(), "unloaded_at": None,
@@ -344,12 +353,95 @@ def idle_watcher():
             print("[vision] idle watcher: %s" % exc, flush=True)
 
 
+# --------------------------------------------------------------------- GPU --
+
+def unload_one(name, reason):
+    return {"florence": unload_florence, "tagger": unload_tagger, "faces": unload_faces, "genre": unload_genre,
+            "upscaler": upscaler.unload}[name](reason)
+
+
+def model_loaded(name):
+    return bool(upscaler.loaded()) if name == "upscaler" else name in MODELS
+
+
+def use_gpu(task, models):
+    """Points this thread at the card `task` runs on and drops any of `models` that sit on
+    another one. The caller holds _lock. Raises gpus.GpuRefused."""
+    gpu = gpus.gpu_for(task)
+    for name in models:
+        if model_loaded(name) and MODEL_GPU.get(name, gpu["uuid"]) != gpu["uuid"]:
+            unload_one(name, "moving to another GPU")
+        MODEL_GPU[name] = gpu["uuid"]
+    _device["ordinal"] = gpu["ordinal"]
+    if "torch" in MODELS:
+        MODELS["torch"].cuda.set_device(gpu["ordinal"])      # per thread, and every request has its own
+    return gpu
+
+
+def gpu_refusal(exc):
+    """The answer to a request the GPU setting (or a missing card) turns away. 503, which the
+    indexer already waits out; `gpu` tells AtriHord it is not worth a retry in a second."""
+    return jsonify({"error": str(exc), "gpu": exc.code, "retry_after_s": 600}), 503
+
+
+def cuda_only(provider, what):
+    """onnxruntime does not raise when CUDA fails to load: it warns and runs on the CPU, some
+    20x slower, which looks like a slow disk. Refused instead - the indexer waits and says why."""
+    if provider != "CUDAExecutionProvider":
+        STATE["last_error"] = "%s: onnxruntime could not use CUDA" % what
+        raise gpus.GpuRefused("no_cuda", "the %s could not be loaded on the GPU (onnxruntime offers %s; check "
+                              "onnxruntime-gpu and LD_LIBRARY_PATH). It is not run on the CPU." % (what, provider))
+
+
+def release_gpus():
+    """After the setting changed: waits for the batch in flight, then unloads every model no
+    task may use on the card it sits on."""
+    with _lock:
+        freed = False
+        for name, tasks in MODEL_TASKS.items():
+            if not model_loaded(name):
+                continue
+            allowed = set()
+            for task in tasks:
+                try:
+                    allowed.add(gpus.gpu_for(task)["uuid"])
+                except gpus.GpuRefused:
+                    pass
+            if MODEL_GPU.get(name) not in allowed:
+                freed = unload_one(name, "GPU setting changed") or freed
+        if freed:
+            if "torch" in MODELS:
+                MODELS["torch"].cuda.empty_cache()
+            trim_memory("after a GPU setting change")
+
+
+@app.route("/v1/gpu", methods=["GET", "PUT"])
+def gpu_route():
+    """GET: the cards here, the setting, and what each task gets. PUT: a new setting
+    {"enabled", "tasks"}; it is saved, and what may no longer run is stopped - an open
+    Smooth motion stream and its segment job now, a 3D job after its current chunk (it
+    keeps the finished ones and goes on when allowed again), a batch once it is done."""
+    if not authorised(request):
+        return jsonify({"error": "unauthorised"}), 401
+    if request.method == "PUT":
+        try:
+            value = gpus.save_policy(request.get_json(silent=True))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        print("[vision] GPU setting: %s" % json.dumps(value), flush=True)
+        interp_stop_refused()
+        _seg["wake"].set()
+        _stereo["wake"].set()
+        threading.Thread(target=release_gpus, daemon=True, name="gpu-release").start()
+    return jsonify(gpus.describe())
+
+
 # ------------------------------------------------------------------ models --
 
 def vram_budget(cfg, torch, share):
     """`share` of the card after the reserve. With one model resident it gets
     everything not reserved; the split only exists for allow_both."""
-    total_mb = torch.cuda.get_device_properties(0).total_memory / 2**20
+    total_mb = torch.cuda.get_device_properties(_device["ordinal"]).total_memory / 2**20
     return max(256.0, (total_mb - cfg["reserve_mb"]) * share), total_mb
 
 
@@ -360,6 +452,7 @@ def load_florence():
     from transformers import AutoModelForCausalLM, AutoProcessor
 
     cfg = config()
+    torch.cuda.set_device(_device["ordinal"])
     share = 0.6 if cfg.get("allow_both") else 1.0
     budget, total_mb = vram_budget(cfg, torch, share)
     torch.cuda.set_per_process_memory_fraction(
@@ -385,14 +478,11 @@ def load_tagger():
     sess = ort.InferenceSession(
         os.path.join(tagger["dir"], "model.onnx"),
         providers=[("CUDAExecutionProvider", {
+            "device_id": _device["ordinal"],
             "gpu_mem_limit": cfg["tagger_vram_mb"] * 1024 * 1024,
             "arena_extend_strategy": "kSameAsRequested",
         }), "CPUExecutionProvider"])
-    if sess.get_providers()[0] != "CUDAExecutionProvider":
-        # It does NOT raise when the CUDA provider fails to load - it warns and
-        # silently runs on CPU, which is 20x slower and looks like a slow disk.
-        print("[vision] WARNING: tagger fell back to CPU; check LD_LIBRARY_PATH "
-              "points at torch's bundled nvidia libs", flush=True)
+    cuda_only(sess.get_providers()[0], "tagger")
     names, cats = [], []
     with open(os.path.join(tagger["dir"], "selected_tags.csv"),
               newline="", encoding="utf-8") as fh:
@@ -417,17 +507,15 @@ def load_faces():
     from insightface.app import FaceAnalysis
     app = FaceAnalysis(name=FACE_MODEL,
                        providers=[("CUDAExecutionProvider", {
+                           "device_id": _device["ordinal"],
                            "gpu_mem_limit": cfg["tagger_vram_mb"] * 1024 * 1024,
                            "arena_extend_strategy": "kSameAsRequested",
                        }), "CPUExecutionProvider"])
     app.prepare(ctx_id=0, det_size=(640, 640))
     used = app.models["detection"].session.get_providers()[0]
-    if used != "CUDAExecutionProvider":
-        # Worth shouting about: installing `insightface` pulls in the CPU
-        # onnxruntime, which OVERWRITES onnxruntime-gpu and silently drops
-        # every model in this process to CPU. It is a warning, not an error.
-        print("[vision] WARNING: face models on %s - reinstall onnxruntime-gpu"
-              % used, flush=True)
+    # Installing `insightface` pulls in the CPU onnxruntime, which OVERWRITES
+    # onnxruntime-gpu: that is what a refusal here usually means.
+    cuda_only(used, "face models")
     MODELS["faces"] = app
     print("[vision] face models loaded (%s)" % used, flush=True)
     log_rss("after faces load")
@@ -728,8 +816,9 @@ def status():
         body["seconds_per_image"] = round(STATE["seconds"] / STATE["images"], 4)
     if "torch" in MODELS:
         t = MODELS["torch"]
-        body["vram_allocated_mb"] = round(t.cuda.memory_allocated() / 2**20)
-        body["vram_peak_mb"] = round(t.cuda.max_memory_allocated() / 2**20)
+        cards = range(t.cuda.device_count())
+        body["vram_allocated_mb"] = round(sum(t.cuda.memory_allocated(i) for i in cards) / 2**20)
+        body["vram_peak_mb"] = round(sum(t.cuda.max_memory_allocated(i) for i in cards) / 2**20)
     return jsonify(body)
 
 
@@ -775,6 +864,10 @@ def upscale_route():
     """
     if not authorised(request):
         return jsonify({"error": "unauthorised"}), 401
+    try:
+        gpus.gpu_for("upscale")
+    except gpus.GpuRefused as exc:
+        return gpu_refusal(exc)
     cfg = config()
     model = (request.form.get("model") or "general").strip()
     if model not in upscaler.MODEL_SPECS:
@@ -846,7 +939,9 @@ def upscale_route():
         with _lock:
             STATE["upscale_waiting"] -= 1
             queued = False
+            use_gpu("upscale", ("upscaler",))
             import torch
+            torch.cuda.set_device(_device["ordinal"])
             if "torch" not in MODELS:
                 budget, total_mb = vram_budget(cfg, torch, 1.0)
                 torch.cuda.set_per_process_memory_fraction(max(0.1, min(1.0, budget / total_mb)))
@@ -859,6 +954,8 @@ def upscale_route():
                                                 max_px=max_px, max_scale=max_scale)
             finally:
                 torch.cuda.empty_cache()
+    except gpus.GpuRefused as exc:
+        return gpu_refusal(exc)
     except Exception as exc:
         STATE["last_error"] = ("upscale: %s" % exc)[:300]
         return jsonify({"error": str(exc)[:300]}), 500
@@ -930,12 +1027,24 @@ def analyze():
         return jsonify({"error": "outside processing window",
                         "windows": next_window_text(),
                         "retry_after_s": 600}), 503
+    # Which of AtriHord's GPU tasks this is: the library sweep, or one picture somebody
+    # asked about (search by image, a song cover). The indexer says so itself; it may be
+    # run by hand with urgent=1.
+    gpu_task = (request.form.get("gpu_task") or ("search" if urgent else "index")).strip()
+    if gpu_task not in ("index", "search"):
+        return jsonify({"error": "gpu_task must be index or search"}), 400
+    try:
+        gpus.gpu_for(gpu_task)
+    except gpus.GpuRefused as exc:
+        return gpu_refusal(exc)
     # A 3D conversion owns the card for hours. The indexer's sweep waits (it
     # backs off on any 503); a person asking for one file now stops the job.
+    # On another card than the conversion's neither matters.
     if urgent:
-        stereo_preempt("urgent analyze")
+        if gpus.shared(gpu_task, "stereo"):
+            stereo_preempt("urgent analyze")
     else:
-        why = stereo_yield_reason()
+        why = stereo_yield_reason(gpu_task)
         if why:
             return jsonify({"error": why, "retry_after_s": 600}), 503
 
@@ -971,8 +1080,9 @@ def analyze():
             with _lock:
                 # The 3D manager starts a job under this same lock: a batch that
                 # queued here while it did must not run beside the job.
-                if not urgent and stereo_running():
+                if not urgent and stereo_running() and gpus.shared(gpu_task, "stereo"):
                     return jsonify({"error": "3D conversion running", "retry_after_s": 600}), 503
+                use_gpu(gpu_task, ("florence", "tagger", "faces"))
                 # Loaded under the same hold as the passes that use them.
                 ensure_models(need_florence=bool({"caption", "ocr"} & tasks),
                               need_tagger="tags" in tasks,
@@ -1004,6 +1114,8 @@ def analyze():
                 if "orient" in tasks:
                     for r, o in zip(results, orient_faces(images)):
                         r["orient"] = o
+        except gpus.GpuRefused as exc:
+            return gpu_refusal(exc)
         except Exception as exc:
             STATE["last_error"] = str(exc)[:300]
             return jsonify({"error": str(exc)[:300]}), 500
@@ -1043,10 +1155,15 @@ def audio_route():
     if not in_window() and not (urgent and cfg.get("allow_urgent_anytime")):
         return jsonify({"error": "outside processing window", "windows": next_window_text(),
                         "retry_after_s": 600}), 503
+    try:
+        gpus.gpu_for("genre")
+    except gpus.GpuRefused as exc:
+        return gpu_refusal(exc)
     if urgent:
-        stereo_preempt("urgent audio")
+        if gpus.shared("genre", "stereo"):
+            stereo_preempt("urgent audio")
     else:
-        why = stereo_yield_reason()
+        why = stereo_yield_reason("genre")
         if why:
             return jsonify({"error": why, "retry_after_s": 600}), 503
     body = request.get_data(cache=False)
@@ -1063,14 +1180,20 @@ def audio_route():
     started = time.time()
     try:
         with _lock:
-            if not urgent and stereo_running():          # see analyze(): the manager starts jobs under this lock
+            # see analyze(): the manager starts jobs under this lock
+            if not urgent and stereo_running() and gpus.shared("genre", "stereo"):
                 return jsonify({"error": "3D conversion running", "retry_after_s": 600}), 503
+            use_gpu("genre", ("genre",))
             if "genre" not in MODELS:
                 if "torch" in MODELS:
                     MODELS["torch"].cuda.empty_cache()     # onnxruntime asks the driver itself
-                MODELS["genre"] = genre.load(cfg["genre_model_dir"], cfg.get("genre_vram_mb", 512))
+                model = genre.load(cfg["genre_model_dir"], cfg.get("genre_vram_mb", 512), device_id=_device["ordinal"])
+                cuda_only(model["provider"], "music style model")
+                MODELS["genre"] = model
                 print("[vision] genre model loaded (%s)" % MODELS["genre"]["provider"], flush=True)
             result = genre.analyse(MODELS["genre"], audio)
+    except gpus.GpuRefused as exc:
+        return gpu_refusal(exc)
     except Exception as exc:
         STATE["last_error"] = ("audio: %s" % exc)[:300]
         return jsonify({"error": str(exc)[:300]}), 500
@@ -1164,6 +1287,29 @@ def interp_available(icfg):
     return (not missing), missing
 
 
+def interp_gpu_refusal():
+    """The answer when Smooth motion may not use the GPU, else None. 409, not 503: a player
+    takes a 503 for "still being made" and asks again every second."""
+    try:
+        gpus.gpu_for("interp")
+    except gpus.GpuRefused as exc:
+        return jsonify({"error": str(exc), "gpu": exc.code}), 409
+    return None
+
+
+_interp_procs = set()              # the encoders of open streams
+
+
+def interp_stop_refused():
+    """The GPU setting changed: open streams end when Smooth motion may not run any more."""
+    try:
+        gpus.gpu_for("interp")
+    except gpus.GpuRefused:
+        for proc in list(_interp_procs):
+            if proc.poll() is None:
+                proc.terminate()
+
+
 def interp_source_path(icfg, key):
     return os.path.join(icfg["cache_dir"], key + ".src")
 
@@ -1213,6 +1359,10 @@ def interp_status():
     ok, missing = interp_available(icfg)
     body = {"available": ok, "missing": missing, "max_streams": icfg["max_streams"],
             "max_height": icfg["max_height"]}
+    try:
+        gpus.gpu_for("interp")
+    except gpus.GpuRefused as exc:
+        body.update(available=False, reason=str(exc), gpu=exc.code)
     key = request.args.get("key", "")
     if INTERP_KEY.match(key):
         body["cached"] = os.path.isfile(interp_source_path(icfg, key))
@@ -1257,6 +1407,9 @@ def interp_upload(key):
         return jsonify({"error": "unauthorised"}), 401
     if not INTERP_KEY.match(key):
         return jsonify({"error": "bad key"}), 400
+    refused = interp_gpu_refusal()
+    if refused:
+        return refused
     icfg = interp_config()
     os.makedirs(icfg["cache_dir"], exist_ok=True)
     size = int(request.content_length or 0)
@@ -1278,6 +1431,9 @@ def interp_stream(key):
         return jsonify({"error": "unauthorised"}), 401
     if not INTERP_KEY.match(key):
         return jsonify({"error": "bad key"}), 400
+    refused = interp_gpu_refusal()
+    if refused:
+        return refused
     icfg = interp_config()
     ok, missing = interp_available(icfg)
     if not ok:
@@ -1331,6 +1487,8 @@ def interp_stream(key):
         streams.release()
         return jsonify({"error": f"could not start vidinterp-gpu: {exc}"}), 500
     STATE["last_request"] = time.time()
+    _interp_procs.add(proc)
+    interp_stop_refused()                           # the setting may have changed since the check above
 
     def body():
         try:
@@ -1347,6 +1505,7 @@ def interp_stream(key):
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+            _interp_procs.discard(proc)
             log.close()
             if proc.returncode not in (0, -15, -9):
                 try:
@@ -1456,6 +1615,11 @@ def seg_manage_once():
         _seg["want"] = {k: w for k, w in _seg["want"].items() if now - w["touched"] < SEG_ACTIVE_S}
         target = max(_seg["want"].items(), key=lambda kv: kv[1]["touched"], default=None)
         job = _seg["job"]
+    if target is not None or job:                          # (idle: nvidia-smi is not asked every few seconds)
+        try:
+            gpus.gpu_for("interp")
+        except gpus.GpuRefused:                            # switched off: nothing is made, what is made stays
+            target = None
     if job and job["proc"].poll() is not None:            # the run has finished
         rc = job["proc"].returncode
         seg_stop(job)
@@ -1466,7 +1630,7 @@ def seg_manage_once():
             except OSError:
                 pass
         job = _seg["job"] = None
-    if target is None:                                     # nobody watching any more
+    if target is None:                                     # nobody watching any more, or not allowed
         if job:
             seg_stop(job)
             _seg["job"] = None
@@ -1584,6 +1748,9 @@ def interp_segment(key, variant, name):
     m = SEG_NAME.match(name)
     if not INTERP_KEY.match(key) or not seg_variant_ok(variant) or not m:
         return jsonify({"error": "bad request"}), 400
+    refused = interp_gpu_refusal()
+    if refused:
+        return refused
     icfg = interp_config()
     ok, missing = interp_available(icfg)
     if not ok:
@@ -1622,6 +1789,9 @@ def interp_segment(key, variant, name):
             return jsonify({"error": "no such segment"}), 404
         if time.time() > deadline:
             return jsonify({"error": "still being made", "pending": True}), 503, {"Retry-After": "1"}
+        refused = interp_gpu_refusal()          # switched off while this one waited
+        if refused:
+            return refused
         with _seg["lock"]:                      # still watching: keep the viewer present
             w = _seg["want"].get((key, variant))
             if w and w.get("seq") == seq:
@@ -1823,9 +1993,11 @@ def stereo_running() -> bool:
     return bool(act and act["proc"].poll() is None)
 
 
-def stereo_yield_reason():
+def stereo_yield_reason(task="index"):
     """Why a non-urgent (indexer) analyze/audio request must be refused now, else None. Rule: see the
-    priority block above the 3D section."""
+    priority block above the 3D section. Never when `task` has another GPU than the 3D conversion."""
+    if not gpus.shared(task, "stereo"):
+        return None
     if stereo_running():
         return "3D conversion running"
     now = time.time()
@@ -1849,14 +2021,10 @@ def stereo_vram_need_mb(job, cfg):
     return cfg["vram_mb_hd"] if side <= 1920 else cfg["vram_mb_uhd"]
 
 
-def gpu_free_mb():
-    """Free VRAM of the card in MiB (nvidia-smi: other processes' use counts), None if it cannot be read."""
-    try:
-        r = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
-                           capture_output=True, text=True, timeout=5)
-        return int(r.stdout.strip().split("\n")[0])
-    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
-        return None
+def gpu_free_mb(uuid):
+    """Free VRAM of a card in MiB, asked now (nvidia-smi: other processes' use counts), None if it cannot be read."""
+    cards, error = gpus.listing(fresh=True)
+    return None if error else next((g["memory_free_mb"] for g in cards if g["uuid"] == uuid), None)
 
 
 def stereo_smooth_busy(cfg, now):
@@ -1877,16 +2045,20 @@ def stereo_gate(job=None, vram=True):
     """(open, reason): may a waiting job start now?"""
     cfg = stereo_config()
     now = time.time()
+    try:
+        card = gpus.gpu_for("stereo")
+    except gpus.GpuRefused as exc:
+        return False, str(exc)
     if STATE["paused"]:
         return False, "worker paused"
     if not _in_windows(cfg["windows"]):
         return False, "outside the 3D window"
     idle = now - STATE["last_urgent"]       # indexer batches do not count: they are refused while a job waits
-    if idle < cfg["idle_s"]:
+    if idle < cfg["idle_s"] and (gpus.shared("search", "stereo") or gpus.shared("genre", "stereo")):
         return False, "urgent analyze/audio %ds ago (needs %ds idle)" % (idle, cfg["idle_s"])
-    if STATE["upscale_waiting"]:
+    if STATE["upscale_waiting"] and gpus.shared("upscale", "stereo"):
         return False, "upscale waiting"
-    busy = stereo_smooth_busy(cfg, now)
+    busy = stereo_smooth_busy(cfg, now) if gpus.shared("interp", "stereo") else None
     if busy:
         return False, busy
     free = _free_gb(cfg["work_dir"])
@@ -1894,7 +2066,7 @@ def stereo_gate(job=None, vram=True):
         return False, "disk: %.0f GB free, needs %.0f" % (free, cfg["min_free_gb"])
     if vram:
         need = stereo_vram_need_mb(job, cfg) + cfg["reserve_mb"]
-        got = gpu_free_mb()
+        got = gpu_free_mb(card["uuid"])
         if got is None:
             return False, "nvidia-smi failed"
         if got < need:
@@ -1927,6 +2099,7 @@ def stereo_start(job, cfg):
     """Popen the driver for `job` and make it the active one. The caller holds
     _stereo["lock"] and has checked the gate."""
     wd = _stereo_dir(job["key"])
+    card = gpus.gpu_for("stereo")
     try:
         os.remove(os.path.join(wd, "progress.json"))    # a stale one would mislead the failure counter
     except OSError:
@@ -1937,6 +2110,8 @@ def stereo_start(job, cfg):
     out.write(("--- %s attempt %d\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), job.get("attempts", 0) + 1)).encode())
     out.flush()
     env = {k: v for k, v in os.environ.items() if k not in STEREO_SCRUB_ENV}
+    if len(gpus.listing()[0]) > 1:
+        env["CUDA_VISIBLE_DEVICES"] = card["uuid"]
     try:
         proc = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, cwd=wd,
                                 env=env, start_new_session=True)
@@ -1950,7 +2125,7 @@ def stereo_start(job, cfg):
     job["attempts"] = job.get("attempts", 0) + 1
     job["started_at"] = time.time()
     _stereo_save(job)
-    _stereo["active"] = {"key": job["key"], "proc": proc, "out": out, "started": time.time()}
+    _stereo["active"] = {"key": job["key"], "proc": proc, "out": out, "started": time.time(), "gpu": card["uuid"]}
     print("[vision] 3D job %s started (pid %d, attempt %d)" % (job["key"][:12], proc.pid, job["attempts"]), flush=True)
 
 
@@ -2089,7 +2264,8 @@ def stereo_preempt(reason, wait=5.0):
 def stereo_note_interp(reason):
     """A Smooth motion request: remember it (the gate waits a while after it) and stop the job."""
     STATE["last_interp"] = time.time()
-    stereo_preempt(reason)
+    if gpus.shared("interp", "stereo"):
+        stereo_preempt(reason)
 
 
 # --- housekeeping -----------------------------------------------------------
@@ -2144,8 +2320,14 @@ def stereo_manage_once():
         act = _stereo["active"]
     if act:
         if act["proc"].poll() is None:
-            if STATE["paused"] and not act.get("preempt"):
-                stereo_preempt("paused")                # /v1/pause means "give the card back"
+            refused = None
+            try:
+                if gpus.gpu_for("stereo")["uuid"] != act["gpu"]:
+                    refused = "moved to another GPU"
+            except gpus.GpuRefused as exc:
+                refused = str(exc)
+            if (STATE["paused"] or refused) and not act.get("preempt"):
+                stereo_preempt(refused or "paused")     # /v1/pause means "give the card back"
             elif _free_gb(cfg["work_dir"]) < cfg["abort_free_gb"] and not act.get("abort"):
                 act["abort"] = "disk almost full (under %.0f GB free): job stopped" % cfg["abort_free_gb"]
                 _stereo_term(act)

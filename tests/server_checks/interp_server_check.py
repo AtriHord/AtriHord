@@ -69,6 +69,7 @@ for n in ("app", "DEFAULT_CONFIG", "interp_settings", "_interp_worker", "_interp
     load(n)
 app = ns["app"]
 ns["CONFIG"] = {}
+ns["GPU"] = ns["gpu_control"].Control(lambda: ns["CONFIG"], None, None)      # the default: on; gpu_setting_check.py has the rest
 ns["DEFAULT_ROOT_ID"] = "downloads"
 user = {"username": "alice", "role": "admin"}
 ns["get_authenticated_user"] = lambda: user
