@@ -28,6 +28,7 @@ config.json
 *_config.json
 # --- runtime state written by the server
 tasks.json
+tool_success.json
 pipeline_usage.json
 youtube_download_events.json
 recent_media*.json

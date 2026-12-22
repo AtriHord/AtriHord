@@ -107,6 +107,7 @@ CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
 USAGE_FILE = os.path.join(BASE_DIR, "pipeline_usage.json")
 DOWNLOADS_DIR = MEDIA_LIBRARY_DIR or os.path.join(WEB_FILES_DIR, "downloads")
 TASKS_STATE_FILE = os.path.join(BASE_DIR, "tasks.json")
+TOOL_SUCCESS_FILE = os.path.join(BASE_DIR, "tool_success.json")
 SHARES_FILE = os.path.join(BASE_DIR, "shares.json")
 
 # Deployment settings come from the environment, so no host name lives in the code:
@@ -1855,9 +1856,11 @@ def download_outcome(category, returncode, skips, cookies_signed_out=False):
     return "Failed", f"Exited code {returncode}" + tail
 
 
-# Tool health for the dashboard's warning. Derived from the task list (which is
-# persisted), so nothing extra is stored and a restart loses nothing: the
-# newest finished task per tool decides. A tool is "failing" when that newest
+# Tool health for the dashboard's warning: the newest finished task per tool
+# decides. Finished downloads leave the task list after minutes while failed
+# ones stay for days, so the time of each tool's last success is kept apart
+# (tool_success.json); without it, old failures with successes in between read
+# as failures in a row. A tool is "failing" when that newest
 # run failed AND either the last TOOL_FAIL_STREAK runs all failed or the error
 # is one that means the tool itself is broken (every download would hit it).
 # It clears by itself as soon as one run of that tool completes.
@@ -1866,11 +1869,15 @@ TOOL_BROKEN_RE = re.compile(
     r"requested format is not available|n.?challenge|\bejs\b|jsc?\b.*(?:solver|runtime)|"
     r"traceback|modulenotfounderror|importerror|no module named|"
     r"unable to extract|unsupported url: *$|executable.*not found", re.I)
-TOOL_ERROR_LINE_RE = re.compile(r"^ERROR:|\[error\]|^Traceback|Error\b", re.I)
+TOOL_ERROR_LINE_RE = re.compile(r"^ERROR:|\[error\]|^Traceback|Error\b|Exception\b", re.I)
+# The site answered and there is nothing to download: says nothing about the tool.
+TOOL_NO_CONTENT_RE = re.compile(r"No images for Member Id", re.I)
 
 
 def tool_for_category(category):
-    return "yt-dlp" if category == "youtube" else "gallery-dl"
+    if category in ("youtube", "bilibili"):
+        return "yt-dlp"
+    return "PixivUtil2" if category == "pixiv" else "gallery-dl"
 
 
 def _task_error_text(task):
@@ -1882,12 +1889,24 @@ def _task_error_text(task):
     return str(task.get("progress") or "")[:300]
 
 
-def tool_health(tasks):
+def newest_tool_successes(tasks, known=None):
+    """{tool: time of its newest completed run}, starting from `known`."""
+    out = dict(known or {})
+    for t in tasks:
+        if t.get("status") == "Completed":
+            tool = tool_for_category(t.get("category"))
+            out[tool] = max(out.get(tool, 0), get_completion_time(t))
+    return out
+
+
+def tool_health(tasks, last_success=None):
     """{tool: {failing, error, task_id, url, since, failures}} for tools whose
     recent runs fail. `tasks` is any iterable of task dicts; a tool with no
     finished run, or whose newest run succeeded, is not listed. Runs the user
-    stopped, and rate-limit stalls (the site's doing, not the tool's), are not
-    runs of the tool and are ignored."""
+    stopped, rate-limit stalls and pages without content (the site's doing, not
+    the tool's) are not runs of the tool and are ignored. `last_success`
+    ({tool: time}) covers completed runs that already left the list."""
+    last_success = last_success or {}
     by_tool = {}
     for t in tasks:
         status = t.get("status")
@@ -1895,7 +1914,12 @@ def tool_health(tasks):
             continue
         if status == "Failed" and str(t.get("progress") or "").startswith("Rate limited"):
             continue
-        by_tool.setdefault(tool_for_category(t.get("category")), []).append(t)
+        if status == "Failed" and TOOL_NO_CONTENT_RE.search(_task_error_text(t)):
+            continue
+        tool = tool_for_category(t.get("category"))
+        if status == "Failed" and get_completion_time(t) <= last_success.get(tool, 0):
+            continue
+        by_tool.setdefault(tool, []).append(t)
     out = {}
     for tool, runs in by_tool.items():
         runs.sort(key=get_completion_time, reverse=True)
@@ -2511,6 +2535,36 @@ def execute_download_task(task_id, url, category):
 def get_completion_time(task):
     return task.get("completed_at") or task.get("created_at") or 0
 
+def _load_tool_success():
+    try:
+        with open(TOOL_SUCCESS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return {k: float(v) for k, v in data.items()}
+    except FileNotFoundError:
+        return {}
+    except Exception as e:
+        print(f"[Warning] Failed to load {TOOL_SUCCESS_FILE}: {e}")
+        return {}
+
+
+_tool_success = _load_tool_success()
+
+
+def remember_tool_success():
+    """Keep each tool's newest success before the task is cleaned up. Call inside task_lock."""
+    global _tool_success
+    newest = newest_tool_successes(active_tasks.values(), _tool_success)
+    if newest == _tool_success:
+        return
+    _tool_success = newest
+    try:
+        with open(TOOL_SUCCESS_FILE + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(newest, f, indent=1)
+        os.replace(TOOL_SUCCESS_FILE + ".tmp", TOOL_SUCCESS_FILE)
+    except Exception as e:
+        print(f"[Warning] Failed to save {TOOL_SUCCESS_FILE}: {e}")
+
+
 def cleanup_completed_tasks():
     """Löscht alte Tasks. Muss innerhalb eines task_lock-Blocks aufgerufen werden!"""
     now = time.time()
@@ -2560,6 +2614,7 @@ def cleanup_completed_tasks():
 def save_state():
     """Bereinigt und speichert den Zustand atomar ab."""
     with task_lock:
+        remember_tool_success()
         cleanup_completed_tasks()
         serializable_data = []
         for task in active_tasks.values():
@@ -13535,7 +13590,8 @@ def download_tool_health():
     """yt-dlp / gallery-dl runs that keep failing, for the dashboard's warning."""
     with task_lock:
         tasks = [{**t, "logs": list(t.get("logs") or [])} for t in active_tasks.values()]
-    return jsonify({"tools": tool_health(tasks)})
+        last_success = dict(_tool_success)
+    return jsonify({"tools": tool_health(tasks, last_success)})
 
 
 @app.route("/api/settings/users", methods=["GET"])
