@@ -36,6 +36,27 @@ def main_pid(unit):
         return 0
 
 
+def server_pid(base):
+    """The running server.py of this folder, whatever its service is called (Linux /proc)."""
+    try:
+        pids = [int(p) for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        return 0
+    want = os.path.realpath(os.path.join(base, "server.py"))
+    for pid in sorted(pids):
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                args = [os.fsdecode(a) for a in fh.read().split(b"\0")]
+            if "python" not in os.path.basename(args[0]):
+                continue
+            cwd = os.readlink(f"/proc/{pid}/cwd")
+            if any(os.path.basename(a) == "server.py" and os.path.realpath(os.path.join(cwd, a)) == want for a in args[1:3]):
+                return pid
+        except (OSError, IndexError):
+            continue
+    return 0
+
+
 def read_status(base):
     try:
         with open(os.path.join(base, "restart_status.json"), encoding="utf-8") as fh:
@@ -81,7 +102,7 @@ def main():
     if a.status:
         print(json.dumps(read_status(a.base_dir), indent=1))
         return 0
-    pid = a.pid or main_pid(a.unit)
+    pid = a.pid or main_pid(a.unit) or server_pid(a.base_dir)
     if pid <= 0:
         print(f"no running process for {a.unit} (pass --pid)", file=sys.stderr)
         return 2

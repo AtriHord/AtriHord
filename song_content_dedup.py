@@ -31,13 +31,13 @@ import sys
 import time
 import uuid
 
-sys.path.insert(0, "/opt/atrihord")
+BASE_DIR = os.environ.get("ATRIHORD_DIR") or os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, BASE_DIR)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import numpy as np                      # noqa: E402
 import media_ai                         # noqa: E402
 
-BASE_DIR = "/opt/atrihord"
 DOWNLOADS = os.path.join(BASE_DIR, "web_files", "downloads")
 MUSIC = os.path.join(DOWNLOADS, "youtube_music")
 TRASH_DIR_NAME = ".trash"

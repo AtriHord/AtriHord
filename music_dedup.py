@@ -19,7 +19,8 @@ import sys
 import uuid
 import time
 
-sys.path.insert(0, "/opt/atrihord")
+BASE_DIR = os.environ.get("ATRIHORD_DIR") or os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, BASE_DIR)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 AUDIO_EXTS = (".opus", ".m4a", ".mp3", ".ogg", ".flac", ".mka", ".aac", ".wav")
@@ -165,7 +166,7 @@ def apply_plan(music_dir, downloads, steps, batch_dir, limit=None):
     return made, replaced, freed, manifest, index
 
 
-def backfill_inodes(downloads, base_dir="/opt/atrihord"):
+def backfill_inodes(downloads, base_dir=BASE_DIR):
     """Tells the AI index which FILE each of its music rows is about, before
     the new names appear. Without it the index would take a song's artist name
     for a new file and analyse the song a second time."""
@@ -197,7 +198,7 @@ def backfill_inodes(downloads, base_dir="/opt/atrihord"):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--downloads", default="/opt/atrihord/web_files/downloads")
+    ap.add_argument("--downloads", default=os.path.join(BASE_DIR, "web_files", "downloads"))
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--limit", type=int, help="stop after this many changes (a trial run)")
     args = ap.parse_args()
