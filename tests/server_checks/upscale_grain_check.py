@@ -19,6 +19,7 @@ import urllib.request
 BASE = os.environ.get("ATRIHORD_DIR") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SERVER = sys.argv[1]
 sys.path.insert(0, BASE)
+sys.path.insert(0, os.path.dirname(os.path.abspath(SERVER)))      # the staged media_ai.py, not the deployed one
 tmp = tempfile.mkdtemp(prefix="upscale_grain_check_")
 os.environ["MEDIA_AI_DIR"] = os.path.join(tmp, "ai")
 os.makedirs(os.environ["MEDIA_AI_DIR"])

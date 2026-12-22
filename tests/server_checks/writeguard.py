@@ -13,17 +13,29 @@ run_all.sh fails the harness and names the file.
 
 Covered: open/io.open for writing, os.open with a write flag, os.replace,
 os.rename, os.remove/unlink, os.mkdir/makedirs, os.rmdir, sqlite3.connect
-without mode=ro. Python's own .pyc writes go through posix directly and pass.
+without mode=ro. The AI index folder (ai_data_dir in the live config.json) is
+guarded like the app dir: it usually lies outside it, and a check whose modules
+did not take the temp folder from the environment has written test rows there.
+Python's own .pyc writes go through posix directly and pass.
 """
 import atexit
 import builtins
 import io
+import json
 import os
 import runpy
 import sqlite3
 import sys
 
 LIVE = os.path.realpath(os.environ.get("LIVE_DIR", "/opt/atrihord"))
+LIVE_DIRS = [LIVE]
+try:
+    with open(os.path.join(LIVE, "config.json"), encoding="utf-8") as _fh:
+        _ai_dir = json.load(_fh).get("ai_data_dir")
+    if _ai_dir:
+        LIVE_DIRS.append(os.path.realpath(_ai_dir))
+except (OSError, ValueError, AttributeError):
+    pass
 hits = []
 
 
@@ -34,12 +46,12 @@ def _live(path):
         p = os.path.realpath(os.fsdecode(os.fspath(path)))
     except TypeError:
         return False
-    return p == LIVE or p.startswith(LIVE + os.sep)
+    return any(p == d or p.startswith(d + os.sep) for d in LIVE_DIRS)
 
 
 def _refuse(what, path):
     hits.append(f"{what} {os.fsdecode(os.fspath(path))}")
-    raise PermissionError(f"writeguard: {what} {path} is in the live app dir")
+    raise PermissionError(f"writeguard: {what} {path} is in a live folder")
 
 
 class _Callable:
@@ -121,7 +133,7 @@ sqlite3.connect = _Callable(_guarded_connect)
 @atexit.register
 def _report():
     for hit in dict.fromkeys(hits):
-        print(f"FAIL writeguard: the harness wrote into the live app dir: {hit}", flush=True)
+        print(f"FAIL writeguard: the harness wrote into a live folder: {hit}", flush=True)
 
 
 if len(sys.argv) < 2:
