@@ -1,0 +1,114 @@
+/* Watch together: the shared room panel (js/party-ui.js). Colours from atrihord.css, with fallbacks.
+   .party-root sits in the body, or in whatever is fullscreen; its children are fixed to the viewport.
+   Selectors start at .party-root so a page's own button and heading rules do not win over these. */
+.party-root { font-family: var(--font-sans, system-ui, sans-serif); font-size: var(--text-sm, 13px); line-height: 1.4; }
+.party-root [hidden] { display: none !important; }
+.party-root *, .party-root *::before, .party-root *::after { box-sizing: border-box; }
+
+.party-root .party-panel {
+  position: fixed; z-index: 2147483000; top: 0; right: 0; bottom: 0;
+  width: min(360px, 100vw); display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+  margin: 0; padding: 0; background: var(--surface, #1a1a19); color: var(--ink, #e6e4db);
+  border-left: 1px solid var(--line, #2c2c2a); box-shadow: -12px 0 32px rgba(0, 0, 0, 0.45);
+  text-align: left; outline: none;
+}
+.party-root .party-sec-head { display: flex; align-items: flex-start; gap: 8px; padding: 14px 16px 10px; border-bottom: 1px solid var(--line, #2c2c2a); }
+.party-root .party-head-text { flex: 1; min-width: 0; }
+.party-root h2 { margin: 0; font-size: var(--text-lg, 17px); font-weight: 600; }
+.party-root h3 { margin: 0 0 8px; font-size: var(--text-xs, 11px); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted, #898781); }
+.party-root p { margin: 0; }
+.party-root .party-sub, .party-root .party-help, .party-root .party-entry-sub, .party-root .party-time { color: var(--muted, #898781); }
+.party-root .party-body { overflow-y: auto; min-height: 0; }
+.party-root .party-body .party-sec { padding: 14px 16px; border-bottom: 1px solid var(--line, #2c2c2a); display: flex; flex-direction: column; gap: 8px; }
+.party-root .party-body .party-sec h3 { margin: 0; }
+.party-root .party-sec-foot { display: flex; gap: 8px; justify-content: flex-end; padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line, #2c2c2a); }
+.party-root .party-note { color: var(--warn, #d9a441); }
+
+.party-root button { font: inherit; cursor: pointer; margin: 0; }
+.party-root button:disabled { opacity: 0.5; cursor: default; }
+.party-root button:focus-visible, .party-root input:focus-visible { outline: 2px solid var(--accent, #3987e5); outline-offset: 1px; }
+.party-root .party-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 4px 12px;
+  background: var(--surface-2, #242423); color: var(--ink, #e6e4db); border: 1px solid var(--line, #2c2c2a);
+  border-radius: var(--r-md, 8px);
+}
+.party-root .party-btn:hover:not(:disabled) { background: var(--surface-hover, #2e2e2c); }
+.party-root .party-btn[aria-pressed="true"] { border-color: var(--accent, #3987e5); }
+.party-root .party-btn-primary { background: var(--accent, #3987e5); border-color: var(--accent, #3987e5); color: #fff; }
+.party-root .party-btn-primary:hover:not(:disabled) { background: var(--accent-hover, #5598e7); }
+.party-root .party-end { color: var(--down, #e5707a); }
+.party-root .party-icon-btn {
+  flex: none; display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0;
+  background: transparent; color: var(--ink-2, #c3c2b7); border: 0; border-radius: var(--r-sm, 6px);
+}
+.party-root .party-icon-btn:hover { background: var(--surface-hover, #2e2e2c); color: var(--ink, #e6e4db); }
+.party-root svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.party-root .party-btn-primary svg, .party-root .party-toggle svg, .party-root .party-next svg, .party-root .party-jump svg { fill: currentColor; stroke: none; }
+.party-root .party-link-btn { background: none; border: 0; padding: 2px 4px; color: var(--muted, #898781); text-decoration: underline; }
+.party-root .party-link-btn:hover { color: var(--ink, #e6e4db); }
+
+/* ---- entries: now playing and the queue ---- */
+.party-root .party-queue, .party-root .party-members { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.party-root .party-entry { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; padding: 3px 0; border-radius: var(--r-sm, 6px); }
+.party-root .party-entry.is-dragged { background: var(--surface-hover, #2e2e2c); }
+.party-root .party-art { flex: none; width: 56px; height: 32px; border-radius: var(--r-xs, 4px); background: var(--surface-2, #242423); overflow: hidden; }
+.party-root .party-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.party-root .party-entry.is-now .party-art { width: 96px; height: 54px; }
+.party-root .party-entry-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.party-root .party-entry-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.party-root .party-entry-sub { font-size: var(--text-xs, 11px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.party-root .party-grip { flex: none; width: 22px; height: 30px; padding: 0; background: none; border: 0; color: var(--muted, #898781); cursor: grab; touch-action: none; }
+.party-root .party-transport { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.party-root .party-time { font-variant-numeric: tabular-nums; }
+.party-root .party-now-action { margin-left: auto; }
+
+/* ---- members ---- */
+.party-root .party-members li { display: flex; align-items: center; gap: 8px; margin: 0; min-height: 26px; }
+.party-root .party-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.party-root .party-tag { margin-left: 6px; font-size: var(--text-xs, 11px); color: var(--muted, #898781); border: 1px solid var(--line, #2c2c2a); border-radius: var(--r-pill, 99px); padding: 0 6px; }
+.party-root .party-badge { flex: none; font-size: var(--text-xs, 11px); border-radius: var(--r-pill, 99px); padding: 1px 8px; background: var(--surface-2, #242423); color: var(--muted, #898781); }
+.party-root .party-badge.is-ok { background: var(--ok-wash, rgba(60, 170, 90, 0.16)); color: var(--ok, #5cbf7a); }
+.party-root .party-badge.is-warn { background: var(--warn-wash, rgba(217, 164, 65, 0.18)); color: var(--warn, #d9a441); }
+
+/* ---- permissions and the invite link ---- */
+.party-root .party-check { display: flex; align-items: center; gap: 8px; margin: 0; cursor: pointer; }
+.party-root .party-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent, #3987e5); }
+.party-root .party-linkrow { display: flex; gap: 6px; }
+.party-root .party-linkrow input {
+  flex: 1; min-width: 0; height: 32px; margin: 0; padding: 0 8px; font: inherit; background: var(--surface-2, #242423);
+  color: var(--ink-2, #c3c2b7); border: 1px solid var(--line, #2c2c2a); border-radius: var(--r-md, 8px);
+}
+.party-root .party-qr { align-self: center; width: min(240px, 100%); background: #fff; border-radius: var(--r-md, 8px); overflow: hidden; }
+.party-root .party-qr svg { display: block; width: 100%; height: auto; fill: initial; stroke: none; }
+.party-root .party-expiry.is-warn { color: var(--warn, #d9a441); }
+.party-root .party-hosted { display: flex; flex-direction: column; gap: 6px; }
+
+/* ---- the chip while the panel is closed, the autoplay gate, the toast ---- */
+.party-root .party-chip {
+  position: fixed; z-index: 2147482000; right: 14px; bottom: calc(70px + env(safe-area-inset-bottom, 0px));
+  display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px;
+  background: var(--surface-2, #242423); color: var(--ink, #e6e4db); border: 1px solid var(--accent, #3987e5);
+  border-radius: var(--r-pill, 99px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.party-root .party-gate {
+  position: fixed; z-index: 2147482500; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px 22px; text-align: center;
+  background: var(--surface, #1a1a19); color: var(--ink, #e6e4db); border: 1px solid var(--line, #2c2c2a);
+  border-radius: var(--r-lg, 14px); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+.party-root .party-toast {
+  position: fixed; z-index: 2147483500; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%);
+  max-width: min(420px, 92vw); padding: 9px 14px; background: var(--surface-2, #242423); color: var(--ink, #e6e4db);
+  border: 1px solid var(--line, #2c2c2a); border-radius: var(--r-md, 8px); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.party-root .party-toast.is-error { border-color: var(--down, #e5707a); }
+
+/* ---- the buttons a page asks for (ui.button): the page styles the rest ---- */
+.party-open { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.party-open svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.party-open .party-count { min-width: 18px; padding: 0 5px; border-radius: 99px; background: var(--accent, #3987e5); color: #fff; font-size: var(--text-xs, 11px); line-height: 18px; text-align: center; }
+.party-open .party-count[hidden] { display: none; }
+
+@media (max-width: 600px) {
+  .party-root .party-panel { top: auto; width: 100vw; height: min(78dvh, 640px); border-left: 0; border-top: 1px solid var(--line, #2c2c2a); border-radius: var(--r-lg, 14px) var(--r-lg, 14px) 0 0; }
+}

@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#131312">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Watch together</title>
+  <!-- Everything a signed-out visitor loads is below /api/public/ (PUBLIC_SHARE_ASSETS in server.py). -->
+  <link rel="stylesheet" href="/api/public/assets/css/atrihord.css">
+  <link rel="stylesheet" href="/api/public/assets/css/party_view.css">
+</head>
+<body class="ah pv">
+  <!-- /party/<token> for someone who is not signed in: sees and hears the room, controls nothing.
+       js/party_view.js. A signed-in browser never gets this page; it is sent to the unit's own. -->
+  <header class="pv-top">
+    <h1>Watch together</h1>
+    <span class="ah-badge" id="pvStatus" role="status">Connecting…</span>
+    <a class="ah-btn ghost pv-signin" id="pvSignin" href="?signin=1">Sign in</a>
+  </header>
+
+  <main class="pv-main" id="pvMain">
+    <section class="pv-player" aria-label="Now playing">
+      <div class="pv-stage" id="pvStage">
+        <img class="pv-picture" id="pvPicture" alt="" hidden>
+        <canvas class="pv-subs" id="pvSubs" aria-hidden="true"></canvas>
+        <div class="pv-note" id="pvNote">Waiting for the room…</div>
+        <button type="button" class="ah-btn primary pv-tap" id="pvTap" hidden>Tap to watch along</button>
+      </div>
+      <div class="pv-progress" aria-hidden="true"><span id="pvProgress"></span></div>
+      <div class="pv-bar">
+        <div class="pv-now">
+          <div class="pv-title" id="pvTitle">Nothing playing</div>
+          <div class="pv-time" id="pvTime"></div>
+        </div>
+        <label class="pv-select" id="pvAudioWrap" hidden>Audio <select class="ah-field" id="pvAudio"></select></label>
+        <label class="pv-select" id="pvSubWrap" hidden>Subtitles <select class="ah-field" id="pvSub"></select></label>
+        <button type="button" class="ah-btn" id="pvMute" aria-pressed="false">Mute</button>
+        <input type="range" id="pvVolume" min="0" max="100" value="100" aria-label="Volume">
+        <button type="button" class="ah-btn" id="pvFullscreen">Fullscreen</button>
+      </div>
+    </section>
+
+    <aside class="pv-side">
+      <section class="ah-card">
+        <h2>Up next</h2>
+        <ol class="pv-queue" id="pvQueue"></ol>
+        <p class="pv-empty" id="pvQueueEmpty">The queue is empty.</p>
+      </section>
+      <section class="ah-card">
+        <h2>In the room</h2>
+        <ul class="pv-people" id="pvPeople"></ul>
+        <p class="pv-empty" id="pvHost" hidden></p>
+      </section>
+    </aside>
+  </main>
+
+  <main class="pv-end" id="pvEnd" hidden>
+    <h2 id="pvEndTitle"></h2>
+    <p id="pvEndText"></p>
+  </main>
+
+  <script src="/api/public/assets/js/tracks-core.js"></script>
+  <script src="/api/public/assets/js/party.js"></script>
+  <script src="/api/public/assets/js/party_view.js"></script>
+  <script src="/api/public/assets/js/atrihord-user.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>VR tracks harness - subtitles and audio tracks on the stereo screen</title>
+  <!-- Served by tests/ui/tracks_preview_server.py (its fixture folder holds Movie.mkv and Movie_sbs.mp4, a side-by-side
+       copy without sound - the shape of a 3D conversion). Renders the REAL createStereoScreen with a desktop camera
+       (it counts as the left eye) and runs the pure checks of the VR tracks panel (js/vr/logic.js). Results: window.results. -->
+  <style>body { margin: 0; background: #000; color: #ccc; font: 12px ui-monospace, monospace; } #log { position: fixed; left: 8px; top: 8px; white-space: pre; }</style>
+</head>
+<body>
+  <div id="log"></div>
+  <script type="module">
+    import * as THREE from "/web_files/js/vendor/three.module.min.js";
+    import { createStereoScreen, updateSubtitles } from "/web_files/js/vr/stereo-screen.js";
+    import { tracksRows, applyTracksChoice, tracksOffered, trackShortLabel } from "/web_files/js/vr/logic.js";
+    import { dockButtons } from "/web_files/js/vr/nav.js";
+
+    const results = [];
+    const check = (label, ok, detail = "") => { results.push({ label, ok: !!ok, detail: ok ? "" : String(detail) }); };
+    window.results = results;
+    const log = document.getElementById("log");
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+    document.body.appendChild(renderer.domElement);
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x202530);
+    const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.05, 50);
+    camera.layers.enable(1);                      // the desktop view is the left eye (layer 1) plus layer 0
+
+    const mode = new URLSearchParams(location.search).get("mode") || "sbs";
+    const item = mode === "sbs"
+      ? { mode: "sbs", url: "/api/media/file?root=downloads&path=Movie_sbs.mp4", kind: "video", eyeW: 320, eyeH: 240, key: "k", name: "Movie (3D)", srcRoot: "downloads", srcPath: "Movie.mkv" }
+      : { mode: "mono", url: "/api/media/file?root=downloads&path=Movie.mkv", kind: "video", eyeW: 0, eyeH: 0, key: "m", name: "Movie", srcRoot: "downloads", srcPath: "Movie.mkv" };
+    const screen = createStereoScreen({ renderer, item, onStatus: (t) => console.log("status", t), dist: 2.5 });
+    let trackEvents = 0;
+    screen.onTracks = () => { trackEvents += 1; };
+    scene.add(screen.group);
+    await screen.ready;
+    screen.recenter({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -1 });
+    screen.mount();
+    window.screen3d = screen;
+    let last = performance.now();
+    // A timer, not requestAnimationFrame: a hidden tab gets no animation frames.
+    setInterval(() => {
+      const now = performance.now();
+      screen.update({ dt: (now - last) / 1000, hands: [] });
+      last = now;
+      renderer.render(scene, camera);
+      const s = screen.tracks, v = screen.video;
+      if (s && v && !window.done) log.textContent = `t=${v.currentTime.toFixed(2)} audio n=${s.audioN} ext=${s.follower.external} ${s.audioState} sub=${s.subId} ${s.subState} cues=${s.cues.length}`;
+    }, 33);
+
+    const s = screen.tracks;
+    check("the screen has a tracks session for the 2D original", !!s);
+    await s.ready;
+    check("onTracks is called when the tracks arrive", trackEvents > 0, trackEvents);
+    check("two audio tracks and six subtitle tracks", s.tracks.audio.length === 2 && s.tracks.subtitles.length === 6, JSON.stringify(s.tracks));
+    check("the dock offers the panel", tracksOffered(s));
+    check("... and shows its button in the viewer", dockButtons("viewer", { tracks: true }).some((b) => b.id === "tracks")
+      && !dockButtons("viewer", {}).some((b) => b.id === "tracks"));
+
+    // The panel's rows
+    let rows = tracksRows(s);
+    check("rows: subtitles on/off, subtitle track, audio", rows.map((r) => r.id).join() === "subs,sub,audio", JSON.stringify(rows));
+    check("short labels tell same-language tracks apart",
+      trackShortLabel({ label: "English", forced: true }, [{ label: "English" }, { label: "English", forced: true }]) === "English Forced"
+      && trackShortLabel({ label: "German" }, [{ label: "German" }]) === "German");
+    applyTracksChoice(s, "sub:1");                               // German (ASS)
+    await sleep(800);
+    check("picking a subtitle track turns subtitles on", s.subId === "s4" && tracksRows(s)[0].options[0].on, s.subId);
+    applyTracksChoice(s, "audio:1");
+    await sleep(100);
+    check("picking an audio track", s.audioN === 1 && s.follower.external, s.audioN);
+    screen.video.pause();
+    screen.video.currentTime = 7.5;
+    await sleep(1200);
+    const mesh = screen.content.group.children.find((m) => m.name === "subtitles") || { visible: false, layers: {}, position: {}, scale: {} };
+    check("a subtitle plane exists while a cue is on screen", mesh && mesh.visible, mesh ? mesh.visible : "none");
+    check("... on layer 0: the same image for both eyes", mesh && mesh.layers.mask === 1, mesh && mesh.layers.mask);
+    check("... nearer than the picture", mesh && mesh.position.z > 0.05 && mesh.position.z <= 0.2, mesh && mesh.position.z);
+    check("... the size of the whole picture, not one eye's half", mesh && mesh.scale.x === 1 && mesh.scale.y === 1);
+    window.shot = "german-sign";
+    await sleep(400);
+    applyTracksChoice(s, "subs:off");
+    await sleep(300);
+    check("subtitles off hides the plane", !s.subId && (!mesh.visible || screen.content.subs.key === ""), s.subId);
+    applyTracksChoice(s, "subs:on");
+    await sleep(800);
+    check("on again brings the same track back", s.subId === "s4", s.subId);
+    applyTracksChoice(s, "sub:2");                               // PGS
+    await sleep(800);
+    screen.video.currentTime = 2.5;
+    await sleep(1200);
+    window.shot = "pgs";
+    check("a PGS picture is drawn on the plane", s.subKind === "picture" && mesh.visible, `${s.subKind} ${mesh.visible}`);
+    // audio follows a seek
+    await screen.video.play().catch(() => {});
+    screen.video.currentTime = 30;
+    await sleep(3000);
+    const d = s.follower.drift();
+    check("audio follows the 3D video after a seek", Math.abs(d) < 0.1 && !s.follower.st.audio.paused, d);
+    window.done = true;
+    log.textContent += "\n" + results.map((r) => (r.ok ? "PASS " : "FAIL ") + r.label + (r.detail ? "  (" + r.detail + ")" : "")).join("\n");
+  </script>
+</body>
+</html>

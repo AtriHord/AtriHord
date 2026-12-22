@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Tracks harness - audio and subtitle tracks in the 2D player</title>
+  <!-- Served by tests/ui/tracks_preview_server.py. The real control bar (player.js wrapWithCustomControls) with
+       js/tracks.js on it, over the test video of tests/server_checks/media_tracks_check.py. -->
+  <link rel="stylesheet" href="/web_files/css/main.css">
+  <style>
+    body { background: #111; color: #ddd; font: 14px system-ui, sans-serif; margin: 16px; }
+    #stage { width: min(960px, 100%); aspect-ratio: 16 / 9; background: #000; display: flex; align-items: center; justify-content: center; }
+    #stage .media-player-wrap { width: 100%; height: 100%; }
+    #stage .media-player-wrap video { width: 100%; height: 100%; object-fit: contain; }
+    #log { white-space: pre; font: 12px ui-monospace, monospace; margin-top: 8px; }
+    button.pick { margin: 6px 6px 0 0; }
+  </style>
+</head>
+<body>
+  <div>
+    <button class="pick" data-path="Movie.mkv">Movie.mkv (2 audio, 3 embedded + 3 sidecar subtitles)</button>
+    <button class="pick" data-path="plain.mp4">plain.mp4 (no tracks to pick)</button>
+  </div>
+  <div id="stage"></div>
+  <div id="log"></div>
+  <script>
+    // player.js reads these from the media page; the harness has none of it.
+    window.activePreviewList = []; window.currentPreviewIndex = 0;
+  </script>
+  <script src="/web_files/js/player.js"></script>
+  <script src="/web_files/js/tracks-core.js"></script>
+  <script src="/web_files/js/tracks.js"></script>
+  <script>
+    const stage = document.getElementById('stage');
+    const log = document.getElementById('log');
+    function open(path) {
+      stage.querySelectorAll('video, audio').forEach((m) => { m.pause(); m.removeAttribute('src'); m.load(); });
+      stage.innerHTML = '';
+      const video = document.createElement('video');
+      video.loop = true;
+      video.src = `/api/media/file?root=downloads&path=${encodeURIComponent(path)}`;
+      stage.appendChild(wrapWithCustomControls(video));
+      window.session = attachPreviewTracks(video, { root: 'downloads', path, type: 'video' });
+      window.video = video;
+      video.play().catch(() => {});
+    }
+    document.querySelectorAll('.pick').forEach((b) => b.addEventListener('click', () => open(b.dataset.path)));
+    setInterval(() => {
+      const s = window.session, v = window.video;
+      if (!s || !v) return;
+      const f = s.follower, a = f.st.audio;
+      log.textContent = [
+        `video t=${v.currentTime.toFixed(2)} paused=${v.paused} muted(view)=${v.muted} volume=${v.volume.toFixed(2)}`,
+        `audio n=${s.audioN} external=${f.external} state=${s.audioState} ` + (a ? `src=${(a.getAttribute('src') || '').split('&n=')[1] || ''} a.t=${a.currentTime.toFixed(2)} paused=${a.paused} rate=${a.playbackRate.toFixed(3)} drift=${f.external && f.ready ? f.drift().toFixed(3) : '-'}` : ''),
+        `sub=${s.subId} kind=${s.subKind} state=${s.subState} cues=${s.cues.length} on screen=${JSON.stringify(s.activeCues(v.currentTime).map((c) => c.text || 'picture'))}`,
+      ].join('\n');
+    }, 250);
+  </script>
+</body>
+</html>

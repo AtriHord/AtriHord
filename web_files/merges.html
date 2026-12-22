@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Song merge proposals</title>
+  <link rel="stylesheet" href="/css/atrihord.css">
+  <link rel="stylesheet" href="/css/main.css">
+  <style>
+    .mp { max-width: 980px; margin: 0 auto; padding: 16px; }
+    .mp-card { border: 1px solid var(--border, #444); border-radius: 8px; padding: 12px; margin: 12px 0; }
+    .mp-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .mp-side { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; padding: 6px; border-radius: 6px; border: 2px solid transparent; }
+    .mp-side.pick { border-color: #4a9eff; }
+    .mp-side img { width: 120px; height: 120px; object-fit: cover; background: #222; border-radius: 4px; }
+    .mp-meta { font-size: 13px; line-height: 1.5; word-break: break-word; }
+    .mp-actions { margin-top: 10px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .mp-actions input { min-width: 220px; }
+    .mp small { opacity: .7; }
+  </style>
+</head>
+<body>
+  <div class="top-bar"><a href="/music.html" class="nav-link">&larr; Music</a><div data-ah-user data-logout="/logout"></div></div>
+  <div class="mp">
+    <h1>Song merge proposals</h1>
+    <p id="sum">Loading…</p>
+    <div id="list"></div>
+  </div>
+<script>
+const $ = (s) => document.querySelector(s);
+const fmt = (s) => s ? Math.floor(s / 60) + ":" + String(Math.round(s % 60)).padStart(2, "0") : "?";
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const q = (x) => x ? `${x.kbps || "?"} kbit/s, cover ${x.cover || 0} px` : "";
+
+async function load() {
+  const r = await fetch("/api/music/merge-proposals");
+  if (!r.ok) { $("#sum").textContent = "Not allowed or failed (" + r.status + ")"; return; }
+  const d = await r.json();
+  $("#sum").textContent = d.proposals.length + " open, " + d.declined + " declined. Nothing merges until you approve here.";
+  $("#list").innerHTML = "";
+  for (const p of d.proposals) $("#list").appendChild(card(p));
+}
+
+function side(p, which) {
+  const was = p[which + "_was"] || [];
+  const div = document.createElement("div");
+  div.className = "mp-side";
+  div.dataset.side = which;
+  div.innerHTML = `<img src="${p[which + "_cover"]}" alt="" loading="lazy">
+    <div class="mp-meta"><b>${which === "keep" ? "Kept file" : "Dropped file"}</b><br>
+    ${esc(was[0])} &ndash; ${esc(was[1])}<br>${fmt(p[which + "_duration"])} &middot; ${esc(q(p[which + "_quality"]))}<br>
+    <a href="${p[which + "_url"]}" target="_blank" onclick="event.stopPropagation()">play on our server</a><br>
+    <small>${esc(p[which][1])}</small></div>`;
+  return div;
+}
+
+function card(p) {
+  const el = document.createElement("div");
+  el.className = "mp-card";
+  let cover = "keep";
+  el.innerHTML = `<div><b>${esc(p.artist)} &ndash; ${esc(p.title)}</b> <small>(${esc(p.kind)}; bit errors ${p.ber ?? "?"}, tone gap ${p.tone ?? "?"} dB, length gap ${p.apart ?? "?"} s)</small></div>
+    <div class="mp-sides"></div>
+    <div class="mp-actions"><small>Click a side to choose its cover.</small>
+      <input class="t" value="${esc(p.title)}" aria-label="title"><input class="a" value="${esc(p.artist)}" aria-label="artist">
+      <button class="btn m">Merge</button><button class="btn btn-quiet d">Not the same</button></div>`;
+  const sides = el.querySelector(".mp-sides");
+  for (const w of ["keep", "drop"]) {
+    const s = side(p, w);
+    s.onclick = () => { cover = w; sides.querySelectorAll(".mp-side").forEach((x) => x.classList.toggle("pick", x === s)); };
+    sides.appendChild(s);
+  }
+  sides.firstChild.classList.add("pick");
+  const send = async (action) => {
+    el.style.opacity = .5;
+    const r = await fetch("/api/music/merge-proposals/decide", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: p.id, action, cover, title: el.querySelector(".t").value, artist: el.querySelector(".a").value }) });
+    if (r.ok) el.remove(); else { el.style.opacity = 1; alert("Failed: " + r.status); }
+  };
+  el.querySelector(".m").onclick = () => send("merge");
+  el.querySelector(".d").onclick = () => send("decline");
+  return el;
+}
+load();
+</script>
+</body>
+</html>

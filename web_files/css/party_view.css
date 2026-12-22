@@ -1,0 +1,49 @@
+/* The signed-out watch-together page (party.html, party_gone.html). Tokens and primitives: atrihord.css. */
+.pv { margin: 0; background: var(--page); color: var(--ink); min-height: 100vh; }
+.pv [hidden] { display: none !important; }
+.pv-top { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.pv-top h1 { font-size: 1.05rem; margin: 0; }
+.pv-signin { margin-left: auto; text-decoration: none; }
+
+.pv-main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; padding: 16px;
+  max-width: 1600px; margin: 0 auto; }
+@media (max-width: 900px) { .pv-main { grid-template-columns: minmax(0, 1fr); padding: 8px; } }
+
+/* container-type: a sideways video is turned by swapping the stage's width and height */
+.pv-stage { position: relative; container-type: size; width: 100%; height: min(70vh, 56.25vw); min-height: 220px;
+  background: #000; overflow: hidden; border-radius: 8px; }
+.pv-stage video, .pv-picture { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: contain; }
+.pv-stage.turn180 video, .pv-stage.turn180 .pv-picture { transform: rotate(180deg); }
+.pv-stage.turn90 video, .pv-stage.turn90 .pv-picture,
+.pv-stage.turn270 video, .pv-stage.turn270 .pv-picture { left: 50%; top: 50%; width: 100cqh; height: 100cqw; }
+.pv-stage.turn90 video, .pv-stage.turn90 .pv-picture { transform: translate(-50%, -50%) rotate(90deg); }
+.pv-stage.turn270 video, .pv-stage.turn270 .pv-picture { transform: translate(-50%, -50%) rotate(270deg); }
+/* a song: the element plays it, the cover is what is seen */
+.pv-stage.audio video { visibility: hidden; }
+.pv-stage.nocover::after { content: "♫"; position: absolute; left: 50%; top: 50%;
+  transform: translate(-50%, -50%); font-size: 96px; color: #605f59; }
+.pv-stage:fullscreen { height: 100%; border-radius: 0; }
+.pv-subs { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+.pv-note { position: absolute; left: 0; right: 0; bottom: 12px; text-align: center; color: #e6e4db;
+  text-shadow: 0 1px 3px #000; padding: 0 12px; pointer-events: none; }
+.pv-tap { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+
+.pv-progress { height: 4px; background: var(--surface-2); border-radius: 2px; margin-top: 8px; }
+.pv-progress span { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 2px; }
+.pv-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.pv-now { flex: 1 1 220px; min-width: 0; }
+.pv-title { font-weight: 600; overflow-wrap: anywhere; }
+.pv-time, .pv-empty { color: var(--muted); font-size: .85rem; }
+.pv-select { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: .85rem; }
+.pv-select select { max-width: 200px; }
+
+.pv-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.pv-side h2 { font-size: .95rem; margin: 0 0 8px; }
+.pv-queue, .pv-people { list-style: none; margin: 0; padding: 0; }
+.pv-queue li { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.pv-queue img, .pv-queue .pv-noimg { width: 48px; height: 36px; object-fit: cover; flex: none;
+  border-radius: 4px; background: var(--surface-2); }
+.pv-queue span { overflow-wrap: anywhere; min-width: 0; }
+.pv-people li { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; }
+
+.pv-end { max-width: 520px; margin: 12vh auto; padding: 0 16px; text-align: center; }

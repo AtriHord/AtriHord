@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#131312">
+  <title>Watch</title>
+  <!-- atrihord.css holds the design tokens and shared components of every page. main.css brings the
+       2D player's own styles (player.js). -->
+  <link rel="stylesheet" href="/css/atrihord.css">
+  <link rel="stylesheet" href="/css/main.css">
+  <link rel="stylesheet" href="/css/party.css?v=1">
+  <link rel="stylesheet" href="/css/watch.css?v=20261204party">
+</head>
+<body class="ah watch-app">
+  <header class="wa-top">
+    <a class="wa-brand" href="#/" aria-label="Watch home"><span class="wa-brand-mark" aria-hidden="true"></span>Watch</a>
+    <nav class="wa-tabs" aria-label="Watch">
+      <a href="#/" data-nav="home">Home</a>
+      <a href="#/shows" data-nav="shows">Shows</a>
+      <a href="#/movies" data-nav="movies">Movies</a>
+    </nav>
+    <form class="wa-search" id="waSearchForm" role="search" autocomplete="off">
+      <svg class="wa-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+      <input type="search" id="waSearch" placeholder="Search shows and movies" aria-label="Search">
+    </form>
+    <div class="wa-top-end">
+      <span class="wa-party-slot" id="waTopParty"></span>
+      <button type="button" class="wa-top-link wa-vr-btn" id="waVrBtn" hidden title="Watch in the headset">VR</button>
+      <a class="wa-top-link" id="waSettingsLink" href="/settings.html#watch" hidden title="Choose the folders, rescan">Folders</a>
+      <a class="wa-top-link" href="/media.html" title="The media library">Library ↗</a>
+      <div data-ah-user data-logout="/logout"></div>
+    </div>
+  </header>
+
+  <main class="wa-main" id="waMain" tabindex="-1">
+    <div class="wa-loading" id="waLoading">Loading the library…</div>
+  </main>
+
+  <!-- Playback: the media library's own 2D player (player.js) on a stage of its own. -->
+  <div class="wa-player" id="waPlayer" role="dialog" aria-modal="true" aria-label="Player" hidden>
+    <div class="wa-player-top">
+      <button type="button" class="wa-icon-btn" id="waPlayerBack" aria-label="Back" title="Back (Esc)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
+      <div class="wa-player-title"><div id="waPlayerTitle"></div><div class="wa-player-sub" id="waPlayerSub"></div></div>
+      <span class="wa-party-slot" id="waPlayerParty"></span>
+    </div>
+    <div class="wa-player-stage" id="waPlayerStage"></div>
+  </div>
+
+  <!-- Manual corrections (admins): what a folder or file is. -->
+  <dialog class="wa-dialog" id="waFix">
+    <form method="dialog" id="waFixForm">
+      <h2 id="waFixTitle">Fix</h2>
+      <p class="wa-help" id="waFixPath"></p>
+      <div id="waFixFields"></div>
+      <p class="wa-error" id="waFixError" hidden></p>
+      <div class="wa-dialog-actions">
+        <button type="button" class="wa-btn wa-btn-ghost" id="waFixClear" title="Remove every correction on this folder or file">Reset to detected</button>
+        <span class="wa-grow"></span>
+        <button type="button" class="wa-btn wa-btn-ghost" id="waFixCancel">Cancel</button>
+        <button type="submit" class="wa-btn wa-btn-primary" id="waFixSave">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="wa-toast" id="waToast" role="status" hidden></div>
+
+  <script src="/js/player.js?v=20261204party"></script>
+  <!-- The media page's player features: Smooth motion and the ⚙ settings (interp.js), audio and
+       subtitle tracks (tracks-core.js, tracks.js; the tracks worker's). -->
+  <script src="/js/interp.js?v=20261129x"></script>
+  <script src="/js/tracks-core.js?v=1"></script>
+  <script src="/js/tracks.js?v=1"></script>
+  <!-- Watch together: the client core, the invite link's QR code and the shared room panel. -->
+  <script src="/js/party.js?v=1"></script>
+  <script src="/js/party-qr.js?v=1"></script>
+  <script src="/js/party-ui.js?v=1"></script>
+  <script src="/js/watch.js?v=20261204party"></script>
+  <!-- The watch VR viewer (js/vr/watch-app.js): only the watch library, its own layout and film controls. -->
+  <script type="module" src="/js/vr/watch-entry.js?v=20261205party"></script>
+  <script src="/js/atrihord-user.js" defer></script>
+</body>
+</html>

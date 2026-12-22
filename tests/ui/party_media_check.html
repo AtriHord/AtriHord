@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Watch together - main view check</title>
+<style>
+  body { margin: 0; font: 12px monospace; background: #222; color: #ddd; }
+  iframe { width: 640px; height: 600px; border: 1px solid #555; }
+  #log { white-space: pre-wrap; padding: 8px; }
+</style>
+</head>
+<body>
+<!-- Driven by tests/ui/party_media_ui_check.py. Left: ann (admin, host). Right: bob (guest member). -->
+<iframe id="ann" allow="autoplay; fullscreen"></iframe><iframe id="bob" allow="autoplay; fullscreen"></iframe>
+<div id="log"></div>
+<script>
+const port = location.port;
+const frames = { ann: document.getElementById('ann'), bob: document.getElementById('bob') };
+const urls = { ann: `http://localhost:${port}/media.html`, bob: `http://127.0.0.1:${port}/media.html` };
+const waiting = new Map();
+let seq = 0;
+window.addEventListener('message', (e) => {
+  const w = e.data && waiting.get(e.data.id);
+  if (!w) return;
+  waiting.delete(e.data.id);
+  if (e.data.err) w.reject(new Error(e.data.err)); else w.resolve(e.data.r);
+});
+function run(who, code, timeout = 8000) {
+  const id = ++seq;
+  return new Promise((resolve, reject) => {
+    waiting.set(id, { resolve, reject });
+    setTimeout(() => { if (waiting.delete(id)) reject(new Error('no answer from ' + who)); }, timeout);
+    frames[who].contentWindow.postMessage({ id, run: code }, '*');
+  });
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(who, code, ms = 8000) {
+  const end = Date.now() + ms;
+  let last;
+  while (Date.now() < end) {
+    try { last = await run(who, code, 2000); if (last) return last; } catch (e) { last = e.message; }
+    await sleep(150);
+  }
+  throw new Error(`timed out on ${who}: ${code} (last: ${JSON.stringify(last)}) state: ${JSON.stringify(await run(who, STATE).catch(String))}`);
+}
+async function load(who, query) {
+  await new Promise((resolve) => { frames[who].onload = resolve; frames[who].src = urls[who] + (query || ''); });
+  await until(who, "!!window.PartyGallery && document.querySelectorAll('.media-tile').length > 0");
+}
+async function report(body) {
+  await fetch('/__result', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+}
+async function check(name, fn) {
+  try {
+    await fn();
+    await report({ name, ok: true });
+    document.getElementById('log').textContent += 'PASS ' + name + '\n';
+  } catch (e) {
+    await report({ name, ok: false, detail: String(e.message || e) });
+    document.getElementById('log').textContent += 'FAIL ' + name + ' - ' + (e.message || e) + '\n';
+  }
+}
+const expect = (cond, what) => { if (!cond) throw new Error(what); };
+
+const MEDIA = "document.querySelector('#mediaPreviewBody video, #mediaPreviewBody audio')";
+const STATE = `(() => { const m = ${MEDIA}; const img = document.querySelector('#mediaPreviewBody img.media-preview-media');
+  const ui = PartyGallery.ui; const r = ui.room; return {
+  open: document.getElementById('mediaPreviewModal').style.display === 'flex', party: currentPreviewParty,
+  title: document.getElementById('mediaPreviewTitle').textContent,
+  tag: m ? m.tagName : img ? 'IMG' : null, src: m ? m.getAttribute('src') : img ? img.getAttribute('src') : null,
+  paused: m ? m.paused : null, t: m ? m.currentTime : null, loop: m ? m.loop : null, ready: m ? m.readyState : null,
+  now: r && r.now && r.now.title, playing: r && r.clock.playing, queue: r && r.queue.map((e) => e.title),
+  bar: (() => { const b = document.querySelector('.party-bar'); return b && !b.hidden ? b.textContent : null; })() }; })()`;
+// Both users are frames of one tab and so share its history: close the viewer as a Back press leaves it,
+// without the history.back() that could pop the other frame's entry.
+const CLOSE = 'closeMediaPreview(true), true';
+const state = (who) => run(who, STATE);
+// What a person does, with the player's own controls and keys.
+const press = (who) => run(who, "document.querySelector('#mediaPreviewBody .custom-controls-btn').click(), true");
+const space = (who) => run(who, "document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })), true");
+const seekTo = (who, t) => run(who, `(() => { const bar = document.querySelector('#mediaPreviewBody .custom-controls-seek');
+  bar.value = String(${t} / ${MEDIA}.duration * 1000); bar.dispatchEvent(new Event('input', { bubbles: true }));
+  bar.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+const tile = (who, name) => run(who, `document.querySelector('.media-tile[data-path="${name}"]').click(), true`);
+const inRoom = (name) => `(() => { const s = ${STATE}; return s.open && !!s.party && s.title.startsWith('${name}'); })()`;
+const playing = `(() => { const m = ${MEDIA}; return !!m && !m.paused && m.readyState >= 3; })()`;
+const paused = `(() => { const m = ${MEDIA}; return !!m && m.paused; })()`;
+async function inSync(limit = 1.0) {
+  const end = Date.now() + 10000;
+  let diff;
+  while (Date.now() < end) {
+    const [a, b] = await Promise.all([state('ann'), state('bob')]);
+    diff = a.t === null || b.t === null ? null : Math.abs(a.t - b.t);
+    if (diff !== null && diff < limit) return diff;
+    await sleep(300);
+  }
+  throw new Error('not in sync: ' + diff);
+}
+const perms = (p) => run('ann', `PartyGallery.ui.party.setPerms(${JSON.stringify(p)})`);
+const bobCan = (what, want = true) => until('bob', `PartyGallery.ui.can('${what}') === ${want}`);
+
+(async () => {
+  let token = null;
+  await check('both pages load with Watch together buttons', async () => {
+    await load('ann', '?root=downloads');
+    await load('bob');
+    for (const who of ['ann', 'bob']) {
+      expect(await run(who, "document.querySelectorAll('.party-open').length") === 2, who + ': top bar and viewer button');
+    }
+  });
+
+  await check('host starts a room on the open video; the member joins and sees it', async () => {
+    await tile('ann', 'clip.webm');
+    await until('ann', playing);
+    expect(await run('ann', 'PartyGallery.ui.start()'), 'start failed');
+    token = await run('ann', 'PartyGallery.ui.party.token');
+    expect(token, 'no token');
+    await until('ann', inRoom('clip'));
+    expect(await run('bob', `PartyGallery.ui.join('${token}')`), 'join failed');
+    await until('bob', inRoom('clip'));
+    await until('bob', playing);
+    const b = await state('bob');
+    expect(b.loop === false, 'room video must not loop');
+    expect(await run('bob', `(() => { const v = document.getElementById('mediaVrBtn'); const was = v.hidden; v.hidden = false;
+      const shown = getComputedStyle(v).display !== 'none'; v.hidden = was; return shown; })()`), 'VR button styled away in the room view');
+    expect(b.bar && b.bar.startsWith('Everyone in the room'), 'bar: ' + b.bar);
+    await inSync();
+  });
+
+  await check('video: host seek and pause reach the member', async () => {
+    await seekTo('ann', 40);
+    await until('bob', `${MEDIA}.currentTime > 39`);
+    await inSync();
+    await press('ann');
+    await until('bob', paused);
+    await inSync(0.6);
+    await space('ann');
+    await until('bob', playing);
+  });
+
+  await check('video: a member without control cannot pause or seek the room', async () => {
+    await press('bob');
+    await sleep(800);
+    await until('bob', playing, 5000);
+    expect((await state('ann')).playing, 'the room stopped');
+    await seekTo('bob', 5);
+    await sleep(800);
+    await until('bob', `${MEDIA}.currentTime > 38`);
+    expect((await state('ann')).t > 38, 'the host was moved');
+  });
+
+  await check('video: with control allowed the member pauses everyone', async () => {
+    await perms({ control: true });
+    await bobCan('control');
+    await press('bob');
+    await until('ann', paused);
+    await press('bob');
+    await until('ann', playing);
+    await perms({ control: false });
+    await bobCan('control', false);
+  });
+
+  await check('the host panel shows the three permission toggles and no stray text', async () => {
+    await run('ann', 'PartyGallery.ui.open(), true');
+    await until('ann', "document.querySelectorAll('.party-panel input[data-perm]').length === 3");
+    await run('ann', 'PartyGallery.ui.close(), true');
+    const text = await run('bob', "document.querySelector('.party-root').textContent");
+    expect(!/\[object|null/.test(text), 'panel text: ' + text);
+  });
+
+  await check('image: opening it shows it to the room (host), arrows too', async () => {
+    await tile('ann', 'picture.png');
+    await until('ann', inRoom('picture'));
+    await until('bob', inRoom('picture'));
+    await until('bob', "!!document.querySelector('#mediaPreviewBody img.media-preview-media')");
+    await run('ann', "document.getElementById('nxNextBtn').click(), true");
+    await until('bob', inRoom('second'));
+    await until('ann', inRoom('second'));
+  });
+
+  await check('member without play now browses privately and comes back', async () => {
+    await tile('bob', 'clip.webm');
+    await until('bob', "!currentPreviewParty && document.getElementById('mediaPreviewTitle').textContent === 'clip.webm'");
+    const b = await state('bob');
+    expect(b.bar && b.bar.startsWith('Only you see this'), 'bar: ' + b.bar);
+    expect(!/Show in room now|Add to room queue/.test(b.bar), 'offered without permission: ' + b.bar);
+    expect((await state('ann')).now === 'second', 'the room changed');
+    await run('bob', "[...document.querySelectorAll('.party-bar-btn')].find((x) => x.textContent === 'Back to the room').click(), true");
+    await until('bob', inRoom('second'));
+  });
+
+  await check('audio: plays in sync, pause follows', async () => {
+    await tile('ann', 'tone.ogg');
+    await until('ann', inRoom('tone'));
+    await until('bob', inRoom('tone'));
+    await until('bob', playing);
+    await inSync();
+    await press('ann');
+    await until('bob', paused);
+    await press('ann');
+    await until('bob', playing);
+  });
+
+  await check('item menu: room actions follow the permissions; queue and next', async () => {
+    const menu = (who, name) => run(who, `(() => { const t = document.querySelector('.media-tile[data-path="${name}"]');
+      t.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 50, clientY: 50 }));
+      const items = [...document.querySelectorAll('#mediaContextMenu .context-menu-item')].map((x) => x.textContent);
+      hideContextMenu(); return items; })()`);
+    let items = await menu('bob', 'short.webm');
+    expect(!items.some((x) => /room/.test(x)), 'no permission, but: ' + items);
+    items = await menu('ann', 'short.webm');
+    expect(items.includes('Show in room now') && items.includes('Add to room queue'), 'host menu: ' + items);
+    await perms({ queue: true });
+    await bobCan('queue');
+    items = await menu('bob', 'short.webm');
+    expect(items.includes('Add to room queue') && !items.includes('Show in room now'), 'member menu: ' + items);
+    await run('bob', `(() => { document.querySelector('.media-tile[data-path="short.webm"]').dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true }));
+      [...document.querySelectorAll('#mediaContextMenu .context-menu-item')].find((x) => x.textContent === 'Add to room queue').click(); return true; })()`);
+    await until('ann', 'PartyGallery.ui.room.queue.length === 1');
+    await until('ann', "[...document.querySelectorAll('.party-bar-btn')].some((x) => x.textContent === 'Next in queue')");
+    await run('ann', "[...document.querySelectorAll('.party-bar-btn')].find((x) => x.textContent === 'Next in queue').click(), true");
+    await until('bob', inRoom('short'));
+    await until('bob', playing);
+    await perms({ queue: false });
+  });
+
+  await check('with play now allowed, the member opening an item shows it to the room', async () => {
+    await perms({ play_now: true });
+    await bobCan('play_now');
+    await tile('bob', 'picture.png');
+    await until('ann', inRoom('picture'));
+    await run('bob', "[...document.querySelectorAll('.party-bar-btn')].find((x) => x.textContent === 'Browse privately').click(), true");
+    await tile('bob', 'second.png');
+    await until('bob', "!currentPreviewParty && document.getElementById('mediaPreviewTitle').textContent === 'second.png'");
+    await sleep(500);
+    expect((await state('ann')).now === 'picture', 'private browsing reached the room');
+    await run('bob', "[...document.querySelectorAll('.party-bar-btn')].find((x) => x.textContent === 'Browse privately').click(), true");
+    await perms({ play_now: false });
+    await bobCan('play_now', false);
+  });
+
+  await check('a closed viewer stays closed while the room moves on; "Show it here" returns', async () => {
+    await run('bob', CLOSE);
+    await run('ann', CLOSE);
+    await sleep(300);
+    await tile('ann', 'clip.webm');
+    await until('ann', inRoom('clip'));
+    await sleep(700);
+    expect(!(await state('bob')).open, 'bob\'s viewer opened by itself');
+    await run('bob', 'PartyGallery.ui.open(), true');
+    await until('bob', "!!document.querySelector('.party-now-action')");
+    await run('bob', "document.querySelector('.party-now-action').click(), true");
+    await until('bob', inRoom('clip'));
+    await until('bob', playing);
+    await inSync();
+  });
+
+  await check('an item from a folder the member cannot see plays from the room, without file actions', async () => {
+    await run('ann', CLOSE);
+    await sleep(300);
+    await run('ann', "loadMedia('', true, 'private').then(() => true)");
+    await until('ann', "!!document.querySelector('.media-tile[data-path=\"secret.webm\"]')");
+    await tile('ann', 'secret.webm');
+    await until('bob', inRoom('secret'));
+    await until('bob', playing);
+    const b = await state('bob');
+    expect(b.src.includes('/api/party/') && !b.src.includes('secret'), 'src: ' + b.src);
+    const hidden = await run('bob', `['mediaFavoriteBtn', 'mediaInfoBtn', 'mediaMoreBtn']
+      .every((id) => getComputedStyle(document.getElementById(id)).display === 'none')`);
+    expect(hidden, 'file actions shown for a hidden item');
+    await inSync();
+  });
+
+  await check('leaving closes a hidden item and removes the room controls', async () => {
+    await run('bob', 'history.replaceState(null, ""), PartyGallery.ui.leave().then(() => true)');
+    await until('bob', "(() => { const s = " + STATE + "; return !s.open && !s.bar && !PartyGallery.ui.active; })()");
+    await tile('bob', 'clip.webm');
+    await until('bob', playing);
+    const b = await state('bob');
+    expect(b.loop === true && !b.party && !b.bar, 'ordinary preview again: ' + JSON.stringify(b));
+    await run('bob', CLOSE);
+  });
+
+  await check('the invite address /media.html?party=<token> joins', async () => {
+    await load('bob', '?party=' + token);
+    await until('bob', inRoom('secret'), 12000);
+    expect(!(await run('bob', 'location.search')).includes('party='), 'token left in the address');
+  });
+
+  await check('no script errors', async () => {
+    for (const who of ['ann', 'bob']) {
+      const errors = await run(who, 'window.__errors');
+      expect(!errors.length, who + ': ' + errors.join(' | '));
+    }
+  });
+  await report({ done: true });
+})();
+</script>
+</body>
+</html>

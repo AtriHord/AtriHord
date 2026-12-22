@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AtriHord scene sheet</title>
+<!-- Contact sheet of our own scenes (modules/visualizer/scenes.js, read from the source folder, not the installed
+     copy): every scene in a canvas of its own, all on the test music, so one screenshot shows the whole set.
+       py tests/ui/vr_preview_server.py 8781  ->  http://127.0.0.1:8781/tests/ui/vis_scene_sheet.html
+     Query: ?only=Aurora,Loom  (name parts)   ?scheme=ember   ?cols=3   ?w=640&h=360 (canvas size)   ?new=1 (the newest scenes)
+     After Start:
+       SHEET.scheme('ice')                    rebuild every scene in another colour scheme
+       await SHEET.measure(6)                 per scene: does it react? Each scene runs once on the music and once in
+                                              silence; mean brightness, its spread over time (std) and the mean change
+                                              between frames (motion). A scene that ignores the music has the same
+                                              numbers in both.
+       SHEET.errors                           shader / equation errors caught while rendering
+     Without a person: tests/ui/vis_scene_shots.py opens this page in headless Chrome with ?auto=1&shots=4,9 (seconds)
+     and optionally &measure=5; the page then starts by itself and POSTs the sheets (PNG) and a report to that script. -->
+<style>
+  html, body { margin: 0; background: #000; color: #eee; font: 12px system-ui, sans-serif; }
+  #grid { display: grid; gap: 2px; }
+  .cell { position: relative; }
+  .cell canvas { width: 100%; height: auto; display: block; }
+  .cell b { position: absolute; left: 6px; top: 4px; font-size: 13px; text-shadow: 0 0 4px #000, 0 0 4px #000; }
+  #go { position: fixed; inset: 0; font-size: 20px; }
+</style>
+</head>
+<body>
+<button id="go" type="button">Start</button>
+<div id="grid"></div>
+<script src="/modules/visualizer/vendor/butterchurn.min.js"></script>
+<script src="/modules/visualizer/design.js"></script>
+<script>
+  // &scenes=/path/to/scenes.js shows another copy of the scene file (same server only)
+  (function () {
+    const alt = new URLSearchParams(location.search).get('scenes') || '';
+    document.write('<script src="' + (/^\/[\w\/.-]+\.js$/.test(alt) ? alt : '/modules/visualizer/scenes.js') + '"><\/script>');
+  })();
+</script>
+<script src="vis_test_audio.js"></script>
+<script>
+(() => {
+  const BC = (window.butterchurn && window.butterchurn.default) || window.butterchurn;
+  const q = new URLSearchParams(location.search);
+  const W = +(q.get('w') || 480), H = +(q.get('h') || 270);
+  const NEW = ['Arc Storm', 'Orbit Garden', 'Mosaic Glass', 'Mercury Pool', 'Wire Globe'];
+  const only = q.get('new') ? NEW : (q.get('only') || '').split(',').filter(Boolean);
+  VisDesign.use(q.get('scheme') || 'spectrum');
+  const wanted = () => VisPresets.set(VisDesign).filter((s) => !only.length || only.some((o) => s.name.toLowerCase().includes(o.toLowerCase())));
+  const grid = document.getElementById('grid');
+  const cells = [], errors = [];
+  let ctx = null, music = null, silence = null;
+  const COLS = +(q.get('cols') || Math.min(3, wanted().length));
+  grid.style.gridTemplateColumns = `repeat(${COLS}, 1fr)`;
+
+  function start() {
+    ctx = new AudioContext();
+    music = ctx.createGain();
+    music.connect(ctx.destination);
+    VisTestAudio.startSynth(ctx, music);
+    silence = ctx.createGain();       // nothing plays into it
+    for (const s of wanted()) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      const c = document.createElement('canvas');
+      c.width = W; c.height = H;
+      const b = document.createElement('b');
+      b.textContent = s.name.replace('AtriHord - ', '');
+      cell.append(c, b);
+      grid.append(cell);
+      const v = BC.createVisualizer(ctx, c, { width: W, height: H, pixelRatio: 1, textureRatio: 1 });
+      v.connectAudio(music);
+      v.loadPreset(s.preset, 0);
+      cells.push({ v, c, name: s.name, on: music });
+    }
+    const loop = () => {
+      requestAnimationFrame(loop);
+      for (const c of cells) {
+        try { c.v.render(); } catch (e) { if (!c.bad) { c.bad = true; errors.push(c.name + ': ' + e.message); } }
+      }
+      if (shotWaiting) { const done = shotWaiting; shotWaiting = null; done(sheetCanvas()); }
+    };
+    requestAnimationFrame(loop);
+  }
+  document.getElementById('go').addEventListener('click', (e) => { e.target.remove(); start(); });
+
+  // one picture of all canvases, taken right after they were rendered (a WebGL canvas is empty a frame later)
+  let shotWaiting = null;
+  function sheetCanvas() {
+    const cols = COLS;
+    const out = document.createElement('canvas');
+    out.width = cols * W; out.height = Math.ceil(cells.length / cols) * H;
+    const g = out.getContext('2d');
+    cells.forEach((cell, i) => {
+      const x = (i % cols) * W, y = Math.floor(i / cols) * H;
+      g.drawImage(cell.c, x, y);
+      g.font = '600 ' + Math.max(13, Math.round(H / 20)) + 'px system-ui, sans-serif';
+      g.shadowColor = '#000'; g.shadowBlur = 4; g.fillStyle = '#eee';
+      g.fillText(cell.name.replace('AtriHord - ', ''), x + 8, y + Math.max(18, Math.round(H / 14)));
+    });
+    return out;
+  }
+  const shot = () => new Promise((done) => { shotWaiting = done; });
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function auto() {
+    const post = (path, body) => fetch(path, { method: 'POST', body });
+    try {
+      start();
+      const t0 = performance.now();
+      for (const sec of (q.get('shots') || '5').split(',').map(Number)) {
+        await wait(Math.max(0, sec * 1000 - (performance.now() - t0)));
+        const sheet = await shot();
+        const blob = await new Promise((r) => sheet.toBlob(r, 'image/png'));
+        await post('/__shot/' + (q.get('tag') || 'sheet') + '_' + String(sec).padStart(2, '0') + 's.png', blob);
+      }
+      const report = { scheme: VisDesign.scheme, errors, state: ctx.state };
+      if (q.get('measure')) report.measure = await SHEET.measure(+q.get('measure'));
+      await post('/__report', JSON.stringify(report));
+    } catch (e) { await post('/__report', JSON.stringify({ failed: String((e && e.stack) || e), errors })); }
+  }
+  if (q.get('auto')) addEventListener('load', () => { document.getElementById('go').remove(); auto(); });
+
+  const small = document.createElement('canvas');
+  small.width = 32; small.height = 18;
+  const sctx = small.getContext('2d', { willReadFrequently: true });
+  function sample(seconds) {
+    return new Promise((done) => {
+      const t0 = performance.now(), got = cells.map(() => []);
+      const tick = () => {
+        if (performance.now() - t0 > 1500) {      // the first 1.5 s are the scene building up
+          cells.forEach((cell, i) => {
+            sctx.drawImage(cell.c, 0, 0, 32, 18);
+            const px = sctx.getImageData(0, 0, 32, 18).data, lum = [];
+            for (let k = 0; k < px.length; k += 4) lum.push(0.3 * px[k] + 0.59 * px[k + 1] + 0.11 * px[k + 2]);
+            got[i].push(lum);
+          });
+        }
+        if (performance.now() - t0 < seconds * 1000) requestAnimationFrame(tick); else done(got.map(stats));
+      };
+      requestAnimationFrame(tick);
+    });
+  }
+  function stats(samples) {
+    const lum = samples.map((s) => s.reduce((a, x) => a + x, 0) / s.length);
+    const mean = lum.reduce((a, x) => a + x, 0) / lum.length;
+    const std = Math.sqrt(lum.reduce((a, x) => a + (x - mean) ** 2, 0) / lum.length);
+    let motion = 0;
+    for (let i = 1; i < samples.length; i++) {
+      let d = 0;
+      for (let k = 0; k < samples[i].length; k++) d += Math.abs(samples[i][k] - samples[i - 1][k]);
+      motion += d / samples[i].length;
+    }
+    motion /= Math.max(1, samples.length - 1);
+    const peak = Math.max(...samples.map((s) => Math.max(...s)));
+    return { mean: +mean.toFixed(1), std: +std.toFixed(2), motion: +motion.toFixed(2), peak: Math.round(peak) };
+  }
+  function listen(node) {
+    for (const cell of cells) {
+      try { cell.v.disconnectAudio(cell.on); } catch (e) { /* not connected */ }
+      cell.v.connectAudio(node);
+      cell.on = node;
+    }
+  }
+  window.SHEET = {
+    errors, cells,
+    scheme(name) {
+      VisDesign.use(name);
+      const set = VisPresets.set(VisDesign);
+      for (const cell of cells) cell.v.loadPreset(set.find((s) => s.name === cell.name).preset, 1);
+      return VisDesign.scheme;
+    },
+    async measure(seconds) {
+      const withMusic = await sample(seconds || 6);
+      listen(silence);
+      await new Promise((r) => setTimeout(r, 4000));     // let the picture of the music fade
+      const quiet = await sample(seconds || 6);
+      listen(music);
+      return Object.fromEntries(cells.map((c, i) => [c.name.replace('AtriHord - ', ''), { music: withMusic[i], silence: quiet[i] }]));
+    },
+  };
+})();
+</script>
+</body>
+</html>

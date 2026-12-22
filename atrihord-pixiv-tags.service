@@ -1,0 +1,16 @@
+# User unit: ~/.config/systemd/user/atrihord-pixiv-tags.service.
+#   systemctl --user daemon-reload && systemctl --user enable --now atrihord-pixiv-tags.service
+[Unit]
+Description=AtriHord pixiv tag sync (artist tags for the character search; slow, human pacing, daily cap)
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/atrihord
+ExecStart=/opt/atrihord/PixivUtil2/pixiv_venv/bin/python -u /opt/atrihord/pixiv_tag_sync.py run
+Restart=always
+RestartSec=300
+TimeoutStopSec=30
+Nice=15
+
+[Install]
+WantedBy=default.target
