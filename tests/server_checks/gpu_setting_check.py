@@ -8,6 +8,7 @@ the way vision/gpus.py does.
 import ast
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -354,5 +355,6 @@ t0 = time.time()
 media_indexer.wait_closed(20, ["tags"])
 check("switched on again: the waiting indexer looks at once, not after ten minutes", 0.3 < time.time() - t0 < 5, time.time() - t0)
 
+shutil.rmtree(tmp, ignore_errors=True)
 print("ALL PASS" if ok else "SOME FAILED")
 sys.exit(0 if ok else 1)

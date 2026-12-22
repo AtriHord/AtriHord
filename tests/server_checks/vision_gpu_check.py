@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -240,5 +241,6 @@ PROVIDER["name"] = "CPUExecutionProvider"
 got = audio()
 check("CUDA does not load: refused, not run on the CPU", got.status_code == 503 and got.get_json()["gpu"] == "no_cuda" and "genre" not in vw.MODELS, got.get_data()[:200])
 
+shutil.rmtree(TMP, ignore_errors=True)
 print("ALL PASS" if ok else "SOME FAILED")
 sys.exit(0 if ok else 1)
