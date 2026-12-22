@@ -33,6 +33,7 @@ pipeline_usage.json
 youtube_download_events.json
 recent_media*.json
 media_dimensions.json
+media_dimensions.sqlite3.lock
 shares.json
 roots.json
 # --- third-party downloader with its own credentials
