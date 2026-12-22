@@ -1,0 +1,55 @@
+{
+ "format": 1,
+ "generated": "2026-12-22T19:15:22Z",
+ "modules": {
+  "visualizer": {
+   "description": "Full-screen music visualizer for the music page: the AtriHord scene set and 127 curated MilkDrop presets (Butterchurn), chosen by the genre of the track (16 genre groups).",
+   "files": [
+    "module.json",
+    "module.js",
+    "vendor/butterchurn.min.js",
+    "design.js",
+    "scenes.js",
+    "conductor.js",
+    "strands.js",
+    "presets-curated.js",
+    "presets-genres.js",
+    "preset-tweaks.js",
+    "genres.js",
+    "visualizer.js"
+   ],
+   "id": "visualizer",
+   "install_default": true,
+   "name": "Visualizer",
+   "sha256": {
+    "conductor.js": "c11d0bba7504821c93ea8a74325e096fe625b1d201251459051a7066dabd05b3",
+    "design.js": "64c19dfdd1e939a5c1148c7bf5a24d903f758b8d888de628e468b39c1c020265",
+    "genres.js": "e3cc15832907815bd91a69a748f6608e1873baa82d33b3b38e147755e43dd7ac",
+    "module.js": "65fc10fd3122a1c98447ab5c16faa00e1bcab070e6fc7c58cab39c9cb4266bc5",
+    "module.json": "06569111e24f9e0e591c7a7b2482f8a406a2938d8c5a5d55cd5e3b02c035e95c",
+    "preset-tweaks.js": "6e9a8881251c4fde89b76e4d3b8ca785d61b8d668fe81145fb7faf4e697f2e00",
+    "presets-curated.js": "673278816744091da1f094526e8e223d4e644cea8375fe921318c17243588f79",
+    "presets-genres.js": "91006a4dfecde28cbac15eddaf77d2990dd992cf450e154cec497b7416333207",
+    "scenes.js": "83204e17aa14dc1cf3aabe0f416105642b319aed0fbf1964bc259ec43100e58a",
+    "strands.js": "ccb712e128e28018d37038523eb8a3e4b8f5d0695e245bcc51941d9a0f2f4b01",
+    "vendor/butterchurn.min.js": "4e67421bc18d48fac4a6ff4e69e2778f770737fbdd4e323438da154085b4818d",
+    "visualizer.js": "2a31f40bc3a27beba422642bd39f5d920db5f35d1440a31f3535f6d39efc89e7"
+   },
+   "sizes": {
+    "conductor.js": 4292,
+    "design.js": 5793,
+    "genres.js": 28296,
+    "module.js": 1523,
+    "module.json": 562,
+    "preset-tweaks.js": 14277,
+    "presets-curated.js": 62122,
+    "presets-genres.js": 842432,
+    "scenes.js": 305790,
+    "strands.js": 29258,
+    "vendor/butterchurn.min.js": 192520,
+    "visualizer.js": 32673
+   },
+   "version": "1.14.1"
+  }
+ }
+}

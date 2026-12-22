@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Watch tracks harness - the watch page's player bar with the track menus</title>
+  <!-- Served by tests/ui/tracks_preview_server.py. Repeats what js/watch.js play() does: ask
+       window.WatchTracks.controls(video, item), then wrapWithCustomControls(video, { extras }), then put the
+       wrap in the page. Checks that the CC and audio/subtitle buttons appear in that bar. Results: window.results. -->
+  <style>body { margin: 0; background: #111; color: #ccc; font: 12px ui-monospace, monospace; } #stage { width: 100%; max-width: 960px; } #log { white-space: pre; padding: 8px; }</style>
+</head>
+<body>
+  <div id="stage"></div>
+  <div id="log"></div>
+  <script src="/web_files/js/player.js"></script>
+  <script src="/web_files/js/tracks-core.js"></script>
+  <script src="/web_files/js/tracks.js"></script>
+  <script>
+    (async () => {
+      const results = [];
+      window.results = results;
+      const check = (label, ok, detail = '') => results.push({ label, ok: !!ok, detail: ok ? '' : String(detail) });
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const it = { id: 'x', root: 'downloads', path: 'Movie.mkv', kind: 'movie' };
+      const video = document.createElement('video');
+      video.preload = 'auto';
+      video.src = '/api/media/file?root=downloads&path=Movie.mkv';
+      // As in watch.js play():
+      let extras = [];
+      check('WatchTracks.controls exists', window.WatchTracks && typeof window.WatchTracks.controls === 'function');
+      try { extras = window.WatchTracks.controls(video, it) || []; } catch (e) { check('controls() does not throw', false, e); }
+      const wrap = wrapWithCustomControls(video, { extras });
+      document.getElementById('stage').replaceChildren(wrap);
+      for (let i = 0; i < 50 && !wrap.querySelector('.tracks-menu-btn:not([hidden])'); i++) await sleep(100);
+      const cc = wrap.querySelector('.tracks-cc-btn'), menu = wrap.querySelector('.tracks-menu-btn');
+      check('the CC button is in the bar and shown', cc && !cc.hidden, cc ? 'hidden' : 'missing');
+      check('the audio/subtitle menu button is in the bar and shown', menu && !menu.hidden, menu ? 'hidden' : 'missing');
+      check('the subtitle canvas sits over the video', !!wrap.querySelector('.tracks-subs-canvas'));
+      menu && menu.click();
+      await sleep(200);
+      const m = wrap.querySelector('.player-settings-menu');
+      check('the menu opens with audio and subtitle entries', m && /Commentary|Japanese/.test(m.textContent) && /German/.test(m.textContent), m ? m.textContent : 'none');
+      window.done = true;
+      document.getElementById('log').textContent = results.map((r) => (r.ok ? 'PASS ' : 'FAIL ') + r.label + (r.detail ? '  (' + r.detail.slice(0, 200) + ')' : '')).join('\n');
+    })();
+  </script>
+</body>
+</html>

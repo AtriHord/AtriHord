@@ -1,0 +1,23 @@
+<!doctype html>
+<!-- The real VR app (web_files/js/vr/app.js) in its desktop preview, with an empty stub library, to look at the Scenes
+     picker without a headset or the media API. Serve the repo root (launch entry vr-env-preview) and open
+     /tests/ui/vr_scenes_check.html. window.h is the app handle: h.press("scenes"), h.scene("env:station"),
+     h.scene("close"), h.snapshot().scenes. window.ST (and S) is settings.js, for checks of the pure logic. -->
+<html><head><meta charset="utf-8"><title>VR scenes check</title>
+<style>html,body{margin:0;height:100%;background:#000}</style></head><body>
+<script type="module">
+import { startVr } from "../../web_files/js/vr/app.js";
+import * as ST from "../../web_files/js/vr/settings.js";
+const S = ST;
+const mem = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => { m.delete(k); } }; };
+window.S = S; window.ST = ST;
+window.store = mem();
+const getJson = async () => ({ items: [], entries: [], roots: [], total: 0 });
+window.start = async (stored, context) => {
+  if (window.h) { window.h.end(); await window.h.ended; }
+  if (stored) window.store.setItem(ST.SETTINGS_KEY, JSON.stringify(stored));
+  window.h = await startVr(context || {}, { preview: true, storage: mem(), settingsStorage: window.store, getJson, autoConvert: false });
+  return window.h.snapshot().scenes;
+};
+window.ready = window.start(null).catch((e) => { console.error(e); return String(e); });
+</script></body></html>

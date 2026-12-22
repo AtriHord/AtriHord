@@ -1,0 +1,19 @@
+# User unit: ~/.config/systemd/user/atrihord-pixiv-follow.service on the media VM.
+# With linger on (loginctl enable-linger) it starts at boot without a login.
+#   systemctl --user daemon-reload && systemctl --user enable --now atrihord-pixiv-follow.service
+[Unit]
+Description=AtriHord pixiv follow sync (backfill + new works of followed artists)
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/atrihord
+# PixivUtil2's venv: it has curl_cffi, which pixiv's reads need.
+ExecStart=/opt/atrihord/PixivUtil2/pixiv_venv/bin/python -u /opt/atrihord/pixiv_follow_sync.py run
+Restart=always
+RestartSec=60
+# A follow-list read is ~45 paged requests; let it finish its tick on stop.
+TimeoutStopSec=300
+Nice=10
+
+[Install]
+WantedBy=default.target

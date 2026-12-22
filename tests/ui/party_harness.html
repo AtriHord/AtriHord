@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Watch together harness</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 12px; }
+  video { width: 320px; height: 180px; background: #000; display: block; }
+  pre { background: #eee; padding: 8px; white-space: pre-wrap; }
+  button { margin: 4px 4px 4px 0; }
+</style>
+</head>
+<body>
+<!-- Served by tests/ui/party_preview_server.py. ?join=<token> joins that room; otherwise "Start" hosts one. -->
+<video id="v" muted controls playsinline></video>
+<div>
+  <button id="start">Start room</button>
+  <button id="pause">Pause</button>
+  <button id="play">Play</button>
+  <button id="seek">Seek 40</button>
+  <button id="next">Next</button>
+  <button id="allow">Allow control</button>
+</div>
+<pre id="out">idle</pre>
+<script src="/web_files/js/party.js"></script>
+<script>
+  const video = document.getElementById("v");
+  const log = [];
+  const adapter = {
+    load(entry, o) { log.push("load " + entry.title); video.src = o.url; },
+    element: () => video,
+    clear() { video.removeAttribute("src"); video.load(); },
+  };
+  const party = AtriParty.create({ adapter });
+  window.party = party;
+  window.partyLog = log;
+  party.on("ended", (why) => log.push("ended " + why));
+  party.on("connection", (mode) => log.push("connection " + mode));
+  party.on("blocked", () => log.push("blocked"));
+  party.on("error", (e) => log.push("error " + (e.code || e.message)));
+  window.summary = () => {
+    const r = party.room;
+    return {
+      connection: party.connection, you: party.me, link: party.link,
+      now: r && r.now && r.now.title, path: r && r.now && r.now.path || null,
+      playing: r && r.clock.playing, room: +party.position().toFixed(2), video: +video.currentTime.toFixed(2),
+      drift: +(video.currentTime - party.position()).toFixed(2), paused: video.paused, rate: video.playbackRate,
+      canControl: party.can("control"),
+      members: r && Object.values(r.members).map((m) => `${m.name}:${m.state}:${m.offset_s}`),
+      queue: r && r.queue.map((e) => e.title), log: log.slice(-8),
+    };
+  };
+  setInterval(() => { document.getElementById("out").textContent = JSON.stringify(window.summary(), null, 1); }, 500);
+  const on = (id, fn) => document.getElementById(id).addEventListener("click", () => fn().catch((e) => log.push("failed " + (e.code || e.message))));
+  on("start", () => party.start({ unit: "watch", item: { path: "clip.webm" }, queue: [{ path: "short.webm" }], playing: true }));
+  on("pause", () => party.pause());
+  on("play", () => party.play());
+  on("seek", () => party.seek(40));
+  on("next", () => party.next());
+  on("allow", () => party.setPerms({ control: true }));
+  const join = new URLSearchParams(location.search).get("join");
+  if (join) party.join(join).catch((e) => log.push("join failed " + (e.code || e.message)));
+</script>
+</body>
+</html>

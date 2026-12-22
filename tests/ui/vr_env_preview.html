@@ -1,0 +1,122 @@
+<!doctype html>
+<!-- Desktop look at the VR backgrounds (web_files/js/vr/environments.js) without a headset or the media API.
+     Serve the repo root (py -m http.server) and open /tests/ui/vr_env_preview.html?env=cinema.
+     Drag to look around, wheel = field of view, 1-4 = background, S = toggle the stand-in media screen.
+     window.view(yawDeg, pitchDeg, fovDeg) and window.info() for scripted checks.
+     ?env=station&place=observation&variant=day picks a place and variant; setEnv(id, place, variant) likewise.
+     P or window.savePreviews() re-renders the Scenes picker's preview pictures (web_files/js/vr/scene_*.webp); that
+     needs tests/ui/vr_preview_server.py as the server (launch entry vr-env-preview), which accepts the upload. -->
+<html><head><meta charset="utf-8"><title>VR backgrounds</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#bar{position:fixed;left:8px;top:8px;color:#cfd3dc;font:13px system-ui;background:rgba(0,0,0,.55);padding:4px 8px;border-radius:6px}</style>
+</head><body><div id="bar"></div>
+<script type="module">
+import * as THREE from "../../web_files/js/vendor/three.module.min.js";
+import { createEnvironment } from "../../web_files/js/vr/environments.js";
+import { SCENES, allPreviews, normalizeScene, normalizeStage, stageAim } from "../../web_files/js/vr/settings.js";
+import { screenSize, stageScale } from "../../web_files/js/vr-logic.js";
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(1);
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const bg0 = new THREE.Color(0x101014);
+scene.background = bg0;
+const camera = new THREE.PerspectiveCamera(90, 1, 0.05, 100);
+camera.rotation.order = "YXZ";
+const EYE = 1.25;
+camera.position.set(0, EYE, 0);
+// the media screen stand-in: 1.5 m high at 1.4 m, 16:9, a grey test picture
+const cv = document.createElement("canvas"); cv.width = 320; cv.height = 180;
+const c2 = cv.getContext("2d"); const g = c2.createLinearGradient(0, 0, 320, 180);
+g.addColorStop(0, "#506070"); g.addColorStop(1, "#a08070"); c2.fillStyle = g; c2.fillRect(0, 0, 320, 180);
+c2.fillStyle = "#fff"; c2.font = "20px sans-serif"; c2.fillText("media screen", 100, 95);
+const stex = new THREE.CanvasTexture(cv); stex.colorSpace = THREE.SRGBColorSpace;
+const screen = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: stex }));
+const screenAim = new THREE.Group(); screenAim.rotation.order = "YXZ"; screenAim.position.set(0, EYE, 0);
+screenAim.add(screen); scene.add(screenAim);
+// the stand-in follows the place's stage like the real screen: its distance, direction and largest size (16:9, slider 100 %)
+function placeStandIn() {
+  const st = env ? normalizeStage(env.stage) : null;
+  const d = st ? st.distance : 1.4, a = 16 / 9;
+  const { w, h } = screenSize(a, d, st ? st.minDistance : undefined, st ? st.maxDistance : undefined);
+  const k = stageScale(1, a, st ? st.tanW : Infinity, st ? st.tanH : Infinity);
+  // as in the app: a staged place is set so that the stage's centre is at eye height, the screen stands flat on it
+  const c = st && st.centre;
+  if (env) env.group.position.y = c ? EYE - c.y : 0;
+  screenAim.rotation.set(0, 0, 0);
+  screenAim.position.set(c ? c.x : 0, EYE, c ? c.z + d : 0);
+  screen.scale.set(w * k, h * k, 1); screen.position.set(0, 0, -d);
+}
+
+const q = new URLSearchParams(location.search);
+let env = null, id = q.get("env") || "cinema", at = normalizeScene({ env: id, place: q.get("place"), variant: q.get("variant") });
+let buildMs = 0;
+function set(next, place, variant) {
+  if (env) { scene.remove(env.group); env.dispose(); env = null; }
+  scene.background = bg0;
+  at = normalizeScene({ env: next, place, variant });
+  id = at.env;
+  const t0 = performance.now();
+  env = createEnvironment(at.env, { place: at.place, variant: at.variant });
+  buildMs = performance.now() - t0;
+  if (env) { scene.add(env.group); if (env.background != null) scene.background = new THREE.Color(env.background); }
+  placeStandIn();
+}
+set(id, at.place, at.variant);
+let yaw = 0, pitch = 0, drag = null;
+addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, yaw, pitch }; });
+addEventListener("pointerup", () => { drag = null; });
+addEventListener("pointermove", (e) => { if (!drag) return; yaw = drag.yaw + (e.clientX - drag.x) * 0.004; pitch = Math.max(-1.5, Math.min(1.5, drag.pitch + (e.clientY - drag.y) * 0.004)); });
+addEventListener("wheel", (e) => { camera.fov = Math.max(30, Math.min(120, camera.fov + Math.sign(e.deltaY) * 5)); camera.updateProjectionMatrix(); });
+addEventListener("keydown", (e) => {
+  const k = Number(e.key);
+  if (k >= 1 && k <= SCENES.length) set(SCENES[k - 1].id);
+  if (e.key === "s") screen.visible = !screen.visible;
+  if (e.key === "p") window.savePreviews().then((r) => console.log("previews", r));
+});
+const size = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
+addEventListener("resize", size); size();
+window.view = (y, p, f) => { yaw = (y || 0) * Math.PI / 180; pitch = (p || 0) * Math.PI / 180; if (f) { camera.fov = f; camera.updateProjectionMatrix(); } };
+window.setEnv = set;
+window.cam = (x, y, z) => camera.position.set(x, y, z);   // move the eye (default 0, EYE, 0): to look at a place from outside
+window.showScreen = (on) => { screen.visible = !!on; };
+/* The picker's preview pictures: each place and variant at its default view (straight ahead from the seated eye, 82 degree
+ * vertical field of view), the stand-in screen hidden, rendered at 4x and scaled down to 384 x 216 webp. */
+const PREVIEW = { w: 384, h: 216, fov: 82, settleMs: 1500 };
+window.renderPreview = () => {
+  const keep = { yaw, pitch, fov: camera.fov, aspect: camera.aspect, shown: screen.visible };
+  const size = renderer.getSize(new THREE.Vector2());
+  screen.visible = false;
+  renderer.setSize(PREVIEW.w * 4, PREVIEW.h * 4, false);
+  camera.rotation.set(0, 0, 0); camera.fov = PREVIEW.fov; camera.aspect = PREVIEW.w / PREVIEW.h; camera.updateProjectionMatrix();
+  if (env) env.update(performance.now() / 1000);
+  renderer.render(scene, camera);
+  const out = document.createElement("canvas"); out.width = PREVIEW.w; out.height = PREVIEW.h;
+  const o = out.getContext("2d"); o.imageSmoothingQuality = "high";
+  o.drawImage(renderer.domElement, 0, 0, PREVIEW.w, PREVIEW.h);
+  renderer.setSize(size.x, size.y, false);
+  screen.visible = keep.shown; camera.fov = keep.fov; camera.aspect = keep.aspect; camera.updateProjectionMatrix();
+  return new Promise((res) => out.toBlob(res, "image/webp", 0.86));
+};
+window.savePreviews = async () => {
+  const was = at, done = [];
+  for (const p of allPreviews()) {
+    set(p.env, p.place, p.variant);
+    await new Promise((r) => setTimeout(r, PREVIEW.settleMs));            // textures load after the build
+    const blob = await window.renderPreview();
+    const res = await fetch(`/__scene_preview/${p.name}`, { method: "PUT", body: blob });
+    done.push(`${p.name} ${blob.size} B ${res.status}`);
+  }
+  set(was.env, was.place, was.variant);
+  return done;
+};
+window.info = () => ({ id, place: at.place, variant: at.variant, buildMs: Math.round(buildMs), calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, points: renderer.info.render.points, textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries });
+const bar = document.getElementById("bar");
+renderer.setAnimationLoop((t) => {
+  camera.rotation.set(pitch, yaw, 0);
+  if (env) env.update(t / 1000);
+  renderer.render(scene, camera);
+  const i = window.info();
+  bar.textContent = `${id}  build ${i.buildMs} ms  draws ${i.calls}  tris ${i.triangles}  points ${i.points}   (1-4 background, S screen, P save previews, drag/wheel)`;
+});
+</script></body></html>
