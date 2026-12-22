@@ -256,7 +256,7 @@
     return h('div', { class: 'wa-empty' },
       h('h1', { text: 'No movies or series yet' }),
       state.lib.can_edit
-        ? h('p', {}, 'Choose the folders that hold them in ', h('a', { href: '/settings.html#watch', text: 'Settings › Watch' }), '.')
+        ? h('p', {}, 'Choose the folders that hold them in ', h('a', { href: '/media.html#settings/watch', text: 'Settings › Watch' }), '.')
         : h('p', { text: 'An administrator has not chosen any folders for this library yet.' }));
   }
 
@@ -914,7 +914,7 @@
     const meta = state.lib.meta || {};
     if (!meta.configured) {
       return h('p', { class: 'wa-help' }, 'Artwork and metadata: add the TMDb key in ',
-        h('a', { href: '/settings.html#watch', text: 'Settings › Watch' }), '.');
+        h('a', { href: '/media.html#settings/watch', text: 'Settings › Watch' }), '.');
     }
     const t = obj.tmdb;
     const how = { manual: 'chosen by hand', auto: 'matched automatically', nfo: 'from the .nfo file' };

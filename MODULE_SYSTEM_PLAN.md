@@ -107,4 +107,4 @@ repo gains `modules/visualizer/` (the current files + `module.json`) and the `.g
 
 Checks: `py -3 tests/server_checks/module_manager_check.py` (40 checks: RFC vectors, local/online install, update
 detection, refusal of tampered files/index, foreign key, hostile paths). Settings page without the real server:
-`py -3 tests/ui/modules_settings_stub.py` -> http://127.0.0.1:8792/settings.html#modules.
+`py -3 tests/ui/modules_settings_stub.py` -> http://127.0.0.1:8792/media.html#settings/modules.

@@ -44,9 +44,13 @@
   // ---------------------------------------------------------------------------
   // Trash (js/next-trash.js) and Upload (js/next-upload.js) are destinations like the others; Libraries,
   // Trash and Upload are the admin's.
-  const PSEUDO = ['timeline', 'explore', 'map', 'recent', 'shares', 'libraries', 'trash', 'upload', 'downloads'];
-  const ADMIN_PSEUDO = ['libraries', 'trash', 'upload', 'downloads'];
-  let pseudo = PSEUDO.includes(location.hash.slice(1)) ? location.hash.slice(1) : null;
+  const PSEUDO = ['timeline', 'explore', 'map', 'recent', 'shares', 'libraries', 'trash', 'upload', 'downloads', 'settings'];
+  const ADMIN_PSEUDO = ['libraries', 'trash', 'upload', 'downloads', 'settings'];
+  // #recent, or #settings/gpu: Settings (js/next-settings.js) is the one destination with pages of its own.
+  const hashDest = () => { const d = location.hash.slice(1).split('/')[0]; return PSEUDO.includes(d) ? d : null; };
+  let pseudo = hashDest();
+  let settingsPage = pseudo === 'settings' ? location.hash.split('/')[1] || null : null;
+  const destHash = (dest) => '#' + dest + (dest === 'settings' && settingsPage ? '/' + settingsPage : '');
 
   // Who is looking, asked once: /api/me is cheap and media.js asks it too, but asking here keeps this
   // file independent of when that answer lands. Resolves true for an admin, false for anyone else
@@ -111,6 +115,11 @@
   function syncNav() {
     const dest = derivedDest();
     body.dataset.dest = dest;
+    // Settings is built when it comes on screen - also from under a search that was closed - and ends when it leaves.
+    if (window.NextSettings) {
+      if (dest !== 'settings') window.NextSettings.close();
+      else if (body.classList.contains('nx-admin') && !window.NextSettings.isOpen()) window.NextSettings.open(settingsPage);
+    }
     for (const el of document.querySelectorAll('#nxNav [data-nav], #nxTabbar [data-go]')) {
       if ((el.dataset.nav || el.dataset.go) === dest) {
         el.setAttribute('aria-current', 'page');
@@ -139,12 +148,27 @@
     if (dest === 'trash' && window.NextTrash) window.NextTrash.open();
     if (dest === 'upload' && window.NextUpload) window.NextUpload.open();
     if (dest === 'downloads' && window.NextDownloads) window.NextDownloads.open();
-    const state = { mediaPath: currentMediaPath, mediaRoot: currentMediaRoot, nextDest: dest };
-    const url = mediaUrlFor(currentMediaPath, currentMediaRoot) + '#' + dest;
+    if (dest === 'settings') { settingsPage = window.NextSettings.resolve(settingsPage); window.NextSettings.open(settingsPage); }
+    const state = { mediaPath: currentMediaPath, mediaRoot: currentMediaRoot, nextDest: dest, settingsPage };
+    const url = mediaUrlFor(currentMediaPath, currentMediaRoot) + destHash(dest);
     if (had) history.replaceState(state, '', url);
     else history.pushState(state, '', url);
     syncNav();
   }
+
+  // Settings, at one of its pages (null: the first one, or the list on a phone). Going from the list into a
+  // page is a step Back undoes; from page to page is sideways and replaces, like the destinations do.
+  window.openSettings = async function (page) {
+    if (derivedDest() !== 'settings') { settingsPage = page || null; await goPseudo('settings'); return; }
+    const from = settingsPage;
+    settingsPage = window.NextSettings.resolve(page);
+    const state = Object.assign({}, history.state, { nextDest: 'settings', settingsPage });
+    const url = mediaUrlFor(currentMediaPath, currentMediaRoot) + destHash('settings');
+    if (!from && settingsPage) history.pushState(state, '', url);
+    else history.replaceState(state, '', url);
+    window.NextSettings.open(settingsPage);
+    window.scrollTo(0, 0);
+  };
 
   function leavePseudo() {
     if (!pseudo) return;
@@ -502,8 +526,11 @@
   roleReady.then((admin) => { if (admin && pseudo === 'shares') window.loadShares(); });
 
   window.addEventListener('popstate', (e) => {
-    pseudo = (e.state && e.state.nextDest) || null;
+    // No state: an address typed or a plain link to #settings/gpu on this page.
+    pseudo = e.state ? e.state.nextDest || null : hashDest();
+    if (pseudo === 'settings') settingsPage = e.state ? e.state.settingsPage || null : location.hash.split('/')[1] || null;
     syncNav();
+    if (pseudo === 'settings') roleReady.then((admin) => { if (admin && pseudo === 'settings') window.NextSettings.open(settingsPage); });
     if (pseudo === 'timeline' && window.NextTimeline) window.NextTimeline.open();
     if (pseudo === 'explore' && window.NextExplore) window.NextExplore.open();
     if (pseudo === 'map' && window.NextMap) window.NextMap.open();
@@ -519,14 +546,14 @@
     // file or hash in the address is a link to somewhere specific and is left alone.
     if (!pseudo && !location.search && !location.hash && window.NextTimeline) pseudo = 'timeline';
     if (pseudo) {
-      history.replaceState({ mediaPath: currentMediaPath, mediaRoot: currentMediaRoot, nextDest: pseudo }, '',
-        mediaUrlFor(currentMediaPath, currentMediaRoot) + '#' + pseudo);
+      history.replaceState({ mediaPath: currentMediaPath, mediaRoot: currentMediaRoot, nextDest: pseudo, settingsPage }, '',
+        mediaUrlFor(currentMediaPath, currentMediaRoot) + destHash(pseudo));
     }
     syncNav();
     if (pseudo === 'timeline' && window.NextTimeline) window.NextTimeline.open();
     if (pseudo === 'explore' && window.NextExplore) window.NextExplore.open();
     if (pseudo === 'map' && window.NextMap) window.NextMap.open();
-    // A guest with #trash, #upload or #libraries in the address gets the folders; an admin on #trash gets the
+    // A guest with #trash, #upload, #settings or #libraries in the address gets the folders; an admin on #trash gets the
     // list (enterPseudo, which loads it, is not on the way in from a reload).
     roleReady.then((admin) => {
       if (!admin && ADMIN_PSEUDO.includes(pseudo)) {
@@ -537,6 +564,7 @@
       } else if (admin && pseudo === 'trash' && window.NextTrash) window.NextTrash.open();
       else if (admin && pseudo === 'upload' && window.NextUpload) window.NextUpload.open();
       else if (admin && pseudo === 'downloads' && window.NextDownloads) window.NextDownloads.open();
+      else if (admin && pseudo === 'settings') window.NextSettings.open(settingsPage);
     });
   });
 
@@ -640,6 +668,11 @@
   $('navTrash').addEventListener('click', () => goPseudo('trash'));
   $('navUpload').addEventListener('click', () => goPseudo('upload'));
   $('navDownloads').addEventListener('click', () => goPseudo('downloads'));
+  $('settingsLink').addEventListener('click', (e) => {
+    if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;       // a new tab is the browser's business
+    e.preventDefault();
+    window.openSettings(null);
+  });
   $('nxBrand').addEventListener('click', (e) => {
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault();

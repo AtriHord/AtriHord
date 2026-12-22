@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stub server for trying Settings -> Modules without the real server (which would start its downloaders):
 
-    py -3 tests/ui/modules_settings_stub.py [port]     # default 8792 -> http://127.0.0.1:8792/settings.html#modules
+    py -3 tests/ui/modules_settings_stub.py [port]     # default 8792 -> http://127.0.0.1:8792/media.html#settings/modules
 
 Serves web_files/, answers /api/settings with an empty schema and the module endpoints the way server.py does,
 through module_manager. Installs go into a temp folder; the "online repo" is this checkout's modules/ folder

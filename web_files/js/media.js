@@ -626,7 +626,7 @@ async function loadShares() {
   listEl.replaceChildren(summary);
   if (viewerIsAdmin) {
     const link = document.createElement('a');
-    link.href = '/settings.html#shares';
+    link.href = '/media.html#settings/shares';
     link.className = 'btn btn-quiet shares-manage-link';
     link.textContent = 'Manage share links in Settings';
     listEl.appendChild(link);

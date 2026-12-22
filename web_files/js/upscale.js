@@ -219,7 +219,7 @@ function upscaleNote(data, need, cfg, whole) {
     case 'unsupported':
       return 'Upscaling: not available for this file type';
     case 'disabled':
-      return 'Upscaling is off in Settings';
+      return data.reason ? `Upscaling: not available - ${data.reason}` : 'Upscaling is off in Settings';
     case 'failed':
       return `Upscaling failed: ${data.error || 'unknown error'}. Tried again after 10 minutes.`;
     case 'queued':

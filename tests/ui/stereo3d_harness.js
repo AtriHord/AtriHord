@@ -241,11 +241,11 @@ const EMPTY_OVERVIEW = { enabled: true, items: [], cache: { dir: null, problem: 
 async function settingsPage() {
   await configure({ role: "admin", overview: OVERVIEW });
   await clearLog();
-  let w = await openPage("/settings.html#stereo3d");
+  let w = await openPage("/media.html#settings/stereo3d");
   await waitFor(() => w.document.querySelector("#settingsMain .settings-table"));
   const main = () => w.document.getElementById("settingsMain");
   const text = () => main().textContent;
-  await check("settings: 2D to 3D is in the navigation", Array.from(w.document.querySelectorAll("#settingsNav a")).some((a) => a.textContent === "2D to 3D"), "missing");
+  await check("settings: 2D to 3D is in the navigation", Array.from(w.document.querySelectorAll("#settingsNav a")).some((a) => a.textContent.startsWith("2D to 3D")), "missing");
   await check("settings: the schema form is there", !!main().querySelector(".settings-form"), "no form");
   await check("settings: queue rows rendered", main().querySelectorAll(".settings-table tbody tr").length === 3, text());
   await check("settings: running row shows phase, percent and eta", /converting 25 %, about 30 min left/.test(text()), text());
@@ -311,7 +311,7 @@ async function settingsPage() {
 
   // empty / sparse answer: nothing may print "null" or "undefined"
   await configure({ overview: EMPTY_OVERVIEW });
-  w = await openPage("/settings.html#stereo3d");
+  w = await openPage("/media.html#settings/stereo3d");
   await waitFor(() => w.document.querySelector("#settingsMain .settings-stats"));
   await sleep(200);
   const t2 = w.document.getElementById("settingsMain").textContent;
@@ -323,7 +323,7 @@ async function settingsPage() {
   // problems are shown
   await configure({ overview: { ...EMPTY_OVERVIEW, cache: { ...EMPTY_OVERVIEW.cache, problem: "cache folder missing: run sudo install" },
     worker: { error: "connection refused", status: null, retry_in_s: 30 } } });
-  w = await openPage("/settings.html#stereo3d");
+  w = await openPage("/media.html#settings/stereo3d");
   await waitFor(() => w.document.querySelector("#settingsMain .settings-stats"));
   const t3 = w.document.getElementById("settingsMain").textContent;
   await check("settings: cache problem and worker error are shown", /cache folder missing/.test(t3) && /connection refused/.test(t3) && /30 s/.test(t3), t3);
