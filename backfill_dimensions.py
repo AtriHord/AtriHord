@@ -28,10 +28,8 @@ sys.path.insert(0, BASE_DIR)
 
 import media_dimensions as md   # noqa: E402
 
-# Every save rewrites the WHOLE store under a lock, so with pictures in it
-# (~460k entries, tens of MB) saving every 400 would rewrite it over a
-# thousand times. Save by count or by time, whichever comes first, so a slow
-# video pass still persists regularly.
+# Save by count or by time, whichever comes first, so a slow video pass still
+# persists regularly.
 SAVE_EVERY = 5000
 SAVE_AFTER_S = 120
 
@@ -73,17 +71,23 @@ def walk_media(root_id, base, kind="all"):
             yield rel, os.path.join(dirpath, name)
 
 
-def gone_entries(known, seen, walked_roots, kind):
+def gone_entries(keys, seen, walked_roots, kind):
     """Keys of measured files the walk no longer found - deleted, or moved to
     a .trash folder, which the walk skips. Decided per root, and refused for a
-    root where too much is missing to be deletions."""
+    root where too much is missing to be deletions. `seen` holds hashes, not
+    the keys themselves: the library has 1.6 M of them."""
+    mine = dict.fromkeys(walked_roots, 0)
+    lost = {root_id: [] for root_id in walked_roots}
+    for key in keys:
+        root_id, _, rel = key.partition("|")
+        if root_id in mine and wanted(rel, kind):
+            mine[root_id] += 1
+            if hash(key) not in seen:
+                lost[root_id].append(key)
     gone = []
-    for root_id in walked_roots:
-        prefix = root_id + "|"
-        mine = [k for k in known if k.startswith(prefix) and wanted(k[len(prefix):], kind)]
-        missing = [k for k in mine if k not in seen]
-        if len(missing) > max(PRUNE_MIN_CEILING, len(mine) * PRUNE_MAX_SHARE):
-            print(f"NOT pruning {len(missing)} of {len(mine)} entries under {root_id}: "
+    for root_id, missing in lost.items():
+        if len(missing) > max(PRUNE_MIN_CEILING, mine[root_id] * PRUNE_MAX_SHARE):
+            print(f"NOT pruning {len(missing)} of {mine[root_id]} entries under {root_id}: "
                   f"too many to be deletions - is its disk mounted?", flush=True)
             continue
         gone.extend(missing)
@@ -106,7 +110,8 @@ def main():
     except OSError:
         pass
 
-    known = md.load(BASE_DIR)
+    known = md.DimsMap()
+    known.refresh(BASE_DIR)
     print(f"already known: {len(known)}", flush=True)
 
     todo = []
@@ -119,7 +124,7 @@ def main():
         walked_roots.append(root_id)
         for rel, full in walk_media(root_id, base, args.kind):
             key = md.key_for(root_id, rel)
-            seen.add(key)
+            seen.add(hash(key))
             prev = known.get(key)
             if prev and len(prev) > 2:
                 try:
@@ -137,7 +142,7 @@ def main():
             break
 
     # Only a walk that went all the way knows what is missing.
-    gone = [] if args.limit else gone_entries(known, seen, walked_roots, args.kind)
+    gone = [] if args.limit else gone_entries(md.iter_keys(BASE_DIR), seen, walked_roots, args.kind)
 
     total = len(todo)
     print(f"to probe: {total}; measured files no longer on disk: {len(gone)}", flush=True)
@@ -195,7 +200,8 @@ def main():
     if pending:
         md.merge(BASE_DIR, pending)
     removed = md.prune(BASE_DIR, set(stale) | set(gone))
-    stored = len(md.load(BASE_DIR))
+    known.refresh(BASE_DIR)
+    stored = len(known)
     print(f"done in {(time.time()-started)/60:.1f} min; removed {removed} stale entries "
           f"({len(stale)} tombstones, {len(gone)} gone); {stored} entries stored", flush=True)
     return 0

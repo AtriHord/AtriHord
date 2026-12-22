@@ -5335,25 +5335,25 @@ def _trash_purge_loop():
 
 
 # ---- video dimension filters ------------------------------------------------
-# Dimensions come from media_dimensions.json, which backfill_dimensions.py
-# writes (videos and, since 2026-09-11, pictures). Held in memory because every filtered listing
-# reads it; re-read when the file changes so a backfill running alongside the
-# server becomes visible without a restart.
-_dimensions_cache = {"data": {}, "checked_at": 0.0, "stamp": None, "loaded": False}
+# Dimensions come from the media_dimensions store, which backfill_dimensions.py
+# and queue_dimensions write (videos and, since 2026-09-11, pictures). Held in
+# memory because every filtered listing reads it; what is new in the store is
+# picked up every 20 s, so a backfill running alongside the server becomes
+# visible without a restart.
+_dimensions_cache = {"data": media_dimensions.DimsMap(), "checked_at": 0.0, "loaded": False}
 _dimensions_lock = threading.Lock()
 _dimensions_load_lock = threading.Lock()
 DIMENSIONS_RECHECK_S = 20.0
 
 
 def media_dimensions_map():
-    """The dimensions store, re-checked every 20 s and re-read when it changed.
+    """The dimensions store as a media_dimensions.DimsMap, brought up to date
+    every 20 s.
 
-    One load at a time, and never the empty map of a load still in progress.
-    The old version marked the store checked BEFORE parsing its 40 MB, so every
-    request arriving during the first parse after a restart got {} - a live
-    share with a resolution filter then resolved to no files at all and cached
-    that for a minute. Once something has loaded, a reload in progress serves
-    the previous map rather than making requests wait for the parse.
+    One load at a time, and never the empty map of a first load still in
+    progress: a live share with a resolution filter once resolved to no files
+    at all that way and cached it for a minute. Once something has loaded, a
+    refresh in progress serves the map as it is rather than making requests wait.
     """
     with _dimensions_lock:
         if _dimensions_cache["loaded"] and (
@@ -5366,21 +5366,12 @@ def media_dimensions_map():
                     and time.time() - _dimensions_cache["checked_at"] < DIMENSIONS_RECHECK_S):
                 return _dimensions_cache["data"]
         try:
-            st = os.stat(media_dimensions.store_path(BASE_DIR))
-            # Size, not mtime: this filesystem repeats st_mtime_ns across
-            # consecutive writes, so an mtime stamp would miss a rewrite.
-            stamp = (st.st_size, st.st_ino)
-        except OSError:
-            stamp = None
+            _dimensions_cache["data"].refresh(BASE_DIR)
+        except Exception as exc:
+            print(f"[Warning] dimensions not read: {exc}", flush=True)
         with _dimensions_lock:
-            if _dimensions_cache["loaded"] and stamp == _dimensions_cache["stamp"]:
-                _dimensions_cache["checked_at"] = time.time()
-                return _dimensions_cache["data"]
-        data = media_dimensions.load(BASE_DIR)
-        with _dimensions_lock:
-            _dimensions_cache.update(data=data, stamp=stamp, loaded=True,
-                                     checked_at=time.time())
-        return data
+            _dimensions_cache.update(loaded=True, checked_at=time.time())
+        return _dimensions_cache["data"]
 
 
 # ---- content level filter ----------------------------------------------------
@@ -5868,8 +5859,7 @@ def attach_media_dimensions(entries, root_id=None):
 # 04:00 went a whole day without, and so did anything copied in by hand
 # (2026-09-18: two re-encoded videos showed no length). Listings now queue
 # such files and one background thread measures them - an ffprobe per video,
-# a header read per picture - a batch at a time, writing the store (~40 MB)
-# once per batch. The next listing shows them.
+# a header read per picture - a batch at a time. The next listing shows them.
 DIMS_QUEUE_MAX = 5000
 DIMS_BATCH = 100
 _dims_queue = {}                 # store key -> full path, in arrival order
@@ -10440,20 +10430,6 @@ def character_blacklist_clear_exemption():
     return jsonify({"cleared": cleared})
 
 
-_fps_coverage = {"data": None, "value": (0, 0)}
-
-
-def frame_rate_coverage(dims):
-    """(videos with a frame rate, videos measured) - counted once per load of
-    the dimensions store, which is ~475k entries."""
-    if _fps_coverage["data"] is not dims:
-        videos = [v for k, v in dims.items()
-                  if k[k.rfind("."):].lower() in media_dimensions.VIDEO_EXTS]
-        _fps_coverage["value"] = (sum(1 for v in videos if len(v) > 3), len(videos))
-        _fps_coverage["data"] = dims
-    return _fps_coverage["value"]
-
-
 @app.route("/api/media/filters", methods=["GET"])
 def media_filter_options():
     """What the filter panel offers, and how much of the library can answer.
@@ -10548,7 +10524,6 @@ def build_filter_options():
     """static_filter_options plus how much of the library can answer - the part
     that costs seconds."""
     dims = media_dimensions_map()
-    fps_known, videos_known = frame_rate_coverage(dims)
     return {
         **static_filter_options(),
         # None until the first level map has been built, which this starts.
@@ -10557,8 +10532,8 @@ def build_filter_options():
         # Videos measured before frame rates were stored have none until the
         # backfill has been over them again; said, so the filter is not
         # mistaken for one that loses videos at random.
-        "fps_known": fps_known,
-        "videos_known": videos_known,
+        "fps_known": dims.videos_with_rate,
+        "videos_known": dims.videos,
         # What each search mode can currently answer over. A mode whose index
         # is empty is offered but labelled, rather than silently returning
         # nothing and looking broken.
