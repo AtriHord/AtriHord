@@ -9,6 +9,8 @@ import base64, json, os, shutil, struct, subprocess, sys, tempfile
 
 BASE = os.environ.get("ATRIHORD_DIR") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, BASE)
+if len(sys.argv) > 1:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[1])))      # the staged modules, not the deployed ones
 tmp = tempfile.mkdtemp(prefix="orient_index_check_")
 store = os.path.join(tmp, "ai"); os.makedirs(store)
 os.environ["MEDIA_AI_DIR"] = store
