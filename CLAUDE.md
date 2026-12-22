@@ -43,3 +43,26 @@ How to ask:
 reads it at start-up and reports it as `last_restart` (outcome `drained`,
 `deadline` or `forced`, and what was cut off). Check:
 `tests/server_checks/restart_check.py`.
+
+## Settings and the GPU
+
+The settings page is a destination of `media.html` (`#settings/<section>`,
+`web_files/js/next-settings.js`); `settings.html` only redirects there. Forms
+are drawn from `SETTINGS_SCHEMA` in `server.py`; a new `config.json` key needs a
+field there (`settings_server_check.py` fails without one).
+
+All GPU work runs on the vision worker (`vision/`). Whether it may use a GPU,
+and which one per task, is `config.json` "gpu" (`gpu_control.py`):
+
+- `server.py` asks `GPU.refusal(task)` before it sends work; `media_indexer.py`
+  reads the same file before every batch.
+- `Control.sync()` hands the setting to the worker (`PUT /v1/gpu`), about once a
+  minute and on every change. The worker keeps it in `gpu_policy.json` and
+  enforces it itself (`vision/gpus.py`), a running 3D job included.
+- New GPU work needs a task id in both `gpu_control.TASKS` and `gpus.TASKS`, and
+  has to go through `gpus.gpu_for()` on the worker.
+- A task without its GPU waits or is unavailable. Nothing falls back to another
+  GPU or to the CPU.
+
+Checks: `gpu_setting_check.py` (server), `vision_gpu_check.py` (vision host),
+`tests/ui/settings_preview_server.py` (the page by hand).

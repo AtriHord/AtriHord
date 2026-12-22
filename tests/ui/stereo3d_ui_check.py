@@ -334,6 +334,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "files": files})
         if path == "/api/media/filters" and cfg.get("filter_options"):
             return self.send(200, cfg["filter_options"])
+        if path == "/api/share/manage":
+            return self.send(200, {"shares": [], "categories": []})
         if path == "/api/media/3d/view":
             vmode = cfg.get("view_mode", "ok")
             if vmode == "429":

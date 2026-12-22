@@ -1,27 +1,35 @@
-/* Settings page (settings.html).
+/* The Settings destination of the media page (admin only).
 
    The config.json sections come with a schema from the server (/api/settings)
    and are rendered from it; every value is validated again on the server when
    saved, so the inputs' own min/max is only a convenience. Appearance is kept
-   in this browser (localStorage, the theme) or on the account
-   (/api/prefs). Sections are routed by hash: settings.html#live-upscaling. */
+   in this browser (localStorage, the theme) or on the account (/api/prefs).
+
+   Addresses: media.html#settings/live-upscaling. next-shell.js owns the hash and the
+   history; it calls NextSettings.open(section). On a phone #settings is the list of
+   sections and a section has a way back to it; on a wide screen both are side by side.
+   Classic script, everything inside one function: media.js has globals of the same names. */
+(function () {
 'use strict';
 
 const SECTIONS = [
-  { id: 'general', title: 'General' },
-  { id: 'appearance', title: 'Appearance' },
-  { id: 'users', title: 'Users' },
-  { id: 'shares', title: 'Shares' },
-  { id: 'watch', title: 'Watch' },
-  { id: 'downloads', title: 'Download behaviour', group: 'Server' },
-  { id: 'image-processing', title: 'Image processing', group: 'Server' },
-  { id: 'live-upscaling', title: 'Live upscaling', group: 'Server' },
-  { id: 'song-covers', title: 'Song covers', group: 'Server' },
-  { id: 'video-trim', title: 'Intro & outro cutting', group: 'Server' },
-  { id: 'character-blacklist', title: 'Character blacklist', group: 'Server' },
-  { id: 'stereo3d', title: '2D to 3D', group: 'Server' },
-  { id: 'vision-worker', title: 'Vision worker', group: 'Server' },
-  { id: 'modules', title: 'Modules', group: 'Server' },
+  { id: 'general', title: 'General', group: 'Library', about: 'Lists, trash, phone backup' },
+  { id: 'appearance', title: 'Appearance', group: 'Library', about: 'Theme, tiles, dashboard' },
+  { id: 'users', title: 'Users', group: 'Library', about: 'Accounts, API tokens, guests' },
+  { id: 'shares', title: 'Shares', group: 'Library', about: 'New share links' },
+  { id: 'watch', title: 'Watch', group: 'Library', about: 'Folders, artwork, languages' },
+  { id: 'downloads', title: 'Download behaviour', group: 'Downloads and music', about: 'Pauses, duplicates, sign-in' },
+  { id: 'song-covers', title: 'Song covers', group: 'Downloads and music', about: 'Repair of wrong covers' },
+  { id: 'video-trim', title: 'Intro & outro cutting', group: 'Downloads and music', about: 'Find, approve, undo' },
+  { id: 'gpu', title: 'GPU', group: 'AI and GPU', about: 'On or off, and which GPU does what' },
+  { id: 'vision-worker', title: 'Vision worker', group: 'AI and GPU', about: 'Address, state' },
+  { id: 'image-processing', title: 'Image processing', group: 'AI and GPU', about: 'Indexer passes, review rules' },
+  { id: 'live-upscaling', title: 'Live upscaling', group: 'AI and GPU', about: 'Models, sizes, cache' },
+  { id: 'smooth-motion', title: 'Smooth motion', group: 'AI and GPU', about: 'Frame rates, bandwidth' },
+  { id: 'stereo3d', title: '2D to 3D', group: 'AI and GPU', about: 'Quality, queue, cache' },
+  { id: 'character-blacklist', title: 'Character blacklist', group: 'AI and GPU', about: 'Characters kept out' },
+  { id: 'modules', title: 'Modules', group: 'Server', about: 'Optional features' },
+  { id: 'environment', title: 'Server start', group: 'Server', about: 'Addresses and folders set outside' },
 ];
 
 let settingsData = null;       // {schema, values, server_time}
@@ -162,6 +170,29 @@ function fieldControl(field, value, onChange) {
       input.addEventListener('input', () => onChange(input.value));
       return { id, node: input };
     }
+    case 'url': {
+      const input = h('input', { id, type: 'url', class: 'settings-input settings-wide', spellcheck: 'false', autocomplete: 'off' });
+      input.value = value ?? '';
+      input.addEventListener('input', () => onChange(input.value.trim()));
+      return { id, node: input };
+    }
+    case 'secret': {
+      // The server only says whether one is stored. Typing replaces it, Remove deletes it.
+      const input = h('input', { id, type: 'password', class: 'settings-input settings-wide', spellcheck: 'false',
+        autocomplete: 'new-password', placeholder: value && value.set ? 'Stored - type to replace it' : 'None stored' });
+      const note = h('span', { class: 'settings-help' });
+      input.addEventListener('input', () => { note.textContent = ''; onChange(input.value.trim() === '' ? value : input.value.trim()); });
+      const remove = value && value.set ? h('button', { type: 'button', class: 'settings-mini is-danger', text: 'Remove',
+        onclick: () => { input.value = ''; note.textContent = 'Removed when you save.'; onChange(''); } }) : null;
+      return { id, node: h('span', { class: 'settings-secret' }, input, remove, note) };
+    }
+    case 'ints': {
+      const input = h('input', { id, type: 'text', class: 'settings-input settings-wide', inputmode: 'numeric' });
+      input.value = (value || []).join(', ');
+      input.addEventListener('input', () => onChange(input.value.split(/[\s,]+/).filter(Boolean).map(Number)));
+      return { id, node: h('span', { class: 'settings-number' }, input,
+        field.unit ? h('span', { class: 'settings-unit' }, field.unit) : null) };
+    }
     case 'tags': {
       const area = h('textarea', { id, class: 'settings-input settings-wide', rows: 2, spellcheck: 'false' });
       area.value = (value || []).join(', ');
@@ -234,8 +265,13 @@ function fieldControl(field, value, onChange) {
   }
 }
 
+function notYet() {
+  return h('p', { class: 'settings-help' }, 'The running server does not know these settings yet. They come with its next update.');
+}
+
 function schemaForm(schemaId) {
-  const section = settingsData.schema.find((s) => s.id === schemaId);
+  const section = (settingsData.schema || []).find((s) => s.id === schemaId);
+  if (!section) return card('', notYet());        // the page is newer than the running server
   const draft = {};
   const errorBoxes = new Map();
   const saveBtn = h('button', { type: 'submit', class: 'btn settings-save', disabled: true, text: 'Save' });
@@ -297,6 +333,10 @@ function renderGeneral(view) {
   view.append(schemaForm('general'));
 }
 
+function renderSmoothMotion(view) {
+  view.append(schemaForm('interpolation'));
+}
+
 async function renderAppearance(view) {
   // Theme: the shared control (atrihord-user.js), so every AtriHord page on this
   // site follows the same choice.
@@ -321,18 +361,24 @@ async function renderAppearance(view) {
   document.addEventListener('ah:theme', paintTheme);
   paintTheme();
 
-  // Gallery: per browser, read by gallery.js on every page load.
+  // Gallery: per browser. gallery.js reads both when the page loads; the galleries of this page follow at once.
   const names = h('input', { type: 'checkbox', class: 'settings-switch', id: 'appNames' });
   names.checked = localGet('mediaShowTileNames', '0') === '1';
   names.addEventListener('change', () => {
     localSet('mediaShowTileNames', names.checked ? '1' : '0');
+    if (typeof applyTileNames === 'function') { showTileNames = names.checked; applyTileNames(); }
     toast(names.checked ? 'File names shown on tiles' : 'File names hidden on tiles');
   });
   const size = h('select', { class: 'settings-input', id: 'appTileSize' },
     [['140', 'Small'], ['190', 'Medium'], ['260', 'Large'], ['340', 'Extra large']]
       .map(([v, label]) => h('option', { value: v, text: label })));
   size.value = localGet('mediaGalleryRowHeight', '190');
-  size.addEventListener('change', () => { localSet('mediaGalleryRowHeight', size.value); toast('Tile size saved'); });
+  size.addEventListener('change', () => {
+    localSet('mediaGalleryRowHeight', size.value);
+    document.documentElement.style.setProperty('--gallery-row-h', `${size.value}px`);
+    document.documentElement.style.setProperty('--gallery-row-h-small', `${Math.round(size.value * 0.62)}px`);
+    toast('Tile size saved');
+  });
 
   // Dashboard layout: per account.
   const advanced = h('input', { type: 'checkbox', class: 'settings-switch', id: 'appAdvanced' });
@@ -536,11 +582,11 @@ function expiryText(share) {
 }
 
 async function renderShares(view) {
-  // The links themselves (list, rename, expiry, cover, pool items, revoke) are managed on the Shares page of
-  // media-next.html; only the defaults for new links are a setting.
+  // The links themselves (list, rename, expiry, cover, pool items, revoke) are managed on the Shares page;
+  // only the defaults for new links are a setting.
   view.append(card('New links', schemaForm('shares')),
     h('p', { class: 'settings-help' }, 'Existing share links are managed on the ',
-      h('a', { href: '/media-next.html#shares', text: 'Shares page' }), '.'));
+      h('a', { href: '/media.html#shares', text: 'Shares page', onclick: (e) => { e.preventDefault(); document.getElementById('navShares').click(); } }), '.'));
 }
 
 // The cookie file is only ever put on the server by hand. This says whether
@@ -783,9 +829,11 @@ function stereoCard(st) {
 
 async function renderVisionWorker(view) {
   const box = h('div', {}, h('p', { class: 'settings-help' }, 'Loading…'));
-  view.append(box, h('section', { class: 'settings-card is-soon' },
-    h('p', {}, "Coming next: editing the worker's own settings, switching the indexer to a worker on another ",
-      'machine, and a step-by-step guide for installing one.')));
+  view.append(schemaForm('vision_worker'), box, card('On the worker itself',
+    h('p', { class: 'settings-help' },
+      'Processing hours, memory limits, model folders and the tagger are set in ', h('code', {}, 'vision_config.json'),
+      ' on the machine with the GPU, next to the worker. They cannot be changed from here. Which GPU does what is under ',
+      sectionLink('gpu', 'GPU'), '.')));
   async function load() {
     try {
       const d = await api('GET', '/api/media/worker-status');
@@ -1023,6 +1071,7 @@ async function renderVideoTrim(view) {
 // new ones are trashed as the tagger finds them. Removing an entry restores nothing - the
 // trash does that, and files restored from it are exempted below.
 async function renderCharacterBlacklist(view) {
+  const limits = card('Limits', schemaForm('character_blacklist'));
   const addBox = card('Add a character');
   const listBox = card('Blacklisted characters', h('p', { class: 'settings-help' }, 'Loading…'));
   const exemptBox = card('Exemptions');
@@ -1031,7 +1080,7 @@ async function renderCharacterBlacklist(view) {
       'A blacklisted character is hidden from the character pages. Files showing only blacklisted characters are moved to the trash with a ban, so the downloaders do not fetch them again; a picture that also shows a character not on the list is kept. '
       + 'The tagger\'s new results are checked every 10 minutes. Removing a character from the list restores nothing; '
       + 'restore its batch from the trash instead.'),
-    addBox, listBox, exemptBox);
+    addBox, listBox, exemptBox, limits);
 
   // ---- add: type-ahead, preview, confirm
   const input = h('input', { type: 'text', class: 'settings-input settings-wide', list: 'charblSuggest',
@@ -1278,6 +1327,8 @@ async function renderStereo3d(view) {
     });
 
     fill(box, h('h3', {}, 'Conversion queue'),
+      ov.enabled && ov.gpu_off ? h('p', { class: 'settings-warning' }, `Waiting: ${ov.gpu_off}. The queue is kept. `,
+        sectionLink('gpu', 'GPU settings')) : null,
       ov.enabled ? null : h('p', { class: 'settings-help' }, 'Switched off: nothing is started, the queue is kept.'),
       cache.problem ? h('p', { class: 'settings-error' }, cache.problem) : null,
       w.error ? h('p', { class: 'settings-error' },
@@ -1369,7 +1420,8 @@ async function drawWatchMetadata(box) {
     const up = st.upscale || {};
     const bits = [`${fmtNumber(up.done)} of ${fmtNumber((up.done || 0) + (up.pending || 0))} images are 4K or bigger`];
     if (up.running && up.current) bits.push('upscaling now');
-    if (up.waiting) bits.push('waiting for other upscales to finish');
+    if (up.gpu_off) bits.push(`waiting: ${up.gpu_off}`);
+    else if (up.waiting) bits.push('waiting for other upscales to finish');
     if (up.failed) bits.push(`${fmtNumber(up.failed)} failed (tried again after an hour)`);
     if (up.error) bits.push(`last error: ${up.error}`);
     upLine.textContent = bits.join(' · ');
@@ -1583,6 +1635,150 @@ async function renderWatch(view) {
   }
 }
 
+// -------------------------------------------------------------------- gpu --
+// The switch, the GPUs the vision worker sees, and which one does which job (gpu_control.py). Every change
+// is stored at once - there is no Save, a switch that needs one more click is not a switch.
+const GPU_EFFECT = { waits: 'Waits', unavailable: 'Not available', partly: 'Works with less' };
+const GPU_STATE = { ready: 'Ready', off: 'Off', missing: 'No GPU', unreachable: 'Worker not reachable',
+  no_worker: 'No worker', unknown: 'Not reported' };
+
+function gpuMachine(m, enabled) {
+  const title = m.host ? `${m.label} (${m.host})` : m.label;
+  const text = { ok: 'Reachable', unreachable: 'Not reachable', not_configured: 'Not set up', refused: 'Refused the access token',
+    unavailable: 'Reachable, but too old', unasked: 'Not asked yet' }[m.state] || m.state;
+  const sync = { pending: m.state === 'ok' ? 'The setting is being handed over.'
+    : enabled ? 'Its tasks stand still until it answers again. What you change now is handed over then.'
+      : 'This server sends it nothing any more. A 3D conversion that is still running there stops as soon as it answers again.',
+  unsupported: 'This worker is from before the GPU setting. The switch and "Not on the GPU" work, because nothing is sent to it; '
+    + 'its GPUs can be seen and chosen once it is updated.',
+  none: 'All GPU work runs on a vision worker. Set its address first.' }[m.sync];
+  return h('div', { class: 'gpu-machine', 'data-state': m.state },
+    h('div', { class: 'gpu-machine-head' }, h('strong', {}, title),
+      h('span', { class: `settings-badge ${m.state === 'ok' ? 'is-ok' : 'is-danger'}` }, text)),
+    m.error && m.state !== 'ok' && m.state !== 'unavailable' ? h('p', { class: 'settings-error' }, m.error) : null,
+    sync ? h('p', { class: 'settings-help' }, sync, ' ', m.sync === 'none' || m.state === 'unreachable' || m.state === 'refused'
+      ? sectionLink('vision-worker', 'Vision worker') : null) : null,
+    m.state === 'ok' && !m.gpus.length
+      ? h('p', { class: 'settings-error' }, `No GPU found${m.gpu_error ? `: ${m.gpu_error}` : ''}`) : null,
+    m.gpus.map((g) => {
+      const used = g.memory_total_mb ? Math.min(100, (100 * (g.memory_used_mb || 0)) / g.memory_total_mb) : 0;
+      return h('div', { class: 'gpu-card', 'data-gpu': g.uuid },
+        h('div', { class: 'gpu-card-name' }, h('span', { class: 'settings-badge' }, `GPU ${g.index}`), ' ', g.name),
+        h('div', { class: 'gpu-bar', role: 'img', 'aria-label': `${Math.round(used)} % of the memory in use` },
+          h('div', { style: `width:${used.toFixed(1)}%` })),
+        h('p', { class: 'settings-help' }, [
+          `${fmtNumber(g.memory_used_mb)} of ${fmtNumber(g.memory_total_mb)} MB in use`,
+          g.utilization != null ? `${g.utilization} % busy` : null,
+          g.driver ? `driver ${g.driver}` : null].filter(Boolean).join(' · ')));
+    }));
+}
+
+async function renderGpu(view) {
+  const switchBox = card('');
+  const seenBox = card('GPUs seen', h('p', { class: 'settings-help' }, 'Asking the worker…'));
+  const taskBox = card('Which GPU does what');
+  view.append(switchBox, seenBox, taskBox);
+  let busy = false;
+
+  const change = async (body, done) => {
+    busy = true;
+    view.querySelectorAll('.gpu-control').forEach((el) => { el.disabled = true; });
+    try {
+      const out = await api('PUT', '/api/settings/gpu', body);
+      toast(done);
+      busy = false;
+      draw(out);
+    } catch (err) {
+      const errors = Object.values((err.data && err.data.errors) || {});
+      toast(`Not changed: ${errors.join(', ') || err.message}`, 'error');
+      busy = false;
+      await load();
+    }
+  };
+
+  function draw(d) {
+    const input = h('input', { type: 'checkbox', class: 'settings-switch gpu-control', id: 'gpuEnabled', checked: d.enabled });
+    input.addEventListener('change', () => {
+      const off = !input.checked;
+      if (off && !confirm('Switch off GPU use for everything?\n\nA conversion that is running stops and goes on later; '
+        + 'Smooth motion that is playing ends.')) { input.checked = true; return; }
+      change({ enabled: input.checked }, off ? 'GPU use is off' : 'GPU use is on');
+    });
+    fill(switchBox, h('div', { class: 'gpu-switch' },
+      h('div', {}, h('label', { for: 'gpuEnabled', class: 'gpu-switch-label' }, 'Use the GPU'),
+        h('p', { class: 'settings-help' }, d.enabled
+          ? 'On. Each task below uses the GPU chosen for it.'
+          : 'Off for the whole system. Nothing is moved to the processor, where it would be some twenty times slower: '
+            + 'each task below waits or is not available until you switch this on again.')),
+      input));
+
+    fill(seenBox, h('div', { class: 'gpu-head' }, h('h3', {}, 'GPUs seen'),
+      h('button', { type: 'button', class: 'btn btn-quiet', text: 'Look again', onclick: async (e) => {
+        e.target.disabled = true; await load(true); e.target.disabled = false;
+      } })), d.machines.map((m) => gpuMachine(m, d.enabled)));
+
+    const gpus = d.machines.flatMap((m) => m.gpus.map((g) => ({ ...g, machine: m.host || m.label })));
+    const nameOf = (uuid) => { const g = gpus.find((x) => x.uuid === uuid); return g ? `GPU ${g.index}: ${g.name}` : null; };
+    fill(taskBox, h('h3', {}, 'Which GPU does what'),
+      h('p', { class: 'settings-help' }, 'Automatic is the first GPU of the machine. A chosen GPU that is missing is never '
+        + 'replaced by another one. Video encoding is not a task of its own: Smooth motion and 2D to 3D encode on the GPU they run on.'),
+      d.tasks.map((t) => {
+        const id = `gpuTask-${t.id}`;
+        const options = [['auto', gpus.length ? `Automatic (${nameOf(gpus[0].uuid)})` : 'Automatic'],
+          ...gpus.map((g) => [g.uuid, nameOf(g.uuid), t.first_only && g.ordinal !== 0]), ['off', 'Not on the GPU']];
+        if (!options.some(([v]) => v === t.choice)) options.push([t.choice, `${t.choice_name || t.choice} (not there)`]);
+        const select = h('select', { id, class: 'settings-input gpu-control', 'aria-describedby': `${id}-help` },
+          options.map(([v, label, barred]) => h('option', { value: v, disabled: barred }, barred ? `${label} - first GPU only` : label)));
+        select.value = t.choice;
+        select.addEventListener('change', () => change({ tasks: { [t.id]: select.value } }, `${t.label}: saved`));
+        const running = t.state === 'ready' || t.state === 'unknown';
+        return h('div', { class: 'settings-field gpu-task', 'data-task': t.id, 'data-state': t.state },
+          h('label', { class: 'settings-label', for: id }, t.label,
+            h('span', { class: `settings-badge ${running ? (t.state === 'ready' ? 'is-ok' : '') : 'is-danger'}` }, GPU_STATE[t.state] || t.state)),
+          h('div', { class: 'settings-control', id: `${id}-help` }, select,
+            h('p', { class: 'settings-help' }, t.what),
+            t.state === 'missing' ? h('p', { class: 'settings-error' }, capitalise(t.reason)) : null,
+            t.first_only && gpus.length > 1 ? h('p', { class: 'settings-help' }, 'Can only use the first GPU of a machine.') : null,
+            h('p', { class: `settings-help gpu-effect${running ? '' : ' is-now'}` },
+              h('strong', {}, `${running ? 'Without a GPU' : 'Now'}: ${GPU_EFFECT[t.effect].toLowerCase()}. `), t.when_off)));
+      }));
+  }
+
+  async function load(refresh) {
+    try {
+      const d = await api('GET', `/api/settings/gpu${refresh ? '?refresh=1' : ''}`);
+      if (!busy) draw(d);
+    } catch (err) {
+      if (err.status === 404) { fill(view, card('', notYet())); return; }
+      fill(seenBox, h('h3', {}, 'GPUs seen'), h('p', { class: 'settings-error' }, err.message));
+    }
+  }
+  await load(true);
+  const poll = () => setTimeout(async () => {
+    if (!switchBox.isConnected) return;       // another section was opened
+    // Not under an open list: redrawing would close it.
+    if (!document.hidden && !busy && !(document.activeElement && document.activeElement.classList.contains('gpu-control'))) await load(true);
+    poll();
+  }, 10000);
+  poll();
+}
+
+// What is read once when the server starts: shown, not editable (a wrong bind address would lock everyone out).
+async function renderEnvironment(view) {
+  let d;
+  try { d = await api('GET', '/api/settings/environment'); } catch (err) {
+    if (err.status !== 404) throw err;
+    view.append(card('', notYet()));
+    return;
+  }
+  view.append(card('Read when the server starts',
+    h('p', { class: 'settings-help' }, 'Set in the environment file of the server (', h('code', {}, 'atrihord.env'),
+      ') or, for the folder of the AI index, in ', h('code', {}, 'config.json'), '. They take a restart, and are only shown here.'),
+    h('dl', { class: 'settings-env' }, d.items.map((it) => [
+      h('dt', {}, it.label, h('code', {}, it.name)),
+      h('dd', {}, it.value ? h('span', { class: 'settings-env-value' }, it.value) : h('span', { class: 'settings-help' }, `Not set: ${it.unset}`))]))));
+}
+
 async function renderModules(view) {
   const box = card('Modules', h('p', { class: 'settings-help' }, 'Loading…'));
   view.append(box);
@@ -1660,30 +1856,47 @@ const RENDERERS = {
   downloads: renderDownloads,
   'image-processing': renderImageProcessing,
   'live-upscaling': renderLiveUpscaling,
+  'smooth-motion': renderSmoothMotion,
   'song-covers': renderSongCovers,
   'video-trim': renderVideoTrim,
   'character-blacklist': renderCharacterBlacklist,
   stereo3d: renderStereo3d,
+  gpu: renderGpu,
   'vision-worker': renderVisionWorker,
   modules: renderModules,
+  environment: renderEnvironment,
 };
 
 // ---------------------------------------------------------------- router --
 
-function currentSection() {
-  const id = (window.location.hash || '#general').slice(1);
-  return SECTIONS.find((s) => s.id === id) || SECTIONS[0];
+const root = document.getElementById('nxSettings');
+const wide = window.matchMedia('(min-width: 961px)');
+let current = null;            // the section on screen; null = the list (a phone's first page)
+
+const known = (id) => (SECTIONS.some((s) => s.id === id) ? id : null);
+
+// A link to another section: stays on the page, but can be opened in a new tab.
+function sectionLink(id, text) {
+  return h('a', { href: `/media.html#settings/${id}`, text, onclick: (e) => {
+    if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    window.openSettings(id);
+  } });
 }
 
 async function route() {
   const seq = ++routeSeq;
-  const section = currentSection();
-  document.querySelectorAll('#settingsNav a').forEach((a) =>
-    a.setAttribute('aria-current', String(a.dataset.section === section.id)));
-  document.title = `${section.title} · Settings`;
+  const section = SECTIONS.find((s) => s.id === current);
+  document.querySelectorAll('#settingsNav a').forEach((a) => {
+    if (a.dataset.section === current) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
+  });
+  root.classList.toggle('is-list', !section);
   const main = document.getElementById('settingsMain');
+  if (!section) { main.replaceChildren(); return; }
   const view = h('div', { class: 'settings-view' });
-  main.replaceChildren(h('h2', { class: 'settings-title' }, section.title), view);
+  main.replaceChildren(
+    h('button', { type: 'button', class: 'settings-back', onclick: () => window.openSettings(null) }, '‹ All settings'),
+    h('h3', { class: 'settings-title', tabindex: '-1' }, section.title), view);
   try {
     if (!settingsData) settingsData = await api('GET', '/api/settings');
     if (seq !== routeSeq) return;         // another section was picked meanwhile
@@ -1700,15 +1913,28 @@ function buildNav() {
   const nav = document.getElementById('settingsNav');
   let group = null;
   for (const section of SECTIONS) {
-    if (section.group && section.group !== group) {
+    if (section.group !== group) {
       group = section.group;
       nav.append(h('div', { class: 'settings-nav-group' }, group));
     }
-    nav.append(h('a', { href: `#${section.id}`, 'data-section': section.id, class: section.group ? 'is-sub' : null },
-      section.title));
+    const link = sectionLink(section.id, '');
+    link.dataset.section = section.id;
+    link.append(h('span', {}, section.title), h('small', {}, section.about));
+    nav.append(link);
   }
 }
 
+// Which section an address means: on a wide screen the list alone would leave half the page empty.
+function resolve(id) { return known(id) || (wide.matches ? SECTIONS[0].id : null); }
+
+window.NextSettings = {
+  resolve,
+  isOpen: () => !root.hidden,
+  // The values are read again on every visit: another admin, or another tab, may have changed them.
+  open(id) { settingsData = null; current = resolve(id); root.hidden = false; return route(); },
+  // Leaving the destination ends the section's timers (they stop when their box is off the page).
+  close() { if (root.hidden) return; routeSeq++; root.hidden = true; document.getElementById('settingsMain').replaceChildren(); },
+};
+wide.addEventListener('change', () => { if (!root.hidden && !current && wide.matches) { current = SECTIONS[0].id; route(); } });
 buildNav();
-window.addEventListener('hashchange', route);
-route();
+})();

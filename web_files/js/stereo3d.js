@@ -79,6 +79,7 @@
     if (!st) return "";
     switch (st.state) {
       case "queued": {
+        if (st.gpu_off) return `Queued for 3D, waiting: ${st.gpu_off}`;
         const pos = st.position ? ` (no. ${st.position})` : "";
         const retry = st.retry_in_s ? `, retrying in ${st.retry_in_s} s` : "";
         return `Queued for 3D${pos}${retry}`;

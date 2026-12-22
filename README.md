@@ -70,8 +70,9 @@ vision-venv/bin/pip install -r requirements-vision.txt
 vision-venv/bin/python vision/vision_worker.py
 ```
 
-It listens on 127.0.0.1:8410. To serve another machine set `MEDIA_VISION_HOST=0.0.0.0` **and** a `token` in its config (the same token in the server's settings); the worker refuses to start exposed without one. Tell the server where it is (`MEDIA_VISION_WORKER=http://gpu-host:8410` or the settings
-page). Models download on first use (WD EVA02 tagger, Florence-2, Real-ESRGAN). The face pass needs `insightface`
+It listens on 127.0.0.1:8410. To serve another machine set `MEDIA_VISION_HOST=0.0.0.0` **and** a `token` in its config (the same token in the server's settings); the worker refuses to start exposed without one. Tell the server where it is (`MEDIA_VISION_WORKER=http://gpu-host:8410` or Settings >
+Vision worker). Settings > GPU switches GPU use on or off for everything, lists the GPUs the worker sees and picks one
+per task; without its GPU a task waits or is unavailable, it never moves to the CPU. Models download on first use (WD EVA02 tagger, Florence-2, Real-ESRGAN). The face pass needs `insightface`
 and is **non-commercial**. Work runs in a configurable night-time window; `urgent` requests get through anyway.
 Smooth motion: `vision/vidinterp/install.sh` and the DLL recipe in `THIRD_PARTY.md`.
 
@@ -113,7 +114,7 @@ Environment (see `deploy/atrihord.env.example`): `MEDIA_BIND`, `MEDIA_PORT`, `ME
 ## Layout
 
 `server.py` (Flask app) and its modules (`media_*`, `music_*`, `song_*`, ...), `web_files/` (HTML/JS/CSS; the
-current UI is `media-next.html`), `vision/` (GPU worker, upscaler, 3D, `vidinterp` smooth motion),
+UI is `media.html`, the settings are its `#settings`), `vision/` (GPU worker, upscaler, 3D, `vidinterp` smooth motion),
 `pixiv_follow_sync.py` (daemon that keeps followed Pixiv artists up to date), `tests/server_checks/`.
 `WHAT_BELONGS_WHERE.md` explains how the review/categorisation rules treat content.
 

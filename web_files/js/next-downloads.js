@@ -590,7 +590,12 @@
       box.hidden = !(yt.present && !yt.signed_in);
       if (box.hidden) return;
       const a = el("a", null, "How to fix");
-      a.href = "/settings.html#downloads";
+      a.href = "/media.html#settings/downloads";
+      a.addEventListener("click", (e) => {
+        if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        window.openSettings("downloads");
+      });
       box.replaceChildren("YouTube cookies are signed out - age-restricted and members-only videos will be skipped. ", a);
     } catch (e) { /* next check */ }
   }
