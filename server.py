@@ -15522,7 +15522,7 @@ def spatial_bridge_download():
     folder = _bridge_files_dir()
     if folder:
         name = "atribridge.exe"
-        base = urlsplit(external_base_url())
+        base = urllib.parse.urlsplit(external_base_url())
         at = ""
         if base.scheme == "https" and re.fullmatch(r"[A-Za-z0-9.-]+(:\d{1,5})?", base.netloc):
             at = "@" + base.netloc.lower().replace(":", "_")      # no ":" in a Windows file name

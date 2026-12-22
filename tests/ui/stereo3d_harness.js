@@ -166,15 +166,25 @@ async function mediaPageAdmin() {
   w.closeMediaPreview();
   await sleep(300);
 
-  // ---- select mode
+  // ---- select mode (next-select.js: the bar appears with the first selected tile)
   await configure({ status: {} });
+  const bar = w.document.getElementById("nxSelBar");
   w.document.getElementById("selectModeBtn").click();
-  const conv = w.document.getElementById("selectConvert3dBtn");
-  await check("select: Convert to 3D starts disabled", conv && conv.disabled, "enabled");
+  const conv = w.document.getElementById("nxSel3d");
+  await check("select: no selection bar while nothing is selected", bar.hidden, "visible");
+  tileOf(w, "c.mp3").click();
+  await sleep(100);
+  await clearLog();
+  conv.click();
+  await sleep(300);
+  await check("select: Convert to 3D is disabled for audio alone, and a click sends nothing",
+    !bar.hidden && conv.disabled && (await requests("/api/media/3d/convert")).length === 0, `bar hidden=${bar.hidden} disabled=${conv.disabled}`);
+  tileOf(w, "c.mp3").click();
+  await sleep(100);
   const folder = w.document.querySelector("#mediaGrid .media-tile[data-kind='folder']");
   for (const t of [tileOf(w, "e.png"), tileOf(w, "c.mp3"), folder, tileOf(w, "a.mp4")]) t.click();
   await sleep(100);
-  await check("select: enabled once something is selected", !conv.disabled, "disabled");
+  await check("select: enabled once a picture or video is selected", !conv.disabled, "disabled");
   await clearLog();
   conv.click();
   await sleep(500);
@@ -183,15 +193,7 @@ async function mediaPageAdmin() {
     posts.length === 1 && JSON.stringify(posts[0].body.items.map((i) => i.path)) === JSON.stringify(["e.png", "a.mp4"]),
     JSON.stringify(posts));
   await check("select: the message names what was left out", /2 queued/.test(toast.textContent) && /2 not a video or picture/.test(toast.textContent), toast.textContent);
-  await check("select: select mode is left", !w.document.body.classList.contains("select-mode"), "still on");
-
-  w.document.getElementById("selectModeBtn").click();
-  tileOf(w, "c.mp3").click();
-  await clearLog();
-  w.document.getElementById("selectConvert3dBtn").click();
-  await sleep(300);
-  await check("select: only audio selected sends nothing and says so", (await requests("/api/media/3d/convert")).length === 0
-    && /Nothing to convert/.test(toast.textContent), toast.textContent);
+  await check("select: the selection is cleared afterwards", bar.hidden && !w.document.body.classList.contains("nx-selecting"), "still selected");
 
   const errs = await errorsOf(w);
   await check("media (admin): no console errors", errs.length === 0, errs.join(" | "));
@@ -3102,6 +3104,10 @@ const ONLY = new URLSearchParams(location.search).get("only");
     if (ONLY === "scale") { await vrScale(); await stub("/__stub/done", {}); return; }
     if (ONLY === "decoder") { await vrDecoderHud(); await stub("/__stub/done", {}); return; }
     if (ONLY === "video") { await vrVideoHud(); await stub("/__stub/done", {}); return; }
+    if (ONLY === "pages") { await mediaPageAdmin(); await mediaPageGuest(); await stub("/__stub/done", {}); return; }
+    if (ONLY === "settings") { await settingsPage(); await stub("/__stub/done", {}); return; }
+    if (ONLY === "entry") { await vrButton(); await vrGuestAllowlist(); await vrContextAtClick(); await vrShim(); await stub("/__stub/done", {}); return; }
+    if (ONLY === "cycles") { await vrAppPreview(); await vrCycles(); await vrPage(); await stub("/__stub/done", {}); return; }
     if (ONLY === "viewer") { await vrLogic(); await vrAppLogic(); await vrAppModules(); await stub("/__stub/done", {}); return; }
     if (ONLY === "backrace") { await vrBackRace(); await stub("/__stub/done", {}); return; }
     if (ONLY === "search") { await vrSearchUnits(); await vrSearchApp(); await stub("/__stub/done", {}); return; }

@@ -20,10 +20,10 @@ import json
 import os
 import sys
 
-sys.path.insert(0, "/opt/atrihord")
+BASE_DIR = os.environ.get("ATRIHORD_DIR") or os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, BASE_DIR)
 import media_ai                          # noqa: E402
 
-BASE_DIR = "/opt/atrihord"
 DOWNLOADS = os.path.join(BASE_DIR, "web_files", "downloads")
 
 
