@@ -3,18 +3,24 @@
   const $ = id => document.getElementById(id);
   const dialog=$('imageSearchDialog'), grid=$('imageSearchGrid');
   const labels={visual:'Visual',description:'Description',characters:'Character',faces:'Face'};
-  let job=null, category='all', items=[], more=false, timer=null, generation=0, objectUrl=null, limit=40;
+  let job=null, category='all', items=[], more=false, timer=null, generation=0, shown='', objectUrl=null, limit=40;
   const status=text=>{$('imageSearchStatus').textContent=text;};
   const stop=()=>{clearTimeout(timer);timer=null;};
   async function json(response) { const body=await response.json(); if(!response.ok)throw new Error(body.error||'Image search could not be loaded.');return body; }
   function render(data) {
-    items=data.items||[];more=!!data.has_more;grid.replaceChildren();
-    for(const file of items) {
-      const tile=createFileTile(file,items), reasons=document.createElement('div');reasons.className='image-match-reasons';
-      for(const kind of file.match_types||[]) {const badge=document.createElement('span');badge.textContent=labels[kind]||kind;reasons.appendChild(badge);}
-      tile.appendChild(reasons);grid.appendChild(tile);
+    // While a search runs the same answer comes again and again: only a changed one is drawn,
+    // so tiles do not flicker under the pointer.
+    const key=JSON.stringify((data.items||[]).map(f=>[f.root,f.path,f.match_types]));
+    more=!!data.has_more;
+    if(key!==shown||!grid.children.length) {
+      shown=key;items=data.items||[];grid.replaceChildren();
+      for(const file of items) {
+        const tile=createFileTile(file,items), reasons=document.createElement('div');reasons.className='image-match-reasons';
+        for(const kind of file.match_types||[]) {const badge=document.createElement('span');badge.textContent=labels[kind]||kind;reasons.appendChild(badge);}
+        tile.appendChild(reasons);grid.appendChild(tile);
+      }
+      if(typeof scheduleGalleryLayout==='function')scheduleGalleryLayout(grid);
     }
-    if(typeof scheduleGalleryLayout==='function')scheduleGalleryLayout(grid);
     $('imageSearchMore').hidden=!more;
     $('imageSearchCaption').textContent=data.caption||'';
     $('imageSearchWarning').textContent=(data.warnings||[]).join(' ');
@@ -32,21 +38,24 @@
       let data, found=[];
       while(found.length<limit) {
         data=await json(await fetch(`/api/media/image-search/${encodeURIComponent(id)}?${new URLSearchParams({match:kind,offset:String(found.length),limit:String(Math.min(100,limit-found.length))})}`));
-        if(data.state!=='ready')break;
         found.push(...(data.items||[]));
+        if(data.state!=='ready')break;   // still growing: the first page will do
         if(!data.has_more||!data.items?.length)break;
       }
-      if(data?.state==='ready')data.items=found;
+      data.items=found;
       if(seq!==generation||id!==job||kind!==category||!dialog.open)return;
       if(data.state==='error')throw new Error(data.error||'Image search failed.');
-      if(data.state==='working'){status(data.phase||'Searching…');timer=setTimeout(()=>poll(seq),1500);return;}
+      if(data.state==='working'){
+        if(found.length)render(data);   // what is found so far; the rest joins it
+        status((data.phase||'Searching')+(found.length?` · ${data.total.toLocaleString()} matches so far`:'')+'…');timer=setTimeout(()=>poll(seq),800);return;
+      }
       render(data);
       if(data.coverage?.building)timer=setTimeout(()=>poll(seq),15000);
     } catch(error){if(seq===generation)status(error.message);}
   }
   function show() { if(!dialog.open)dialog.showModal(); }
   async function search(body,headers) {
-    const seq=++generation;stop();job=null;items=[];limit=40;grid.replaceChildren();$('imageSearchMore').hidden=true;
+    const seq=++generation;stop();job=null;items=[];limit=40;shown='';grid.replaceChildren();$('imageSearchMore').hidden=true;
     $('imageSearchWarning').textContent='';$('imageSearchCaption').textContent='';status('Reading the reference image…');
     try {
       const data=await json(await fetch('/api/media/image-search',{method:'POST',body,headers}));

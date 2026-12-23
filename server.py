@@ -18475,6 +18475,7 @@ def warm_media_caches():
         discovery_service().get("characters", discovery_characters_build)
         discovery_service().get("people", discovery_people_build)
         image_search_service().start_index()
+        image_search_service().start_faces()
         print(f"[Info] media caches warmed in {time.time() - t0:.1f}s", flush=True)
     except Exception as exc:
         print(f"[Warning] warming media caches failed: {exc}", flush=True)
