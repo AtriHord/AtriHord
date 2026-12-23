@@ -61,6 +61,7 @@ from PIL import Image
 
 import gpus                     # which GPU does which job; before anything that loads CUDA
 import genre                    # Discogs-EffNet music styles, next to this file
+import names                    # character names from a second tagger
 import grain                    # film grain: measured on the original, put back after the upscale
 import upscaler                 # Real-ESRGAN, next to this file
 
@@ -131,11 +132,35 @@ def tagger_config() -> dict:
     t["dir"] = os.path.join(BASE_DIR, t["dir"]) if not os.path.isabs(t["dir"]) else t["dir"]
     return t
 
+
+# The second tagger, for the files the first names nobody on (names.py). Its id
+# is the indexer's stamp for that pass: a changed threshold or model needs a new
+# id, or the files already looked at keep the old answer.
+DEFAULT_NAMER = {
+    "id": "haruka-tagger-p90",
+    "source": "KaraKaraWitch/haruka-tagger",
+    "dir": os.path.join(BASE_DIR, "models", "haruka-tagger"),
+    "threshold": 0.9,
+}
+
+
+def namer_config():
+    """The configured names model, or None: switched off ("namer": false in
+    vision_config.json) or not installed."""
+    block = config().get("namer")
+    if block is False:
+        return None
+    t = {**DEFAULT_NAMER, **(block or {})}
+    t["dir"] = os.path.join(BASE_DIR, t["dir"])        # an absolute dir stays as it is
+    return t if names.available(t["dir"]) else None
+
+
 app = Flask(__name__)
 _lock = threading.Lock()          # one batch on the GPU at a time
 MODELS = {}
 MODEL_GPU = {}                    # "florence" | "tagger" | "faces" | "genre" | "upscaler" -> UUID of its GPU
 MODEL_TASKS = {"florence": ("index", "search"), "tagger": ("index", "search"), "faces": ("index", "search"),
+               "namer": ("index", "search"),
                "genre": ("genre",), "upscaler": ("upscale",)}
 _device = {"ordinal": 0}          # the card the caller holding _lock works on (use_gpu)
 STATE = {"paused": False, "batches": 0, "images": 0, "seconds": 0.0,
@@ -321,7 +346,7 @@ def memory_watchdog():
 def unload_models(reason="idle"):
     """Everything, both models. Safe when nothing is loaded, and never called
     while a batch runs - the caller holds _lock."""
-    freed = (unload_florence(reason) | unload_tagger(reason) | unload_faces(reason)
+    freed = (unload_florence(reason) | unload_tagger(reason) | unload_namer(reason) | unload_faces(reason)
              | unload_genre(reason) | upscaler.unload(reason))
     if freed:
         trim_memory("after unload_models")
@@ -341,7 +366,7 @@ def idle_watcher():
             cfg = config()
             idle_for = time.time() - STATE["last_request"]
             if (cfg.get("idle_unload_s")
-                    and (any(k in MODELS for k in ("florence", "tagger", "faces", "genre"))
+                    and (any(k in MODELS for k in ("florence", "tagger", "namer", "faces", "genre"))
                          or upscaler.loaded())
                     and idle_for > cfg["idle_unload_s"]):
                 if _lock.acquire(blocking=False):
@@ -356,7 +381,7 @@ def idle_watcher():
 # --------------------------------------------------------------------- GPU --
 
 def unload_one(name, reason):
-    return {"florence": unload_florence, "tagger": unload_tagger, "faces": unload_faces, "genre": unload_genre,
+    return {"florence": unload_florence, "tagger": unload_tagger, "namer": unload_namer, "faces": unload_faces, "genre": unload_genre,
             "upscaler": upscaler.unload}[name](reason)
 
 
@@ -501,6 +526,22 @@ def load_tagger():
     log_rss("after tagger load")
 
 
+def load_namer():
+    cfg, namer = config(), namer_config()
+    if namer is None:
+        raise RuntimeError("no names model on this worker")
+    model = names.load(namer["dir"], [("CUDAExecutionProvider", {
+        "device_id": _device["ordinal"],
+        "gpu_mem_limit": cfg["tagger_vram_mb"] * 1024 * 1024,
+        "arena_extend_strategy": "kSameAsRequested",
+    }), "CPUExecutionProvider"])
+    cuda_only(model["provider"], "names model")
+    # Its config is held with it, like the tagger's.
+    MODELS["namer"] = {**model, "config": namer}
+    print("[vision] names model %s loaded; %d characters" % (namer["id"], len(model["names"])), flush=True)
+    log_rss("after names model load")
+
+
 def load_faces():
     cfg = config()
     os.environ.setdefault("INSIGHTFACE_HOME", os.path.join(BASE_DIR, "insightface"))
@@ -527,6 +568,15 @@ def unload_faces(reason=""):
     MODELS.pop("faces", None)
     print("[vision] face models unloaded (%s)" % reason, flush=True)
     trim_memory("after faces unload")
+    return True
+
+
+def unload_namer(reason=""):
+    if "namer" not in MODELS:
+        return False
+    MODELS.pop("namer", None)
+    print("[vision] names model unloaded (%s)" % reason, flush=True)
+    trim_memory("after names model unload")
     return True
 
 
@@ -568,7 +618,7 @@ def unload_tagger(reason=""):
     return True
 
 
-def ensure_models(need_florence=True, need_tagger=True, need_faces=False):
+def ensure_models(need_florence=True, need_tagger=True, need_faces=False, need_namer=False):
     """Loads what this batch needs, and evicts what it does not.
 
     ONE MODEL AT A TIME by default. The card is 8 GB and the claimants do not
@@ -602,12 +652,16 @@ def ensure_models(need_florence=True, need_tagger=True, need_faces=False):
         unload_tagger("not needed by this pass")
     if not need_faces and "faces" in MODELS:
         unload_faces("not needed by this pass")
+    if not need_namer and "namer" in MODELS:
+        unload_namer("not needed by this pass")
     if need_florence and "florence" not in MODELS:
         load_florence()
     if need_tagger and "tagger" not in MODELS:
         load_tagger()
     if need_faces and "faces" not in MODELS:
         load_faces()
+    if need_namer and "namer" not in MODELS:
+        load_namer()
 
 
 # ------------------------------------------------------------------ passes --
@@ -798,7 +852,7 @@ def status():
     cfg = config()
     body = {"paused": STATE["paused"], "batches": STATE["batches"],
             "images": STATE["images"],
-            "loaded": [k for k in ("florence", "tagger", "faces", "genre") if k in MODELS]
+            "loaded": [k for k in ("florence", "tagger", "namer", "faces", "genre") if k in MODELS]
                       + ["upscale:" + n for n in upscaler.loaded()],
             "upscale_models": sorted(upscaler.MODEL_SPECS),
             "upscales": STATE["upscales"], "upscale_waiting": STATE["upscale_waiting"],
@@ -811,7 +865,10 @@ def status():
             "idle_for_s": round(time.time() - STATE["last_request"]),
             "unloaded_at": STATE["unloaded_at"],
             # What the indexer stamps tagged files with; see tagger_config.
-            "tagger": {k: tagger_config()[k] for k in ("id", "source", "thresholds")}}
+            "tagger": {k: tagger_config()[k] for k in ("id", "source", "thresholds")},
+            # The names pass's model, null when this worker has none.
+            "namer": ({k: namer[k] for k in ("id", "source", "threshold")}
+                      if (namer := namer_config()) else None)}
     if STATE["images"]:
         body["seconds_per_image"] = round(STATE["seconds"] / STATE["images"], 4)
     if "torch" in MODELS:
@@ -1056,20 +1113,24 @@ def analyze():
     if not files:
         return jsonify({"error": "no files"}), 400
 
-    names, images, failed = [], [], []
+    if "names" in tasks and namer_config() is None:
+        return jsonify({"error": "no names model on this worker"}), 400
+
+    labels, images, failed = [], [], []
     for f in files:
         try:
             img = Image.open(io.BytesIO(f.read()))
             img.load()
-            images.append(img.convert("RGB"))
-            names.append(f.filename)
+            images.append(names.flatten(img) if tasks == {"names"} else img.convert("RGB"))
+            labels.append(f.filename)
         except Exception as exc:
             # A file the decoder refuses is a result, not an outage: it is
             # recorded so the indexer marks it done rather than retrying it
             # every pass forever.
             failed.append({"name": f.filename, "error": str(exc)[:200]})
 
-    results = [{"name": n} for n in names]
+    names_id = (namer_config() or {}).get("id") if "names" in tasks else None
+    results = [{"name": n} for n in labels]
     if images:
         # Someone waiting for an upscale is looking at a picture right now:
         # this batch starts only once no upscale is queued for the GPU.
@@ -1082,11 +1143,12 @@ def analyze():
                 # queued here while it did must not run beside the job.
                 if not urgent and stereo_running() and gpus.shared(gpu_task, "stereo"):
                     return jsonify({"error": "3D conversion running", "retry_after_s": 600}), 503
-                use_gpu(gpu_task, ("florence", "tagger", "faces"))
+                use_gpu(gpu_task, ("florence", "tagger", "namer", "faces"))
                 # Loaded under the same hold as the passes that use them.
                 ensure_models(need_florence=bool({"caption", "ocr"} & tasks),
                               need_tagger="tags" in tasks,
-                              need_faces=bool({"faces", "orient"} & tasks))
+                              need_faces=bool({"faces", "orient"} & tasks),
+                              need_namer="names" in tasks)
                 started = time.time()
                 if "caption" in tasks:
                     for r, c in zip(results, florence(images, "<DETAILED_CAPTION>")):
@@ -1108,6 +1170,14 @@ def analyze():
                         MODELS["torch"].cuda.empty_cache()
                     for r, t in zip(results, tag(images)):
                         r["tags"] = t
+                if "names" in tasks:
+                    if "torch" in MODELS:
+                        MODELS["torch"].cuda.empty_cache()
+                    namer = MODELS["namer"]
+                    names_id = namer["config"]["id"]
+                    for r, n in zip(results, names.analyse(namer, images, namer["config"]["threshold"],
+                                                           max(1, int(cfg.get("tagger_batch", 4))))):
+                        r["names"] = n
                 if "faces" in tasks:
                     for r, f in zip(results, detect_faces(images)):
                         r["faces"] = f
@@ -1129,7 +1199,7 @@ def analyze():
         STATE["last_error"] = None
 
     return jsonify({"results": results, "failed": failed,
-                    "models": {"caption": FLORENCE, "ocr": FLORENCE,
+                    "models": {"caption": FLORENCE, "ocr": FLORENCE, "names": names_id,
                                "tags": MODELS.get("tag_config", tagger_config())["id"], "faces": FACE_MODEL, "orient": FACE_MODEL}})
 
 

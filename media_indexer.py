@@ -335,9 +335,10 @@ def post_batch(cfg, items, urgent=False):
 PRIORITISE_FACES = False
 
 
-def iter_candidates(roots, conn, models, max_bytes, turns=None):
+def iter_candidates(roots, conn, models, max_bytes, turns=None, wanted=None):
     """(root_id, rel_path, abs_path, size, kind) for everything still to do,
-    newest first.
+    newest first. `wanted(root, path, size, kind, turn)` replaces the question
+    media_ai.needs_work answers.
 
     The whole list is materialised on purpose: it has to be sorted by mtime,
     and 450k tuples is tens of megabytes against a sweep that runs for hours.
@@ -388,9 +389,9 @@ def iter_candidates(roots, conn, models, max_bytes, turns=None):
                 if st.st_nlink > 1 and media_ai.indexed_elsewhere(
                         conn, f"{st.st_dev}:{st.st_ino}", root_id, rel):
                     continue
-                if not media_ai.needs_work(
-                        conn, root_id, rel, st.st_size,
-                        turned_models(models, kind, (turns or {}).get((root_id, rel), 0))):
+                turn = (turns or {}).get((root_id, rel), 0)
+                if not (wanted(root_id, rel, st.st_size, kind, turn) if wanted else media_ai.needs_work(
+                        conn, root_id, rel, st.st_size, turned_models(models, kind, turn))):
                     continue
                 found.append((st.st_mtime, root_id, rel, abs_path, st.st_size, kind))
     found.sort(reverse=True)            # newest first
@@ -497,17 +498,25 @@ TASK_MODELS = {
     # Bump the suffix when orient_decide's rules change: every video is
     # looked at again (a few hours of frame grabs, minutes of GPU).
     "orient": ("orient_model", "insightface-det10g-turns-1"),
+    # A second tagger, for files that show a person and have no character
+    # (names_candidate). The stamp is the worker's; a worker without the model
+    # has no names pass, so there is no fallback to stamp with.
+    "names": ("name_model", None),
 }
+
+
+def worker_status(cfg):
+    req = urllib.request.Request(cfg["worker"].rstrip("/") + "/v1/status")
+    if cfg.get("token"):
+        req.add_header("Authorization", "Bearer " + cfg["token"])
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r) or {}
 
 
 def worker_tagger_id(cfg):
     """The id of the tagger the worker is configured with, or None when it
     does not say (an older worker) - then TASK_MODELS' value stands."""
-    req = urllib.request.Request(cfg["worker"].rstrip("/") + "/v1/status")
-    if cfg.get("token"):
-        req.add_header("Authorization", "Bearer " + cfg["token"])
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return ((json.load(r) or {}).get("tagger") or {}).get("id") or None
+    return (worker_status(cfg).get("tagger") or {}).get("id") or None
 
 
 def models_for(tasks):
@@ -531,11 +540,95 @@ def store(conn, root_id, rel, size, kind, payload, models, ino=None):
     if "tag_model" in models:
         fields["tags"] = (json.dumps({**tags, "_text": tags_text(tags)},
                                      ensure_ascii=False) if has_tags else "")
+        fields["name_model"] = None     # replaced tags: the names pass has to look again
     media_id = media_ai.upsert(conn, root_id, rel, size, kind, fields)
     if "tag_model" in models:
         media_ai.replace_tags(conn, media_id, tags if has_tags else {})
+        mark_nameless(media_id, tags)
     if "face_model" in models:
         media_ai.replace_faces(conn, media_id, decode_faces(faces))
+
+
+# ------------------------------------------------------------------- names --
+
+# The second tagger was measured on pictures of people only, so only files whose
+# tags say there is one are asked about.
+PERSON_TAGS = {"solo", "cosplay", "1girl", "1boy", "1other", "multiple_girls", "multiple_boys", "multiple_others",
+               *(f"{n}{s}" for n in ("2", "3", "4", "5", "6+") for s in ("girls", "boys", "others"))}
+# A video is looked at in many frames, each a chance for a wrong name: one has
+# to be seen in this many of them (all, when there are fewer).
+NAME_MIN_FRAMES = 2
+
+
+# One byte per media id: 1 = shows a person and has no character. Read from the
+# index once per process (minutes on a big library with a cold disk, and a
+# rotation can be as short as half an hour); store() keeps it true from then on,
+# because this process is the only one that writes tags.
+_nameless = None
+
+
+def nameless(conn):
+    global _nameless
+    if _nameless is None:
+        people = media_ai.marked_media(conn, "general", PERSON_TAGS)
+        named = media_ai.marked_media(conn, "character")
+        _nameless = bytearray(p and not n for p, n in zip(people, named))
+    return _nameless
+
+
+def mark_nameless(media_id, tags):
+    if _nameless is None:
+        return                          # not read yet: the index will say it
+    if media_id >= len(_nameless):
+        _nameless.extend(bytes(media_id + 1000 - len(_nameless)))
+    _nameless[media_id] = (not tags.get("character")
+                           and any(e.get("tag") in PERSON_TAGS for e in tags.get("general") or []))
+
+
+def names_candidate(conn, models, tag_model):
+    """A test for iter_candidates: is this file one the names pass looks at?
+    Tagged by the CURRENT tagger (an older stamp is about to be redone, which
+    would drop the name again), a person in it, no character, not looked at yet."""
+    want, marks = models["name_model"], nameless(conn)
+
+    def test(root, path, size, kind, turn):
+        row = conn.execute("SELECT id, size, tag_model, name_model, trashed FROM media"
+                           " WHERE root = ? AND path = ?", (root, path)).fetchone()
+        return (row is not None and row["size"] == size and row["trashed"] is None and row["name_model"] != want
+                and row["id"] < len(marks) and marks[row["id"]] == 1
+                and row["tag_model"] == turned_models({"tag_model": tag_model}, kind, turn)["tag_model"])
+    return test
+
+
+def merge_names(frames):
+    """[{"tag", "p"}] for a file from its frames' names, surest first."""
+    seen = {}
+    for entries in frames:
+        for e in entries or []:
+            seen.setdefault(e["tag"], []).append(e["p"])
+    need = min(NAME_MIN_FRAMES, len(frames))
+    return sorted(({"tag": t, "p": max(ps)} for t, ps in seen.items() if len(ps) >= need), key=lambda e: -e["p"])
+
+
+def store_names(conn, root_id, rel, found, model):
+    """Adds the names to a file that still has none, and stamps it either way.
+    True when it added any."""
+    row = conn.execute("SELECT id, tags FROM media WHERE root = ? AND path = ?", (root_id, rel)).fetchone()
+    if row is None:
+        return False                    # purged while the worker looked at it
+    tags = json.loads(row["tags"]) if row["tags"] else {}
+    if not found or tags.get("character"):
+        conn.execute("UPDATE media SET name_model = ? WHERE id = ?", (model, row["id"]))
+        return False
+    # "by" says who named it: the main tagger's entries carry none.
+    tags["character"] = [{**e, "by": model} for e in found]
+    tags["_text"] = tags_text(tags)
+    conn.execute("UPDATE media SET tags = ?, name_model = ?, indexed_at = ? WHERE id = ?",
+                 (json.dumps(tags, ensure_ascii=False), model, time.time(), row["id"]))
+    conn.executemany("INSERT OR IGNORE INTO media_tags (media_id, tag, category, p) VALUES (?, ?, 'character', ?)",
+                     [(row["id"], e["tag"], e["p"]) for e in found])
+    mark_nameless(row["id"], tags)
+    return True
 
 
 # -------------------------------------------------------------------- main --
@@ -641,6 +734,18 @@ def sweep(cfg, base_dir, roots, limit=None, urgent=False, verbose=True, budget_s
         # Asked once per sweep: a worker that cannot be asked cannot tag
         # either, so a failure here fails the sweep like a failed batch.
         models["tag_model"] = worker_tagger_id(cfg) or models["tag_model"]
+    wanted = None
+    if "name_model" in models:
+        if len(models) > 1:
+            raise ValueError("the names pass runs on its own, after tags")
+        status = worker_status(cfg)
+        models["name_model"] = (status.get("namer") or {}).get("id")
+        if not models["name_model"]:
+            if verbose:
+                print("[indexer] names: the worker has no names model, skipped", flush=True)
+            return 0, 0, 0
+        wanted = names_candidate(conn, models,
+                                 (status.get("tagger") or {}).get("id") or TASK_MODELS["tags"][1])
     max_bytes = cfg["max_image_mb"] * 1024 * 1024
 
     t0 = time.time()
@@ -648,7 +753,7 @@ def sweep(cfg, base_dir, roots, limit=None, urgent=False, verbose=True, budget_s
     global PRIORITISE_FACES
     PRIORITISE_FACES = bool(cfg.get("prioritise_faces"))
     turns = effective_turns(conn, base_dir)
-    todo = iter_candidates(roots, conn, models, max_bytes, turns)
+    todo = iter_candidates(roots, conn, models, max_bytes, turns, wanted)
     if verbose:
         print(f"[indexer] {len(todo)} files to do "
               f"(walk took {time.time() - t0:.0f}s)", flush=True)
@@ -762,6 +867,11 @@ def flush(conn, cfg, batch, models, urgent, verbose, turns=None):
     if "tag_model" in models and sent_tags and sent_tags != models["tag_model"]:
         raise RuntimeError(f"the worker tags with {sent_tags}, this sweep "
                            f"expected {models['tag_model']}")
+    if "name_model" in models:
+        sent_names = (reply.get("models") or {}).get("names")
+        if sent_names != models["name_model"]:
+            raise RuntimeError(f"the worker names with {sent_names}, this sweep "
+                               f"expected {models['name_model']}")
     by_label = {r["name"]: r for r in reply.get("results", [])}
     for f in reply.get("failed", []):
         by_label[f["name"]] = {"failed": True}
@@ -777,6 +887,10 @@ def flush(conn, cfg, batch, models, urgent, verbose, turns=None):
                             {**turned_models(models, kind, turn_of.get((root_id, rel), 0)),
                              "ino": inode_key(abs_by.get((root_id, rel)))})
             failed += 1
+            continue
+        if "name_model" in models:
+            store_names(conn, root_id, rel, merge_names([r.get("names") for r in usable]), models["name_model"])
+            done += 1
             continue
         if kind == "video":
             payload = merge_video(usable, [frame_meta.get(l) for l in labels

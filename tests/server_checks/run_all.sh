@@ -11,7 +11,7 @@
 #
 # live_check.py is not run: it is a read-only diagnostic on the REAL library,
 # for when something looks wrong in production (see its docstring).
-# vision_lock_check.py and vision_gpu_check.py are not run either: they test vision_worker.py, on the
+# vision_lock_check.py, vision_gpu_check.py and vision_names_check.py are not run either: they test vision_worker.py, on the
 # vision host, and would import the staged server.py as if it were the worker.
 set -u
 STAGE=$(realpath "$1")
@@ -31,6 +31,7 @@ for check in "$HERE"/*_check.py; do
     [ "$name" = live_check.py ] && continue
     [ "$name" = vision_lock_check.py ] && continue
     [ "$name" = vision_gpu_check.py ] && continue
+    [ "$name" = vision_names_check.py ] && continue
     skip=0
     for pair in $UNDEPLOYED; do
         if [ "${pair%%:*}" = "$name" ] && [ ! -f "$STAGE/${pair##*:}" ] && [ ! -f "$APP/${pair##*:}" ]; then
