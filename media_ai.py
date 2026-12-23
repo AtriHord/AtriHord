@@ -563,6 +563,20 @@ def search(conn: sqlite3.Connection, text: str, mode: str, limit: int = 5000):
     return [(r["root"], r["path"]) for r in rows]
 
 
+def search_ranked_ids(conn: sqlite3.Connection, text: str, mode: str) -> list:
+    """The media id of every file whose AI text matches, best first, trashed ones
+    included. The word index alone answers this: 2 s for 585,000 matches."""
+    columns = SEARCH_COLUMNS.get(mode)
+    expr = _fts_query(text, columns) if columns else ""
+    if not expr:
+        return []
+    try:
+        return [r[0] for r in conn.execute(
+            "SELECT rowid FROM media_fts WHERE media_fts MATCH ? ORDER BY rank", (expr,))]
+    except sqlite3.OperationalError:
+        return []
+
+
 def search_ids(conn: sqlite3.Connection, text: str, mode: str, within) -> set:
     """Of the media ids in `within`, those whose AI text matches - how words
     narrow a character, a person or the favourites.

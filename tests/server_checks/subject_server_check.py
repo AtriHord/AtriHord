@@ -95,6 +95,10 @@ ROWS = [("downloads", "miku", True), ("downloads", "miku/beach.jpg", False), ("d
         ("other", "miku_beach.jpg", False)]
 ROWS += [("downloads", "big/f%04d.jpg" % i, False) for i in range(5200)]
 ns["get_media_index"] = lambda: ROWS
+# Up front: ai_search_rows answers any error with "nothing found", a name not loaded yet included.
+for name in ("_search_order_lock", "_search_order_box", "search_order_service", "TEXT_SCAN_BELOW"):
+    if name in defs:
+        load(name)
 ns["build_entries_for"] = lambda rows: [{"root": r[0], "path": r[1], "name": r[1].rsplit("/", 1)[-1],
                                          "is_dir": bool(r[2]) if len(r) > 2 else False} for r in rows]
 ns["attach_media_dimensions"] = lambda page: None

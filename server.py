@@ -37,6 +37,7 @@ import youtube_music_extractor as music_store
 import media_dimensions
 import media_faces
 import image_search
+import search_order
 import media_review
 import post_stitch
 import image_dedup
@@ -5709,39 +5710,52 @@ AI_SEARCH_COLUMNS = {"ocr": "ocr", "context": "context", "character": "tags", "a
 TEXT_SCAN_BELOW = 50
 
 
-def ai_search_paths(query, mode, allowed_roots):
-    """(root, path) pairs from the AI index for the non-filename modes.
+_search_order_lock = threading.Lock()
+_search_order_box = {}
 
-    Returns a SET, because "all" unions it with the filename hits and a file
-    matching both must appear once. Roots are filtered here rather than after
-    paging: a guest must not be able to learn that a file exists in a root
-    they cannot see by counting results.
+
+def search_order_service():
+    with _search_order_lock:
+        if "order" not in _search_order_box:
+            _search_order_box["order"] = search_order.Order(lambda: media_ai.connect(BASE_DIR))
+        return _search_order_box["order"]
+
+
+def ai_search_rows(index_rows, query, mode, allowed_roots):
+    """The index rows a non-filename search type finds in the AI index, most
+    relevant first and all of them: the filters come after this, so a limit here
+    would lose files they ask for.
+
+    Roots are filtered here rather than after paging: a guest must not be able to
+    learn that a file exists in a root they cannot see by counting results.
     """
-    if mode == "filename":
-        return set()
     column_mode = AI_SEARCH_COLUMNS.get(mode)
     if not column_mode:
-        return set()
-    try:
-        conn = media_ai.connect(BASE_DIR)
-        hits = media_ai.search(conn, query, column_mode)
+        return []
+
+    def inside_words(found):
         # The word index finds whole words and word beginnings only. When it
         # comes back short, every caption, OCR text and tag list is read once
         # more for the words INSIDE other words ("0513" in "img_20240513"),
         # about 2 s over the compact copy (media_text_scan, user 2026-11-10).
-        if len(hits) < TEXT_SCAN_BELOW:
-            try:
-                seen = set(hits)
-                hits = list(hits) + [h for h in media_text_scan.search(
-                    BASE_DIR, conn, query, column_mode) if h not in seen]
-            except Exception as exc:
-                print(f"[Warning] text scan unavailable: {exc}")
+        if found >= TEXT_SCAN_BELOW:
+            return []
+        try:
+            return list(media_text_scan.search(BASE_DIR, media_ai.connect(BASE_DIR), query, column_mode))
+        except Exception as exc:
+            print(f"[Warning] text scan unavailable: {exc}")
+            return []
+
+    try:
+        rows = search_order_service().rows(
+            index_rows, (query, column_mode),
+            lambda: media_ai.search_ranked_ids(media_ai.connect(BASE_DIR), query, column_mode), inside_words)
     except Exception as exc:
         # A missing or busy index must not take the search box down with it;
         # filename results still come back and the mode simply finds nothing.
         print(f"[Warning] AI search unavailable: {exc}")
-        return set()
-    return {(r, p) for r, p in hits if r in allowed_roots}
+        return []
+    return [row for row in rows if row[0] in allowed_roots]
 
 
 def parse_media_filters(args):
@@ -7406,6 +7420,7 @@ def search_media():
     # pages. A * among other characters is a wildcard over the path in the
     # filename search ("genshin*.mp4").
     everything = not subject and "*" in query and not query.replace("*", "").strip()
+    by_content = []
     wildcard = None
     if not everything and "*" in query:
         wildcard = re.compile(".*".join(re.escape(part) for part in query.split("*")))
@@ -7469,17 +7484,8 @@ def search_media():
                          key=lambda row: position[(row[0], row[1])])
 
     elif mode != "filename" and not everything:
-        # The AI index knows paths, not index rows, and only the rows carry
-        # the is_dir flag the ranking and the folder rules need. So the hits
-        # are turned back into rows via a lookup built once. It already
-        # matches word prefixes, so a wildcard's * is simply left out.
-        wanted = ai_search_paths(query.replace("*", " ").strip(), mode, allowed_roots)
-        if wanted:
-            already = {(r[0], r[1]) for r in matches}
-            for row in index_rows:
-                key = (row[0], row[1])
-                if key in wanted and key not in already:
-                    matches.append(row)
+        # It already matches word prefixes, so a wildcard's * is simply left out.
+        by_content = ai_search_rows(index_rows, query.replace("*", " ").strip(), mode, allowed_roots)
 
     # Words beside a character, a person or the favourites narrow that subject
     # instead of being ignored (user, 2026-09-14: "search for a character or
@@ -7495,6 +7501,11 @@ def search_media():
         # "name starts with" mean nothing for the pattern itself.
         rank_query = max(query.split("*"), key=len) if wildcard else query
         matches.sort(key=lambda row: _search_rank(row, rank_query))
+        # Files found by what is in them follow the name hits, most relevant first.
+        # The length of a path, which ranks names, says nothing about them.
+        if by_content:
+            already = {(r[0], r[1]) for r in matches}
+            matches += [row for row in by_content if (row[0], row[1]) not in already] if already else by_content
 
     if not everything:                          # everything_rows is collapsed once, cached
         # One song, one result. A song is stored once and hard-linked into
@@ -18509,6 +18520,7 @@ def warm_media_caches():
         discovery_service().get("people", discovery_people_build)
         image_search_service().start_index()
         image_search_service().start_faces()
+        search_order_service().table_for(get_media_index())
         print(f"[Info] media caches warmed in {time.time() - t0:.1f}s", flush=True)
     except Exception as exc:
         print(f"[Warning] warming media caches failed: {exc}", flush=True)
