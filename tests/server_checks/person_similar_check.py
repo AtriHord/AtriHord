@@ -434,6 +434,30 @@ if have_flask:
         with app.test_request_context("/api/media/people/names"):
             return ns["media_people_names"]().get_json()["items"]
 
+    # The People list: strangers seen once or twice stay out, somebody with a name is always in it.
+    ns["discovery_catalogue"] = __import__("discovery_catalogue")
+    FakeService.status = lambda self, key: {}
+    ns["discovery_person_item"] = lambda conn, cid, *rest: {"id": cid}
+    F("media_discovery")
+    for cid in (9001, 9002, 9003):
+        make_cluster(cid, unit(rng.normal(size=512)), 2)
+    conn.execute("UPDATE clusters SET name = 'Rare Guest' WHERE id = 9001")
+    conn.execute("UPDATE clusters SET name = '  ' WHERE id = 9003")
+    conn.commit()
+    svc.snapshot = {"auto": {}, "real": {}, "roots": {**roots, "9001": [R], "9002": [R], "9003": [R]}}
+
+    def people(query):
+        with app.test_request_context("/api/media/discovery/people?limit=200" + query):
+            return ns["media_discovery"]("people").get_json()
+
+    everyone = [i["id"] for start in (0, 200, 400) for i in people(f"&offset={start}")["items"]]
+    check("People: a named person with two faces is listed, unnamed ones are not",
+          9001 in everyone and 9002 not in everyone and 9003 not in everyone and 1 in everyone, everyone[-5:])
+    check("... and found by name", [i["id"] for i in people("&q=rare")["items"]] == [9001], people("&q=rare"))
+    conn.execute("DELETE FROM clusters WHERE id > 9000")
+    conn.commit()
+    svc.snapshot = {"auto": {}, "real": {}, "roots": roots}
+
     before = {p["id"]: p["name"] for p in names()}
     post("/api/media/people/4", {"name": "Zed"}, "media_person_update", 4)
     post("/api/media/people/6", {"name": "Hidden One"}, "media_person_update", 6)

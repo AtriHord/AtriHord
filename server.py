@@ -9398,7 +9398,8 @@ def media_discovery(kind):
         auto, real = rows['auto'], rows['real']
         show = request.args.get('show') or 'real'
         if show not in ('all','real','hidden'): show = 'real'
-        records = [dict(r) for r in conn.execute('SELECT id,name,face_count,COALESCE(hidden,0) AS hidden FROM clusters WHERE merged_into IS NULL AND face_count>=? ORDER BY face_count DESC,id', (min_size,))]
+        # The size limit keeps strangers in the background out, not somebody who was given a name.
+        records = [dict(r) for r in conn.execute('SELECT id,name,face_count,COALESCE(hidden,0) AS hidden FROM clusters WHERE merged_into IS NULL AND (face_count>=? OR TRIM(COALESCE(name,\'\'))<>\'\') ORDER BY face_count DESC,id', (min_size,))]
         hidden_total = sum(bool(r['hidden']) for r in conn.execute('SELECT COALESCE(hidden,0) AS hidden FROM clusters WHERE merged_into IS NULL'))
         named = request.args.get('named') in ('1','true')
         records = [r for r in records if allowed.intersection(rows['roots'].get(str(r['id']),[]))
@@ -9421,7 +9422,8 @@ def media_people():
 
     Clusters below MIN_CLUSTER_SIZE are hidden by default: a library this size
     produces thousands of one-off strangers in the background of a photo, and
-    a grid of those is worse than no grid.
+    a grid of those is worse than no grid. Somebody who was given a name is
+    always listed.
     """
     if not get_authenticated_user():
         return jsonify({"error": "Unauthorized"}), 401
@@ -9457,7 +9459,8 @@ def media_people():
                " FROM clusters c"
                " LEFT JOIN faces f ON f.id = c.cover_face"
                " LEFT JOIN media m ON m.id = f.media_id"
-               " WHERE c.merged_into IS NULL AND c.face_count >= ?")
+               " WHERE c.merged_into IS NULL"
+               " AND (c.face_count >= ? OR TRIM(COALESCE(c.name, '')) <> '')")
         args = [min_size]
         # Hidden is a decision, so it is a filter in SQL rather than something
         # sifted out afterwards - the limit must apply to what is shown.
