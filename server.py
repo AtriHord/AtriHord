@@ -13080,7 +13080,7 @@ def modules_remove(mid):
 INDEXER_CONFIG_FILE = os.path.join(BASE_DIR, "indexer_config.json")
 # Every pass media_indexer.TASK_MODELS knows: a pipeline holding one the page
 # does not offer could not be saved ("genre" was in it by hand).
-INDEXER_PASSES = ("tags", "faces", "caption,ocr", "genre", "orient")
+INDEXER_PASSES = ("tags", "names", "faces", "caption,ocr", "genre", "orient")
 # What media_indexer.py uses when indexer_config.json does not say (its load_config).
 INDEXER_DEFAULTS = {"pipeline": ["tags"], "pass_budget_s": 1800, "batch_size": 8, "prep_workers": 6,
                     "worker": "", "token": "", "closed_retry_s": 600, "request_timeout_s": 900, "max_image_mb": 64,
@@ -13146,7 +13146,8 @@ SETTINGS_SCHEMA = [
     {"id": "image_processing", "title": "Image processing", "fields": [
         {"key": "indexer.pipeline", "type": "passes", "options": list(INDEXER_PASSES),
          "label": "Vision passes, in rotation order",
-         "help": "Each pass runs for its time slice, then the next. New downloads get every pass within one rotation."},
+         "help": "Each pass runs for its time slice, then the next. New downloads get every pass within one rotation. "
+                 "\"names\" asks a second tagger about pictures of people the first has no name for."},
         {"key": "indexer.pass_budget_s", "type": "int", "min": 60, "max": 86400, "unit": "s",
          "label": "Time slice per pass"},
         {"key": "indexer.batch_size", "type": "int", "min": 1, "max": 64,

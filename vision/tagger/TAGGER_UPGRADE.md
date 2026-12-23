@@ -139,6 +139,39 @@ Nothing changes on the indexer. Its next sweep reads the new id and starts the
 re-tag. The indexer log shows `N files to do` for the tags pass, and the admin
 status page shows the progress against the new id.
 
+## The second tagger (character names)
+
+The main tagger knows a limited number of characters. A second model,
+[Haruka-Tagger](https://huggingface.co/KaraKaraWitch/haruka-tagger)
+(Apache-2.0, 31,471 characters), is asked about the files that show a person
+and have no character name. It only adds names; it never changes what the main
+tagger said. It is optional: without the model, nothing changes.
+
+Install it on the worker host:
+
+1. Make `models/haruka-tagger/` and put two files from the model's repo in it:
+   `haruka-tagger.onnx` as `model.onnx` and `haruka-tagger_metadata.json` as
+   `metadata.json`.
+2. `/v1/status` now reports it under `namer`. No restart is needed.
+3. In Settings, Image processing, add the `names` pass right after `tags` (or
+   put `"names"` into `"pipeline"` of `indexer_config.json`).
+
+How it behaves:
+
+- **Threshold 0.9.** On 751 library pictures, 3 of the 108 names at 0.9 or more
+  were wrong. Most names between 0.5 and 0.9 on drawings and cosplay were.
+- **Real people are never named.** The model also knows singers, voice actors
+  and politicians. `vision/names_blocked.txt` lists the tags that are dropped;
+  add a tag there when one turns up, then restart the worker.
+- **Videos** need the same name in two frames.
+- **The stamp** is `media.name_model`. A file is looked at once, and again when
+  the main tagger tags it anew.
+- **Every name it gave** carries `"by": "<id>"` in `media.tags`, so they can be
+  told apart from the main tagger's, and removed.
+- **Settings:** the `"namer"` block of `vision_config.json` takes `id`, `dir`
+  and `threshold`; `"namer": false` switches it off. Give a changed threshold a
+  new `id`, or the files already looked at keep their old answer.
+
 ## Rolling back
 
 Put the old `"tagger"` block back (or remove the block to get the built-in

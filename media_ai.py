@@ -66,7 +66,7 @@ SCHEMA_VERSION = 1
 # What a row was produced by, so a model upgrade can re-do only what it needs
 # to rather than the whole library.
 MODEL_KEYS = ("caption_model", "ocr_model", "tag_model", "face_model", "genre_model",
-              "orient_model")
+              "orient_model", "name_model")
 
 _local = threading.local()
 
@@ -319,6 +319,9 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     # frames per turn, "frames": frames looked at}. "" = looked, no frames.
     _add_column(conn, 'media', 'orient_model', 'TEXT')
     _add_column(conn, 'media', 'orient', 'TEXT')
+    # The names pass (media_indexer "names"): which model looked at a file the
+    # tagger named nobody on. NULL again whenever the file is tagged anew.
+    _add_column(conn, 'media', 'name_model', 'TEXT')
     # The videos it found turned, and nothing else: the server reads all of
     # them for every listing's map, and finding them in the media table is a
     # scan of the whole 14 GB store (minutes on this disk, measured
@@ -487,6 +490,22 @@ def needs_work(conn: sqlite3.Connection, root: str, path: str, size: int,
     if row is None or row["size"] != size:
         return True
     return any(row[key] != want for key, want in models.items() if want)
+
+
+def marked_media(conn: sqlite3.Connection, category: str, tags=None) -> bytearray:
+    """One byte per media id, 1 where the file has a tag of `category` (one of
+    `tags`, when given). Read from the media_tags_tag index alone; still a
+    minute or so on a library of a million files when the disk is cold."""
+    top = conn.execute("SELECT MAX(id) FROM media").fetchone()[0] or 0
+    marks = bytearray(top + 1)
+    sql, args = "SELECT media_id FROM media_tags INDEXED BY media_tags_tag WHERE category = ?", [category]
+    if tags:
+        sql += " AND tag IN (%s)" % ",".join("?" * len(tags))
+        args += sorted(tags)
+    for (media_id,) in conn.execute(sql, args):
+        if media_id <= top:
+            marks[media_id] = 1
+    return marks
 
 
 # ----------------------------------------------------------------- reading --
