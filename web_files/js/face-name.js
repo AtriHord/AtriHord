@@ -23,7 +23,7 @@ const FaceNamer = (() => {
     const art = make('span', 'media-info-circle-art');
     const img = make('img');
     img.alt = '';
-    img.src = `/api/media/face/${faceId}/thumb`;
+    img.src = `/api/media/face/${faceId}/thumb?v=2`;
     img.addEventListener('error', () => { art.textContent = '\u{1F464}'; }, { once: true });
     art.appendChild(img);
     return art;

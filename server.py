@@ -904,6 +904,21 @@ def _cached_thumbnail(file_path, build_arg_variants, variant=""):
 
 # ffmpeg filters that turn a frame clockwise by this many degrees.
 TURN_FILTERS = {90: "transpose=1", 180: "hflip,vflip", 270: "transpose=2"}
+# The same for the EXIF orientation of a photo: phones store the picture as the
+# sensor saw it and note how to turn (or mirror) it for display.
+EXIF_FILTERS = {2: "hflip", 3: "hflip,vflip", 4: "vflip", 5: "transpose=0",
+                6: "transpose=1", 7: "transpose=3", 8: "transpose=2"}
+
+
+def exif_turn_filter(file_path):
+    """The ffmpeg filter that shows a photo the way its EXIF note says, "" when
+    it is upright as stored, has no note or cannot be read."""
+    try:
+        from PIL import Image
+        with Image.open(file_path) as im:
+            return EXIF_FILTERS.get(im.getexif().get(0x0112), "")
+    except Exception:
+        return ""
 
 
 def get_video_frame_thumbnail(file_path, turn=0):
@@ -7621,9 +7636,17 @@ def media_face_thumb(face_id):
         turn_f = TURN_FILTERS.get(row["frame_turn"] or 0)
         if turn_f:
             pre = turn_f + "," + pre
+        # A photo's faces were found in the picture as stored, so the crop is
+        # cut from that and only then turned the way its EXIF note says. Newer
+        # ffmpeg versions would turn it first; -noautorotate keeps them all alike.
+        post = ""
+        if row["kind"] == "image":
+            seek = [*seek, "-noautorotate"]
+            post = exif_turn_filter(path)
+            post = post + "," if post else ""
         proc = subprocess.run(
             ["ffmpeg", "-v", "error", "-y", *seek, "-i", path, "-frames:v", "1",
-             "-vf", f"{pre}{crop},"
+             "-vf", f"{pre}{crop},{post}"
                     f"scale={FACE_THUMB_PX}:{FACE_THUMB_PX}:force_original_aspect_ratio=decrease",
              # -f is REQUIRED because tmp ends in .part: ffmpeg infers the
              # muxer from the extension and cannot guess from ".part". This
