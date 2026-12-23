@@ -847,6 +847,8 @@
     if (e.key !== 'Escape') return;
     if (!help.hidden) { e.stopPropagation(); e.preventDefault(); setHelp(false); }
     else if (body.classList.contains('nx-more-open')) { e.stopPropagation(); setSheet(false); }
+    // A name being typed in it goes before the drawer.
+    else if (typeof FaceNamer !== 'undefined' && FaceNamer.hasFocus()) { e.stopPropagation(); e.preventDefault(); FaceNamer.close(); }
     // The info drawer closes before the viewer does (a dialog or the context menu on top of it goes first).
     else if (modal.classList.contains('nx-info-open') && !dialogOpen() && !(typeof contextMenuIsOpen === 'function' && contextMenuIsOpen())) {
       e.stopPropagation(); e.preventDefault(); $('mediaInfoBtn').click();

@@ -372,7 +372,8 @@ if have_flask:
     ns["discovery_service"] = lambda: svc
     F("app")
     app = ns["app"]
-    for name in ("media_person_similar", "media_person_not_same", "media_person_update", "media_person_decision"):
+    for name in ("media_person_similar", "media_person_not_same", "media_person_update", "media_person_decision",
+                 "media_people_names"):
         F(name)
 
     def get(path, fn="media_person_similar", **kw):
@@ -427,6 +428,25 @@ if have_flask:
         with app.test_request_context(path, method="POST", json=payload):
             rv = ns[fn](cid)
         return rv if isinstance(rv, tuple) else (rv, 200)
+
+    # The info panel's name list: named people only, merged-away ones gone, hidden ones in.
+    def names():
+        with app.test_request_context("/api/media/people/names"):
+            return ns["media_people_names"]().get_json()["items"]
+
+    before = {p["id"]: p["name"] for p in names()}
+    post("/api/media/people/4", {"name": "Zed"}, "media_person_update", 4)
+    post("/api/media/people/6", {"name": "Hidden One"}, "media_person_update", 6)
+    listed = names()
+    zed = next((p for p in listed if p["id"] == 4), None)
+    check("names: a new name is listed with its cover face and number of files",
+          zed and zed["name"] == "Zed" and zed["count"] >= 1 and zed["face_id"] == face_ids[4][0], listed)
+    check("names: hidden people are in it, unnamed ones are not",
+          {p["id"] for p in listed} == set(before) | {4, 6}, listed)
+    check("names: most files first", [p["count"] for p in listed] == sorted((p["count"] for p in listed), reverse=True), listed)
+    post("/api/media/people/4", {"name": ""}, "media_person_update", 4)
+    post("/api/media/people/6", {"name": ""}, "media_person_update", 6)
+    check("names: an emptied name leaves the list", {p["id"]: p["name"] for p in names()} == before, names())
 
     rv, code = post("/api/media/people/1/not_same", {"other": 3}, "media_person_not_same", 1)
     check("saying 'not the same' succeeds", code == 200 and rv.get_json() == {"ok": True}, (code, rv.get_json()))
