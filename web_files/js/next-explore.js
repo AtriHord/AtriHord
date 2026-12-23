@@ -42,7 +42,7 @@
       const img = document.createElement("img");
       img.loading = "lazy";
       img.alt = "";
-      img.src = "/api/media/face/" + p.face_id + "/thumb";
+      img.src = "/api/media/face/" + p.face_id + "/thumb?v=2";
       img.addEventListener("error", () => { art.textContent = "\u{1F464}"; }, { once: true });
       art.appendChild(img);
     } else art.textContent = "\u{1F464}";

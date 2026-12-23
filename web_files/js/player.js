@@ -1161,7 +1161,7 @@ function renderAiSections(panel, ai) {
       const named = f.name || (f.cluster_id === null ? 'Not grouped' : 'Unnamed');
       const click = onLibrary && f.cluster_id !== null && typeof browsePerson === 'function'
         ? infoBrowseHandler(() => browsePerson({ id: f.cluster_id, name: f.name })) : null;
-      const circle = infoCircle(`/api/media/face/${f.id}/thumb`, named, null,
+      const circle = infoCircle(`/api/media/face/${f.id}/thumb?v=2`, named, null,
         click ? 'Show every file with this person' : '', '\u{1F464}', click);
       if (naming && f.cluster_id !== null) {
         // The picture opens the person's files, the name under it is edited in place.

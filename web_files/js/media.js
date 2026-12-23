@@ -2782,7 +2782,7 @@ function personTile(person) {
     img.alt = '';
     // The server crops to the face box; a full thumbnail would show the
     // picture, and a grid of pictures is not a grid of people.
-    img.src = '/api/media/face/' + person.face_id + '/thumb';
+    img.src = '/api/media/face/' + person.face_id + '/thumb?v=2';
     img.addEventListener('error', () => { art.textContent = '\u{1F464}'; }, { once: true });
     art.appendChild(img);
   } else {
@@ -3004,7 +3004,7 @@ function paintSimilarHead(st) {
   if (p.face_id) {
     const img = document.createElement('img');
     img.alt = '';
-    img.src = '/api/media/face/' + p.face_id + '/thumb';
+    img.src = '/api/media/face/' + p.face_id + '/thumb?v=2';
     img.addEventListener('error', () => { st.anchorArt.textContent = '\u{1F464}'; }, { once: true });
     st.anchorArt.appendChild(img);
   } else {
@@ -3206,7 +3206,7 @@ function similarCard(st, item) {
     const img = document.createElement('img');
     img.loading = 'lazy';
     img.alt = '';
-    img.src = '/api/media/face/' + item.face_id + '/thumb';
+    img.src = '/api/media/face/' + item.face_id + '/thumb?v=2';
     img.addEventListener('error', () => { art.textContent = '\u{1F464}'; }, { once: true });
     art.appendChild(img);
   } else {
