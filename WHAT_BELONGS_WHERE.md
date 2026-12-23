@@ -171,7 +171,7 @@ marker set, from the profile-shape query, and from the face realness test.
 
 ### An art profile now needs evidence of being drawn
 
-`@RooOOooOOppl` is fifteen mirror selfies of a cosplayer. The tagger gave
+`@example_selfies` is fifteen mirror selfies of a cosplayer. The tagger gave
 fourteen of them no photographic marker — the documented asymmetry — so the
 profile measured 0.067 photographic and was declared an **art** account. The
 one photo that did earn a marker was then flagged "a photo in a drawn profile".
@@ -200,7 +200,7 @@ draws. The set is `blush`, `sketch`, `monochrome`, `greyscale`,
 
 ### Result
 
-`@RooOOooOOppl` → **mixed**, its selfie no longer flagged. The pixiv drawing no
+`@example_selfies` → **mixed**, its selfie no longer flagged. The pixiv drawing no
 longer flagged. Profile shapes across the library: **168 cosplayer, 34 anime,
 53 mixed**, 528 with too few tagged files to judge.
 

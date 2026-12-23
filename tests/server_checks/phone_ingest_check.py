@@ -86,8 +86,8 @@ os.makedirs(exp)
 for n, size in (("IMG_1.jpg", 5), ("IMG_2.JPG", 6), ("IMG_3.jpg", 7), ("IMG_3 (2).jpg", 9)):
     with open(os.path.join(exp, n), "wb") as fh:
         fh.write(b"x" * size)
-os.makedirs(os.path.join(root, "@3k___pnt"))
-with open(os.path.join(root, "@3k___pnt", "pic.png"), "wb") as fh:
+os.makedirs(os.path.join(root, "@ex___ample"))
+with open(os.path.join(root, "@ex___ample", "pic.png"), "wb") as fh:
     fh.write(b"y" * 11)
 
 
@@ -103,7 +103,7 @@ check("have: extension case does not matter", have(("Camera", "IMG_2.jpg", 6)) =
 check("have: the export's ' (2)' clash copy matches its own size",
       have(("Camera", "IMG_3.jpg", 9), ("Camera", "IMG_3.jpg", 7), ("Camera", "IMG_3.jpg", 8)) == [True, True, False])
 check("have: folder with '@' and unknown folder",
-      have(("@3k___pnt", "pic.png", 11), ("Nope", "pic.png", 11)) == [True, False])
+      have(("@ex___ample", "pic.png", 11), ("Nope", "pic.png", 11)) == [True, False])
 check("have: junk entries are false, not errors",
       client.post("/api/phone/have", json={"files": [None, {"folder": "Camera"}, {"name": "a.jpg", "size": "5"}]})
       .get_json()["have"] == [False, False, False])

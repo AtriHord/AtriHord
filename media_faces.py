@@ -518,7 +518,7 @@ def recluster(base_dir, threshold=None, limit=None, by_account=True):
 # clearly not (400-800: median 0.96). The floor is 60% because what a lower
 # one adds is mostly wrong - photo studios and 3D-render accounts at 55-60%
 # landing in faces that merge many people - while 60-75% adds cosplayers
-# with friends in their pictures (@guri_cos_8888 67%, @kiku1569 74.9%).
+# with friends in their pictures (@example_group_1 67%, @example_group_2 74.9%).
 MAIN_FACE_FILES = 15
 MAIN_FACE_SHARE = 0.75
 MAIN_FACE_SHARE_FLOOR = 0.60
@@ -549,7 +549,7 @@ def account_main_faces(conn, min_files=MAIN_FACE_FILES, needed=main_face_share_n
     in it: other people in the picture do not stop it counting for the
     account's own face (user, 2026-09-18). Counting only pictures that show
     the face ALONE, as first built, left 42 clear accounts under the line -
-    @2ponlove's face is in 94% of its pictures but alone in 74.7%, because a
+    @example_friends's face is in 94% of its pictures but alone in 74.7%, because a
     fifth of them also show a photographer, a friend or a reflection. Files
     whose only faces were never clustered (drawings: load_faces keeps them
     out) are not counted at all - a drawn face is not a person the account
@@ -711,7 +711,7 @@ SUGGEST_FLOOR = 0.50          # below this a pair is not offered
 #   - Jenna Ortega (anchor of 57 photos): 19 correct suggestions, 0.87 0.83 0.81
 #     0.77 0.75 0.74 0.74 0.73 0.73 0.72 x5 0.71 x3 0.70 x2 - correct all the
 #     way down, because one person's pictures differ (hair, light, age, make-up);
-#   - cosplayers (@chi_muu2438 and @wellchannel0214: different people in wigs
+#   - cosplayers (@example_wigs_1 and @example_wigs_2: different people in wigs
 #     and costumes): every WRONG suggestion 0.62-0.71, best one 0.68 / 0.71.
 # FACE_LINK_THRESHOLD (0.63) is a floor for joining faces into one cluster
 # automatically; as a green "go ahead" it marked all of those wrong cosplay
@@ -746,8 +746,8 @@ SUGGEST_INDEX_TTL = 900.0     # seconds before the index is rebuilt behind a req
 # it - stage-1 ranks 60-1500, exact link scores; mean / sd):
 #   Spanish cosplayer 0.24 / 0.04   correct matches 0.51-0.71  = 6.8 to 12 sd up
 #   Jenna Ortega      0.11 / 0.05   correct matches 0.63-0.88  = 10.6 to 16 sd up
-#   @chi_muu          0.46 / 0.07   WRONG matches   0.56-0.69  = 1.3 to 3.0 sd up
-#   @wellchannel0214  0.48 / 0.08   WRONG matches   0.55-0.71  = 0.9 to 3.1 sd up
+#   @example_wigs_1   0.46 / 0.07   WRONG matches   0.56-0.69  = 1.3 to 3.0 sd up
+#   @example_wigs_2   0.48 / 0.08   WRONG matches   0.55-0.71  = 0.9 to 3.1 sd up
 # (25 random large clusters: background mean 0.20 - 0.52, most of them 0.38+.)
 # So a suggestion is 'likely' when it stands SUGGEST_Z_LIKELY (5) standard
 # deviations above its anchor's own background: the gap between the wrong (<= 3.1)
@@ -761,8 +761,8 @@ SUGGEST_BG_SD_MIN = 0.03      # an unusually tight background must not inflate t
 SUGGEST_Z_LIKELY = 5.0
 # Which cards appear at all (detail mode, background measurable): at least
 # SUGGEST_Z_SHOW sd above the background AND at least SUGGEST_Z_ABS_MIN. Probe on
-# the live library 2026-11-10: @chi_muu (34 cards at the old 50 % floor) and
-# @wellchannel0214 (35) have none at z >= 4 - their wrong cosplay matches vanish;
+# the live library 2026-11-10: @example_wigs_1 (34 cards at the old 50 % floor) and
+# @example_wigs_2 (35) have none at z >= 4 - their wrong cosplay matches vanish;
 # Ortega's 18 correct matches (all >= 63 %) stay, with a clean break to noise at
 # 28 %. The absolute minimum exists because a very low background (Emma Watson,
 # Dua Lipa: mean 0.10, sd 0.03) makes a 25 % score "4 sd" - none of those are

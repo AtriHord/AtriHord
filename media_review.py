@@ -131,7 +131,7 @@ STRIP_GAME_MARKERS = ("twitter_strip_game_(meme)", "like_and_retweet")
 # What makes a meme a GENERIC reaction image - a photographed person or an
 # animal. An account exempt from the meme rule posts game-render and anime
 # memes on purpose, but its generic memes are still unwanted (user,
-# 2026-09-11, about @anon16509170: "keep the anime and/or game ones and
+# 2026-09-11, about @example_memes: "keep the anime and/or game ones and
 # discard the rest").
 # NOT photo_background or lips: 3D game renders carry both, and with them in
 # the list 13 of that account's 17 still-flagged files were game renders. On

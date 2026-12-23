@@ -111,8 +111,8 @@ check("an empty side scores 0", media_faces.link_score(a1, a1[:0]) == 0.0)
 # every wrong match and the strong line may go down to the lowest correct one.
 ORTEGA = [0.87, 0.83, 0.81, 0.77, 0.75, 0.74, 0.74, 0.73, 0.73] + [0.72] * 5 + [0.71] * 3 + [0.70] * 2
 EMMA = [0.80, 0.80, 0.79, 0.79, 0.78, 0.78, 0.78, 0.77, 0.77, 0.77, 0.77, 0.77]
-CHI_MUU = [0.68, 0.67, 0.66, 0.66, 0.65, 0.65, 0.64, 0.64, 0.63, 0.63, 0.62, 0.62]
-WELLCHANNEL = [0.71, 0.71, 0.70, 0.69, 0.68, 0.67, 0.66, 0.66, 0.65, 0.64, 0.63]
+WIGS_1 = [0.68, 0.67, 0.66, 0.66, 0.65, 0.65, 0.64, 0.64, 0.63, 0.63, 0.62, 0.62]
+WIGS_2 = [0.71, 0.71, 0.70, 0.69, 0.68, 0.67, 0.66, 0.66, 0.65, 0.64, 0.63]
 check("the plain 'likely' line is above every observed wrong match (<= 0.71) and under the correct ones (>= 0.77)",
       0.71 < media_faces.SUGGEST_LIKELY <= 0.77, media_faces.SUGGEST_LIKELY)
 check("... and is no longer the 0.63 auto-link threshold that marked every cosplay match green",
@@ -123,23 +123,23 @@ check("an anchor with many high matches (Ortega: 5 at 0.75+, Emma Watson: 12) is
       media_faces.likely_line(ORTEGA) == media_faces.SUGGEST_LIKELY_STRONG
       and media_faces.likely_line(EMMA) == media_faces.SUGGEST_LIKELY_STRONG)
 check("... a cosplayer's matches (none at 0.75) keep the plain line, and none of them reaches it",
-      media_faces.likely_line(CHI_MUU) == media_faces.SUGGEST_LIKELY and media_faces.likely_line(WELLCHANNEL) == media_faces.SUGGEST_LIKELY
-      and not any(s >= media_faces.SUGGEST_LIKELY for s in CHI_MUU + WELLCHANNEL))
+      media_faces.likely_line(WIGS_1) == media_faces.SUGGEST_LIKELY and media_faces.likely_line(WIGS_2) == media_faces.SUGGEST_LIKELY
+      and not any(s >= media_faces.SUGGEST_LIKELY for s in WIGS_1 + WIGS_2))
 check("... under the strong line every correct Ortega match is likely, and 100 % of the cosplayers' would NOT be spared if they had a core",
       all(s >= media_faces.SUGGEST_LIKELY_STRONG for s in ORTEGA))
 # The main rule: a score is judged against the anchor's own background (mean/sd of
 # its exact scores against ~48 clusters of the crowd that is not it), measured live.
 SPANISH = (0.240, 0.039, [0.71, 0.65, 0.60, 0.60, 0.59, 0.54, 0.54, 0.54, 0.53, 0.53, 0.52, 0.52, 0.52, 0.52, 0.51])
 ORTEGA_BG = (0.112, 0.049, ORTEGA)
-CHI_MUU_BG = (0.462, 0.074, [0.69, 0.67, 0.64, 0.63, 0.62, 0.61, 0.60, 0.58, 0.56])
-WELL_BG = (0.482, 0.075, [0.71, 0.68, 0.67, 0.66, 0.65, 0.64, 0.63, 0.62, 0.60, 0.57, 0.55])
+WIGS_1_BG = (0.462, 0.074, [0.69, 0.67, 0.64, 0.63, 0.62, 0.61, 0.60, 0.58, 0.56])
+WIGS_2_BG = (0.482, 0.075, [0.71, 0.68, 0.67, 0.66, 0.65, 0.64, 0.63, 0.62, 0.60, 0.57, 0.55])
 Z = [media_faces.significance(s, m, sd) for m, sd, ss in (SPANISH, ORTEGA_BG) for s in ss]
-Zw = [media_faces.significance(s, m, sd) for m, sd, ss in (CHI_MUU_BG, WELL_BG) for s in ss]
+Zw = [media_faces.significance(s, m, sd) for m, sd, ss in (WIGS_1_BG, WIGS_2_BG) for s in ss]
 check("measured: every correct match is >= 6.8 sd above its anchor's background, every wrong cosplay one <= 3.2",
       min(Z) >= 6.8 and max(Zw) <= 3.2, (min(Z), max(Zw)))
 check("the likely line (in sd) sits in that gap, so no observed correct match is missed and no observed wrong one is green",
       max(Zw) < media_faces.SUGGEST_Z_LIKELY <= min(Z), (max(Zw), media_faces.SUGGEST_Z_LIKELY, min(Z)))
-check("... the same 0.60 score is likely for the Spanish cosplayer and nowhere near for @chi_muu",
+check("... the same 0.60 score is likely for the Spanish cosplayer and nowhere near for @example_wigs_1",
       media_faces.significance(0.60, 0.240, 0.039) >= media_faces.SUGGEST_Z_LIKELY
       and media_faces.significance(0.60, 0.462, 0.074) < media_faces.SUGGEST_Z_LIKELY)
 check("counts, not one match: a few high scores alone are not enough, nor a crowd at 0.70 without a high core",
@@ -149,8 +149,8 @@ check("counts, not one match: a few high scores alone are not enough, nor a crow
       and media_faces.likely_line([0.76, 0.76, 0.76] + [0.71] * 5) == media_faces.SUGGEST_LIKELY_STRONG
       and media_faces.likely_line([]) == media_faces.SUGGEST_LIKELY)
 check("the observed counts fall on the right sides of the two minimums (cosplayers <= 3 at 0.70, celebrities >= 12)",
-      sum(s >= 0.70 for s in CHI_MUU + WELLCHANNEL) <= 3 and sum(s >= 0.70 for s in EMMA) >= 12
-      and sum(s >= 0.70 for s in CHI_MUU) < media_faces.SUGGEST_WIDE_MIN <= sum(s >= 0.70 for s in EMMA)
+      sum(s >= 0.70 for s in WIGS_1 + WIGS_2) <= 3 and sum(s >= 0.70 for s in EMMA) >= 12
+      and sum(s >= 0.70 for s in WIGS_1) < media_faces.SUGGEST_WIDE_MIN <= sum(s >= 0.70 for s in EMMA)
       and media_faces.SUGGEST_BULK_MIN >= 3 and media_faces.SUGGEST_CORE_MIN >= 3)
 
 # ------------------------------------------------------------------- search --
