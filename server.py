@@ -747,14 +747,13 @@ def classify_media_type(filename):
     return "other"
 
 
-# What a file counts AS when filtering, which is not the same question as what
-# it is played back as. A GIF is a silent video that every browser draws like a
-# picture, and a library has both kinds of GIF in it - a reaction clip and a
-# static meme - so it answers to both filters rather than being sorted into the
-# wrong one. classify_media_type keeps calling it an image, because that is
-# what decides how it is displayed.
-# "gif" as well, for the GIFs-only choice in the Media type filter (owner,
-# 2026-12-12: "I need a gif search feature").
+# What can be done with a file, which is not the same question as what it is
+# played back as. A GIF is a silent video that every browser draws like a
+# picture: it can be turned like a video and is compared like an image.
+# classify_media_type keeps calling it an image, because that is what decides
+# how it is displayed. "gif" is the GIFs-only choice in the Media type filter
+# (owner, 2026-12-12: "I need a gif search feature"); see kind_matches for
+# which other choices show one.
 KIND_ALIASES = {".gif": ("image", "video", "gif")}
 
 # What the UI calls them. "music" reads better than "audio" on a button, and
@@ -785,7 +784,15 @@ def parse_kinds(raw):
 
 
 def kind_matches(filename, wanted):
-    return wanted is None or bool(wanted.intersection(kinds_of(filename)))
+    """Whether the Media type filter shows this file. A GIF is under Images and
+    GIFs but not under Videos (owner, 2026-12-23): a folder with GIFs and no
+    video showed nothing but GIFs there."""
+    if wanted is None:
+        return True
+    kinds = set(kinds_of(filename))
+    if "gif" in kinds:
+        kinds.discard("video")
+    return bool(wanted & kinds)
 
 def get_embedded_cover(file_path):
     """Reads the cover art youtube_music_extractor.py embeds into audio
@@ -10551,7 +10558,7 @@ def static_filter_options():
         ],
         "kinds": [
             {"key": "video", "label": "Videos",
-             "hint": "moving pictures, GIFs included"},
+             "hint": "videos only - GIFs have their own choice"},
             {"key": "image", "label": "Images",
              "hint": "still pictures, GIFs included"},
             {"key": "music", "label": "Music", "hint": "audio files"},

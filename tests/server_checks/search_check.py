@@ -221,6 +221,29 @@ try:
     got = sorted(p["path"] for p in seeded)
     check("the recent-list seed skips the trash and tombstones",
           got == ["twitter/@alice/ban_me.jpg", "twitter/@alice/keep.jpg"], got)
+
+    # The Media type filter, in search and in a folder: a GIF is an image and a GIF, not a video.
+    mix = os.path.join(lib, "mix")
+    os.makedirs(mix)
+    Image.new("RGB", (40, 30), (5, 5, 5)).save(os.path.join(mix, "loop.gif"))
+    Image.new("RGB", (40, 30), (5, 5, 5)).save(os.path.join(mix, "still.jpg"))
+    with open(os.path.join(mix, "clip.mp4"), "wb") as fh:
+        fh.write(b"0" * 100)
+    index_paths()
+    names = lambda items: sorted(i["name"] for i in items if not i.get("is_dir"))      # noqa: E731
+
+    def both(kind):
+        with app.test_request_context(f"/api/media/browse?root={R}&path=mix&kind={kind}"):
+            folder = resolve(lambda: F("browse_media")()).get_json()["files"]
+        with app.test_request_context(f"/api/media/search?q=mix&limit=100&kind={kind}"):
+            found = resolve(lambda: F("search_media")()).get_json()["items"]
+        return names(folder), names(found)
+
+    for kind, want in (("video", ["clip.mp4"]), ("image", ["loop.gif", "still.jpg"]), ("gif", ["loop.gif"]),
+                       ("video,gif", ["clip.mp4", "loop.gif"]), ("", ["clip.mp4", "loop.gif", "still.jpg"])):
+        got = both(kind)
+        check(f"filter {kind or 'none'}: {', '.join(want)}", got == (want, want), got)
+    check("a GIF can still be turned like a video", "video" in F("kinds_of")("loop.gif"))
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 print("ALL PASS" if ok else "SOME CHECKS FAILED")
