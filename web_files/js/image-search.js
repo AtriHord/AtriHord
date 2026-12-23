@@ -3,7 +3,7 @@
   const $ = id => document.getElementById(id);
   const dialog=$('imageSearchDialog'), grid=$('imageSearchGrid');
   const labels={visual:'Visual',description:'Description',characters:'Character',faces:'Face'};
-  let job=null, category='all', items=[], more=false, timer=null, generation=0, shown='', objectUrl=null, limit=40;
+  let job=null, category='all', items=[], more=false, timer=null, generation=0, shown='', settled=true, objectUrl=null, limit=40;
   const status=text=>{$('imageSearchStatus').textContent=text;};
   const stop=()=>{clearTimeout(timer);timer=null;};
   async function json(response) { const body=await response.json(); if(!response.ok)throw new Error(body.error||'Image search could not be loaded.');return body; }
@@ -50,12 +50,13 @@
         status((data.phase||'Searching')+(found.length?` · ${data.total.toLocaleString()} matches so far`:'')+'…');timer=setTimeout(()=>poll(seq),800);return;
       }
       render(data);
-      if(data.coverage?.building)timer=setTimeout(()=>poll(seq),15000);
+      settled=!data.coverage?.building;
+      if(!settled)timer=setTimeout(()=>poll(seq),15000);
     } catch(error){if(seq===generation)status(error.message);}
   }
-  function show() { if(!dialog.open)dialog.showModal(); }
+  function show() { returnTo=null;if(!dialog.open)dialog.showModal(); }
   async function search(body,headers) {
-    const seq=++generation;stop();job=null;items=[];limit=40;shown='';grid.replaceChildren();$('imageSearchMore').hidden=true;
+    const seq=++generation;stop();job=null;items=[];limit=40;shown='';settled=false;returnTo=null;grid.replaceChildren();$('imageSearchMore').hidden=true;
     $('imageSearchWarning').textContent='';$('imageSearchCaption').textContent='';status('Reading the reference image…');
     try {
       const data=await json(await fetch('/api/media/image-search',{method:'POST',body,headers}));
@@ -105,8 +106,33 @@
     if(job)poll(generation);
   });
   $('imageSearchMore').addEventListener('click',()=>{limit+=40;stop();poll(generation);});
-  // Leave the top-layer dialog before the ordinary media preview opens.
-  grid.addEventListener('click',event=>{if(event.target.closest('.media-file')&&!event.target.closest('button'))dialog.close();},true);
+  // The preview cannot appear above a modal dialog, so the dialog steps aside while a match is
+  // looked at and returns when the preview is left again: Escape, Back, the X or a click beside
+  // the picture. It stays away when the viewer goes somewhere else from there (the file's folder,
+  // a person): those close the preview with closeMediaPreview(true) outside a popstate.
+  const preview=$('mediaPreviewModal'), previewOpen=()=>preview.style.display==='flex';
+  let returnTo=null;
+  grid.addEventListener('click',event=>{
+    const tile=event.target.closest('.media-file');
+    if(!tile||event.target.closest('button'))return;
+    const place={tile,top:dialog.scrollTop};
+    dialog.close();
+    // In a room the click may show the picture to everybody instead: nothing to return from.
+    setTimeout(()=>{returnTo=previewOpen()?place:null;},0);
+  },true);
+  const closePreview=window.closeMediaPreview;
+  window.closeMediaPreview=function(fromPopstate=false) {
+    const place=previewOpen()?returnTo:null, back=!fromPopstate||window.event?.type==='popstate';
+    closePreview(fromPopstate);
+    if(!place)return;
+    returnTo=null;
+    // Later, not now: the Escape press that closed the preview would close the dialog as well.
+    if(back)setTimeout(()=>{
+      if(dialog.open||previewOpen())return;
+      dialog.showModal();dialog.scrollTop=place.top;place.tile.focus?.({preventScroll:true});
+      if(job&&!settled)poll(generation);
+    },0);
+  };
   grid.addEventListener('contextmenu',event=>{if(event.target.closest('.media-file'))dialog.close();},true);
   window.ImageSearch={open};
 })();
