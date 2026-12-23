@@ -48,7 +48,7 @@
     } else art.textContent = "\u{1F464}";
     const name = document.createElement("div");
     name.className = "person-name";
-    name.textContent = p.name || p.auto_name || "Unnamed";
+    name.textContent = name.title = p.name || p.auto_name || "Unnamed";
     if (!p.name) name.classList.add(p.auto_name ? "is-auto" : "is-unnamed");
     tile.append(art, name);
     tile.setAttribute("aria-label", `Find media with ${name.textContent}`);
