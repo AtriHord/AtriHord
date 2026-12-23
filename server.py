@@ -9516,6 +9516,24 @@ def media_people():
                     "hidden_total": hidden_total})
 
 
+@app.route("/api/media/people/names", methods=["GET"])
+@require_admin
+def media_people_names():
+    """Every person with a name, most files first - what the info panel's face
+    editor completes from. Not /api/media/people?named=1: that one also works
+    out the automatic names, over a minute on a big library with a cold disk.
+    Hidden people are in it: their names are taken too."""
+    conn = media_ai.connect(BASE_DIR)
+    rows = conn.execute(
+        "SELECT c.id, c.name, c.cover_face,"
+        " (SELECT COUNT(DISTINCT f.media_id) FROM faces f JOIN media m ON m.id = f.media_id"
+        "  WHERE f.cluster_id = c.id AND m.trashed IS NULL) AS files"
+        " FROM clusters c WHERE c.merged_into IS NULL AND c.name IS NOT NULL"
+        " ORDER BY files DESC").fetchall()
+    return jsonify({"items": [{"id": r["id"], "name": r["name"], "face_id": r["cover_face"],
+                               "count": r["files"]} for r in rows]})
+
+
 @app.route("/api/media/people/<int:cluster_id>", methods=["POST"])
 @require_admin
 def media_person_update(cluster_id):

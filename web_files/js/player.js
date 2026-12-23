@@ -932,6 +932,8 @@ function newTabLink(href, text) {
 
 function renderInfoPanel(info) {
   lastInfoData = info;
+  // A name being typed under a face survives the redraw (face-name.js).
+  const typing = typeof FaceNamer !== 'undefined' && FaceNamer.hasFocus() ? document.activeElement : null;
   infoDimsCell = null;
   const panel = document.getElementById('mediaInfoPanel');
   const dims = formatDimensions(info);
@@ -1082,6 +1084,7 @@ function renderInfoPanel(info) {
   }
   panel.appendChild(table);
   renderAiSections(panel, info.ai);
+  if (typing && typing.isConnected) typing.focus();
 }
 
 // What the AI index found in the file (user, 2026-11-10: "add tags, faces,
@@ -1153,13 +1156,26 @@ function renderAiSections(panel, ai) {
   }
   if (ai.faces && ai.faces.length) {
     const box = infoAiBlock(panel, 'Faces', 'media-info-circles');
+    const naming = onLibrary && typeof FaceNamer !== 'undefined' && FaceNamer.canEdit();
     for (const f of ai.faces) {
       const named = f.name || (f.cluster_id === null ? 'Not grouped' : 'Unnamed');
       const click = onLibrary && f.cluster_id !== null && typeof browsePerson === 'function'
         ? infoBrowseHandler(() => browsePerson({ id: f.cluster_id, name: f.name })) : null;
-      box.appendChild(infoCircle(`/api/media/face/${f.id}/thumb`, named, null,
-        click ? 'Show every file with this person' : '', '\u{1F464}', click));
+      const circle = infoCircle(`/api/media/face/${f.id}/thumb`, named, null,
+        click ? 'Show every file with this person' : '', '\u{1F464}', click);
+      if (naming && f.cluster_id !== null) {
+        // The picture opens the person's files, the name under it is edited in place.
+        circle.querySelector('.media-info-circle-name').remove();
+        circle.setAttribute('aria-label', `Show every file with ${f.name || 'this person'}`);
+        const cell = document.createElement('div');
+        cell.className = 'face-name-cell';
+        cell.append(circle, FaceNamer.nameButton(f, ai, box));
+        box.appendChild(cell);
+      } else {
+        box.appendChild(circle);
+      }
     }
+    if (naming) FaceNamer.keep(ai, box);
   } else if (!ai.faces_done) {
     const box = infoAiBlock(panel, 'Faces', 'media-info-ai-empty');
     box.textContent = 'not analysed yet';

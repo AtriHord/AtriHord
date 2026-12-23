@@ -2716,7 +2716,13 @@ let mergeSource = null;      // cluster id awaiting its target, or null
 let peopleHiddenTotal = 0;
 
 let peoplePager = null;
+// A name or a merge from the info panel (face-name.js): the grid is read again when next opened.
+let peopleStale = false;
+function peopleChangedElsewhere() { peopleStale = true; }
+
 async function openPeople({ reload = false } = {}) {
+  reload = reload || peopleStale;
+  peopleStale = false;
   if (!peoplePager) peoplePager = new DiscoveryGrid({
     kind:'people', grid:document.getElementById('peopleGrid'), search:document.getElementById('peopleSearch'),
     params:()=>({show:document.getElementById('peopleShow').value,named:document.getElementById('peopleNamedOnly').checked?'1':'0'}),

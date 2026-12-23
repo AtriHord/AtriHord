@@ -3360,7 +3360,7 @@ body.show-tile-names .media-gallery .media-file .media-tile-name,
 }
 .media-info-circles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));   /* three across, with a scrollbar too */
   gap: 10px 8px;
 }
 .media-info-circle {
@@ -3391,6 +3391,44 @@ button.media-info-circle:focus-visible .media-info-circle-art { border-color: va
 button.media-info-chip { cursor: pointer; }
 button.media-info-chip:hover, button.media-info-chip:focus-visible { border-color: var(--accent); }
 .media-info-ai-empty { font-size: 0.8rem; color: var(--ink); }
+
+/* Naming a face in the info panel (face-name.js). */
+.face-name-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.face-name-cell .media-info-circle { width: 100%; }
+.face-name-btn {
+  width: 100%; padding: 3px 4px; border: 1px solid transparent; border-radius: 6px; background: none;
+  color: var(--ink); font: inherit; font-size: 0.72rem; line-height: 1.25; text-align: center; cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.face-name-btn.is-unnamed { color: var(--accent); }
+.face-name-btn:hover, .face-name-btn:focus-visible { border-color: var(--accent); }
+.face-name-editor {
+  margin-top: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface-2); font-size: 0.8rem;
+}
+.face-name-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
+.face-name-row input {
+  flex: 1 1 100%; min-width: 0; box-sizing: border-box; padding: 7px 9px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink);
+  font: inherit; font-size: 1rem;      /* under 16px a phone zooms the page in */
+}
+.face-name-editor .btn { width: auto; padding: 5px 12px; font-size: 0.8rem; }
+.face-name-list { display: flex; flex-direction: column; margin-top: 6px; }
+.face-name-list:empty, .face-name-status:empty { display: none; }
+.face-name-hit {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 4px 6px;
+  border: 0; border-radius: 8px; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer;
+}
+.face-name-hit:hover, .face-name-hit:focus-visible { background: var(--accent-wash, rgba(90, 150, 255, 0.12)); }
+.face-name-hit .media-info-circle-art { flex: none; width: 32px; }
+.face-name-hit-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.face-name-hit-count { color: var(--muted); font-size: 0.72rem; }
+.face-name-pair { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.face-name-pair .media-info-circle-art { width: 84px; }
+.face-name-arrow { color: var(--muted); font-size: 1.2rem; }
+.face-name-text { margin: 8px 0; line-height: 1.4; overflow-wrap: anywhere; }
+.face-name-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.face-name-status { margin-top: 6px; color: var(--muted); }
 
 .media-info-note {
   margin: 0 0 0.7rem;
