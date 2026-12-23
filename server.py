@@ -2614,6 +2614,10 @@ def cleanup_completed_tasks():
     for task_id in to_delete:
         del active_tasks[task_id]
 
+_state_file_lock = threading.RLock()      # the shutdown handler may save in the middle of a save
+_state_saves = {"taken": 0, "written": 0}
+
+
 def save_state():
     """Bereinigt und speichert den Zustand atomar ab."""
     with task_lock:
@@ -2625,14 +2629,22 @@ def save_state():
             if isinstance(task_copy.get("logs"), deque):
                 task_copy["logs"] = list(task_copy["logs"])
             serializable_data.append(task_copy)
+        _state_saves["taken"] += 1
+        number = _state_saves["taken"]
 
-    temp_file = TASKS_STATE_FILE + ".tmp"
-    try:
-        with open(temp_file, "w", encoding="utf-8") as f:
-            json.dump(serializable_data, f, indent=2, ensure_ascii=False)
-        os.replace(temp_file, TASKS_STATE_FILE)
-    except Exception as e:
-        print(f"[Error] Fehlschlag beim Speichern von {TASKS_STATE_FILE}: {str(e)}")
+    # One writer at a time: two at once shared the temp file, and the second
+    # found it already renamed away. Never the older list over the newer one.
+    with _state_file_lock:
+        if number < _state_saves["written"]:
+            return
+        temp_file = TASKS_STATE_FILE + ".tmp"
+        try:
+            with open(temp_file, "w", encoding="utf-8") as f:
+                json.dump(serializable_data, f, indent=2, ensure_ascii=False)
+            os.replace(temp_file, TASKS_STATE_FILE)
+            _state_saves["written"] = number
+        except Exception as e:
+            print(f"[Error] Fehlschlag beim Speichern von {TASKS_STATE_FILE}: {str(e)}")
 
 def load_state():
     """Stellt gespeicherte Tasks wieder her."""
