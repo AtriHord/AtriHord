@@ -534,6 +534,17 @@ def main_face_share_needed(files, top=MAIN_FACE_SHARE, floor=MAIN_FACE_SHARE_FLO
     return top - (top - floor) * step
 
 
+def grouped_files(conn):
+    """[(cluster id, media id)] of every live file with a grouped face, once per pair.
+
+    Read from two indexes alone. The plain join of faces and media reads both
+    tables row by row, embeddings and captions included: many gigabytes, and
+    minutes on a hard disk for a library of a million files."""
+    live = {r[0] for r in conn.execute("SELECT id FROM media WHERE trashed IS NULL")}
+    return [(r[0], r[1]) for r in conn.execute(
+        "SELECT DISTINCT cluster_id, media_id FROM faces WHERE cluster_id IS NOT NULL") if r[1] in live]
+
+
 def account_main_faces(conn, min_files=MAIN_FACE_FILES, needed=main_face_share_needed, roots=None):
     """({handle: {cluster, files, shows}}, per-cluster file counts).
 
@@ -562,10 +573,14 @@ def account_main_faces(conn, min_files=MAIN_FACE_FILES, needed=main_face_share_n
     auto_names needs for the share of a face its accounts explain.
     """
     per_file = {}
-    for media_id, cluster_id, path, root in conn.execute(
-            "SELECT f.media_id, f.cluster_id, m.path, m.root FROM faces f"
-            " JOIN media m ON m.id = f.media_id"
-            " WHERE f.cluster_id IS NOT NULL AND m.trashed IS NULL"):
+    pairs = grouped_files(conn)
+    wanted = {media_id for _, media_id in pairs}
+    # The (root, path) index holds everything this asks for.
+    where = {r[0]: (r[1], r[2]) for r in conn.execute("SELECT id, root, path FROM media") if r[0] in wanted}
+    for cluster_id, media_id in pairs:
+        if media_id not in where:
+            continue                        # removed between the two reads
+        root, path = where[media_id]
         if roots is not None: roots.setdefault(cluster_id, set()).add(root)
         entry = per_file.get(media_id)
         if entry is None:
@@ -644,25 +659,32 @@ def realness(conn):
     drops people because the indexer has not got to them yet is worse than a
     grid with some anime faces in it.
     """
+    pairs = grouped_files(conn)
+    ids = sorted({media_id for _, media_id in pairs})
+    photo = {}                  # media id -> best photo marker; absent = not tagged yet
+    for at in range(0, len(ids), 500):
+        part = ids[at:at + 500]
+        marks = ",".join("?" * len(part))
+        for row in conn.execute(
+                # No 'cosplay' here either - see PHOTO_MARKERS in media_review:
+                # danbooru applies it to drawings of characters in other
+                # characters' outfits, so it marks a costume, not a camera.
+                "SELECT media_id, MAX(CASE WHEN tag IN ('realistic','photo_background',"
+                "'lips','depth_of_field') THEN p END) FROM media_tags"
+                f" WHERE media_id IN ({marks}) GROUP BY media_id", part):
+            photo[row[0]] = row[1] or 0
+        # Tagged, but nothing was recognised: only the file's own row says so.
+        bare = [i for i in part if i not in photo]
+        if bare:
+            marks = ",".join("?" * len(bare))
+            for row in conn.execute("SELECT id FROM media WHERE tags IS NOT NULL AND tags != ''"
+                                    f" AND id IN ({marks})", bare):
+                photo[row[0]] = 0
     counts = {}
-    for row in conn.execute(
-            "SELECT DISTINCT f.cluster_id AS cid, m.id AS mid,"
-            " (SELECT MAX(t.p) FROM media_tags t WHERE t.media_id = m.id"
-            # No 'cosplay' here either - see PHOTO_MARKERS in media_review:
-            # danbooru applies it to drawings of characters in other
-            # characters' outfits, so it marks a costume, not a camera.
-            "  AND t.tag IN ('realistic','photo_background','lips',"
-            "                'depth_of_field')) AS photo,"
-            " (m.tags IS NOT NULL AND m.tags != '') AS tagged"
-            " FROM faces f JOIN media m ON m.id = f.media_id"
-            " WHERE f.cluster_id IS NOT NULL AND m.trashed IS NULL"):
-        if not row["tagged"]:
-            continue
-        c = counts.setdefault(row["cid"], {"photo": 0, "drawn": 0})
-        if (row["photo"] or 0) >= 0.5:
-            c["photo"] += 1
-        else:
-            c["drawn"] += 1
+    for cid, media_id in pairs:
+        if media_id in photo:
+            c = counts.setdefault(cid, {"photo": 0, "drawn": 0})
+            c["photo" if photo[media_id] >= 0.5 else "drawn"] += 1
 
     out = {}
     for cid, c in counts.items():
