@@ -5,14 +5,18 @@ Text/character/face signals reuse AtriHord's existing caption, tag and ArcFace i
 from __future__ import annotations
 import base64, heapq, io, json, math, os, re, secrets, sqlite3, threading, time, warnings
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from PIL import Image, ImageOps
 
+import face_vectors
 import gpu_control
 
 PHOTO_TAGS = ("realistic", "photo_background", "lips", "depth_of_field")  # same photographic gate as media_faces
 MAX_UPLOAD = 8 * 1024 * 1024
 FEATURE_SIZE = 248
+RECHECK_S = 24 * 3600         # how often pictures already described are looked at again for changes
+FACE_WAIT_S = 5               # how long a search waits for faces that are still being copied
 IMAGE_EXTS = {'.jpg','.jpeg','.jfif','.png','.webp','.bmp','.gif','.tif','.tiff'}
 GENERIC_TAGS = {'1girl','1boy','solo','looking_at_viewer','long_hair','short_hair','smile','breasts','highres','absurdres'}
 STOP = set('a an the and or of to in on at with for from by is are was this that it its as has have wearing standing sitting image picture photo photograph illustration showing girl woman man person young background beautiful looking camera one two very'.split())
@@ -65,6 +69,12 @@ class ImageSearch:
         self.lock=threading.RLock();self.jobs={};self.slots=threading.BoundedSemaphore(2)
         self.indexing=False;self.index_total={};self.index_error=None;self.index_source=None
         self.local=threading.local();self.cache_initialized=False;self.pending_owners=set();self.hits={}
+        self.rechecked=0
+        self.faces=face_vectors.FaceVectors(cache_dir,ai_connect)
+        # Lookups in the AI index wait for the disk, so they run side by side. The threads
+        # stay, and with them their database connections.
+        self.pool=ThreadPoolExecutor(6,thread_name_prefix='image-search')
+        self.face_pool=ThreadPoolExecutor(4,thread_name_prefix='image-search-face')   # not behind the tags
     def cache(self):
         if not getattr(self.local,'cache',None):
             with self.lock:
@@ -96,6 +106,12 @@ class ImageSearch:
         except (OSError,ValueError,Image.DecompressionBombError,Image.DecompressionBombWarning):pass
         c.execute('INSERT OR REPLACE INTO features VALUES(?,?,?,?,?)',(root,path,stat.st_size,stat.st_mtime_ns,feature));c.commit()
         return feature
+    def start_faces(self):
+        def run():
+            try:self.faces.sync()
+            except Exception as e:print(f'[Warning] image search faces: {e}',flush=True)
+        self.faces.synced.clear()
+        threading.Thread(target=run,daemon=True,name='image-search-faces').start()
     def start_index(self):
         snapshot=self.paths()
         with self.lock:
@@ -105,8 +121,16 @@ class ImageSearch:
             try:
                 rows=[(row[0],row[1]) for row in snapshot if not row[2] and os.path.splitext(row[1])[1].lower() in IMAGE_EXTS]
                 with self.lock:self.index_total=dict(Counter(r for r,p in rows))
-                for root,path in rows:
+                # The library list is a new one after every change to it. Reading the state of
+                # every file each time kept the disk busy for the better part of an hour, so
+                # between two full rounds only pictures without a description are read.
+                full=time.time()-self.rechecked>RECHECK_S;cache=self.cache()
+                for n,(root,path) in enumerate(rows):
+                    if not full:
+                        if n%500==0:time.sleep(.005)
+                        if cache.execute('SELECT 1 FROM features WHERE root=? AND path=?',(root,path)).fetchone():continue
                     self.feature(root,path);time.sleep(.002)
+                if full:self.rechecked=time.time()
             except Exception as e:
                 with self.lock:self.index_error=str(e)[:160]
             finally:
@@ -149,7 +173,7 @@ class ImageSearch:
             job={'owner':owner,'allowed':set(allowed),'source':source,'created':now,'state':'working','phase':'Reading the reference image','feature':feature,'scores':{},'warnings':[],'refresh':0}
             self.jobs[key]=job;self.pending_owners.discard(owner)
         try:
-            self.start_index()
+            self.start_index();self.start_faces()
             threading.Thread(target=self.run,args=(job,normalized),daemon=True,name='image-search-query').start()
         except Exception:
             with self.lock:self.jobs.pop(key,None)
@@ -185,13 +209,18 @@ class ImageSearch:
         def put(row,kind,value):
             pair=(row['root'],row['path']);scores.setdefault(pair,{})[kind]=max(scores.get(pair,{}).get(kind,0),float(value))
         # Indexed tag lookups avoid scanning the 20-million-row tag table.
-        for category,values in [('character',chars),('general',general)]:
-            for tag in sorted(values,key=values.get,reverse=True)[:(32 if category=='character' else 16)]:
-                # Bound common-tag reads before sorting: a general tag can have
-                # hundreds of thousands of hits and has no confidence index.
-                order=" ORDER BY p DESC" if category=='character' else ''
-                sql=f"SELECT m.id,m.root,m.path,m.caption,m.tags FROM (SELECT media_id,p FROM media_tags WHERE category=? AND tag=?{order} LIMIT 2000) t JOIN media m ON m.id=t.media_id WHERE m.kind='image' AND m.trashed IS NULL AND m.root IN ({marks}) ORDER BY t.p DESC LIMIT 400"
-                for row in c.execute(sql,(category,tag,*allowed)):candidates[row['id']]=row
+        def by_tag(category,tag):
+            # Bound common-tag reads before sorting: a general tag can have
+            # hundreds of thousands of hits and has no confidence index.
+            order=" ORDER BY p DESC" if category=='character' else ''
+            sql=f"SELECT m.id,m.root,m.path,m.caption,m.tags FROM (SELECT media_id,p FROM media_tags WHERE category=? AND tag=?{order} LIMIT 2000) t JOIN media m ON m.id=t.media_id WHERE m.kind='image' AND m.trashed IS NULL AND m.root IN ({marks}) ORDER BY t.p DESC LIMIT 400"
+            return self.ai_connect().execute(sql,(category,tag,*allowed)).fetchall()
+        lookups=[self.pool.submit(by_tag,category,tag) for category,values in [('character',chars),('general',general)]
+                 for tag in sorted(values,key=values.get,reverse=True)[:(32 if category=='character' else 16)]]
+        # Faces next to them: the comparison itself needs no database.
+        self.publish(job,self.face_scores(job,reference,allowed,marks))
+        for lookup in lookups:
+            for row in lookup.result():candidates[row['id']]=row
         if tokens:
             terms=sorted(tokens,key=lambda t:(-len(t),t))[:16]
             expr='caption : ('+' OR '.join('"'+t.replace('"','')+'"' for t in terms)+')'
@@ -209,7 +238,9 @@ class ImageSearch:
             if not text_similarity and (len(set(general)&other_general)<3 or tag_similarity<.35):description=0
             if character>.15:put(row,'characters',character)
             if description>.14:put(row,'description',description)
-        reference_faces=[];clusters=set()
+        return scores
+    def face_scores(self,job,reference,allowed,marks):
+        tags=reference.get('tags') or {};reference_faces=[];clusters=set()
         raw_general=tag_map(tags,'general')
         photographic=not tags or any(raw_general.get(tag,0)>=.5 for tag in PHOTO_TAGS)
         for face in ((reference.get('faces') or [])[:5] if photographic else []):
@@ -217,20 +248,25 @@ class ImageSearch:
                 v=np.frombuffer(base64.b64decode(face['embedding_b64'],validate=True),dtype='<f4')
                 if len(v)!=512 or not np.isfinite(v).all() or np.linalg.norm(v)<1e-8:continue
                 reference_faces.append(v/np.linalg.norm(v))
-                if face.get('cluster_id') is not None:clusters.add(face['cluster_id'])
+                if face.get('cluster_id') is not None:clusters.add(int(face['cluster_id']))
             except (ValueError,KeyError,TypeError):continue
-        if reference_faces:
-            query=np.stack(reference_faces)
-            sql=f"SELECT m.root,m.path,f.embedding,f.cluster_id FROM faces f JOIN media m ON m.id=f.media_id WHERE f.embedding IS NOT NULL AND m.kind='image' AND m.trashed IS NULL AND m.root IN ({marks}) AND (m.tags IS NULL OR m.tags='' OR EXISTS(SELECT 1 FROM media_tags pt WHERE pt.media_id=m.id AND pt.tag IN ('realistic','photo_background','lips','depth_of_field') AND pt.p>=.5))"
-            for row in c.execute(sql,allowed):
-                v=np.frombuffer(row['embedding'],dtype='<f4')
-                if len(v)!=512 or not np.isfinite(v).all():continue
-                norm=float(np.linalg.norm(v))
-                if norm<1e-8:continue
-                sim=float((query@(v/norm)).max())
-                if row['cluster_id'] in clusters:sim=max(sim,.99)
-                if sim>=.55:put(row,'faces',sim)
-        return scores
+        if not reference_faces:return {}
+        same=[r[0] for r in self.ai_connect().execute(f"SELECT id FROM faces WHERE cluster_id IN ({','.join('?' for _ in clusters)})",sorted(clusters))] if clusters else []
+        self.faces.synced.wait(FACE_WAIT_S)
+        found=self.faces.matches(np.stack(reference_faces),same)
+        if found is None:
+            with self.lock:job['warnings'].append('Faces are still being prepared for searching. Search again in a few minutes to include them.')
+            return {}
+        def places(ids):
+            # The same photographic gate as above, for the picture on the other side.
+            sql=f"SELECT m.id,m.root,m.path FROM media m WHERE m.id IN ({','.join(map(str,ids))}) AND m.kind='image' AND m.trashed IS NULL AND m.root IN ({marks}) AND (m.tags IS NULL OR m.tags='' OR EXISTS(SELECT 1 FROM media_tags pt WHERE pt.media_id=m.id AND pt.tag IN ('realistic','photo_background','lips','depth_of_field') AND pt.p>=.5))"
+            return self.ai_connect().execute(sql,allowed).fetchall()
+        ids=sorted(found)
+        return {(row['root'],row['path']):{'faces':found[row['id']]} for rows in self.face_pool.map(places,[ids[i:i+100] for i in range(0,len(ids),100)]) for row in rows}
+    def publish(self,job,scores):
+        """Adds matches to a job, which the page may already be showing."""
+        with self.lock:
+            for pair,values in scores.items():job['scores'].setdefault(pair,{}).update(values)
     def refresh_visual(self,job):
         found=self.nearest(job['feature'],job['allowed'])
         with self.lock:
@@ -238,14 +274,22 @@ class ImageSearch:
             job['refresh']=time.time()
     def run(self,job,blob):
         try:
-            reference=self.reference(job,blob)
-            with self.lock:job['phase']='Matching descriptions, characters and faces'
-            scores=self.semantic(job,reference)
-            # Seed optical matches from semantic candidates before the full background sweep finishes.
-            with self.lock:job['phase']='Comparing visual appearance'
-            for root,path in list(scores)[:96]:self.feature(root,path)
-            with self.lock:job['scores']=scores;job['caption']=str(reference.get('caption') or '')[:2000];job['characters']=sorted(tag_map(reference.get('tags') or {},'character'),key=lambda t:-tag_map(reference.get('tags') or {},'character')[t])[:8]
+            # Pictures that look alike need nothing but the pixels: they are ready to be shown
+            # while the GPU is still describing the reference.
+            pending=self.pool.submit(self.reference,job,blob)
             self.refresh_visual(job)
+            reference=pending.result()
+            characters=tag_map(reference.get('tags') or {},'character')
+            with self.lock:
+                job['phase']='Matching descriptions, characters and faces'
+                job['caption']=str(reference.get('caption') or '')[:2000];job['characters']=sorted(characters,key=lambda t:-characters[t])[:8]
+            scores=self.semantic(job,reference);self.publish(job,scores)
+            if self.indexing:
+                # Seed optical matches from semantic candidates before the full background sweep finishes.
+                with self.lock:job['phase']='Comparing visual appearance'
+                for root,path in list(scores)[:96]:self.feature(root,path)
+                self.refresh_visual(job)
+            else:job['final_visual']=True
             with self.lock:job['state']='ready';job['phase']='Ready'
         except Exception as e:
             with self.lock:job['state']='error';job['error']='Image search failed: '+str(e)[:200]
