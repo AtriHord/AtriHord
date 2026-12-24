@@ -56,9 +56,17 @@ scratchpad/
 # --- installed optional modules (source: modules/; installed by module_manager.py / install.sh / Settings)
 web_files/js/modules/
 
-watch_tmdb.json
-watch_metadata.json
+watch_*.json
+watch_skip_fp/
 watch_cache/
+music_*.json
+music_*.sqlite*
+music_cover_cache/
+song_*.json
+cover_work/
+video_offsets.json
+genre_categories.json
+/cache/
 
 # --- server parts of installed optional modules (module_manager.py; loaded by module_host.py)
 server_modules/

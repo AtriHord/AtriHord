@@ -50,6 +50,8 @@
     return node;
   }
   const enc = encodeURIComponent;
+  // The media library's address: empty (this host) unless the server says that the site has a host of its own.
+  const MAIN = (window.AtriSites || {}).main || '';
   const fileUrl = (root, path) => `/api/media/file?root=${enc(root)}&path=${enc(path)}`;
   const thumbUrl = (it) => `/api/media/thumbnail?root=${enc(it.root)}&path=${enc(it.path)}`;
   const artUrl = (root, p) => (p ? fileUrl(root, p) : null);
@@ -256,7 +258,7 @@
     return h('div', { class: 'wa-empty' },
       h('h1', { text: 'No movies or series yet' }),
       state.lib.can_edit
-        ? h('p', {}, 'Choose the folders that hold them in ', h('a', { href: '/media.html#settings/watch', text: 'Settings › Watch' }), '.')
+        ? h('p', {}, 'Choose the folders that hold them in ', h('a', { href: `${MAIN}/media.html#settings/watch`, text: 'Settings › Watch' }), '.')
         : h('p', { text: 'An administrator has not chosen any folders for this library yet.' }));
   }
 
@@ -914,7 +916,7 @@
     const meta = state.lib.meta || {};
     if (!meta.configured) {
       return h('p', { class: 'wa-help' }, 'Artwork and metadata: add the TMDb key in ',
-        h('a', { href: '/media.html#settings/watch', text: 'Settings › Watch' }), '.');
+        h('a', { href: `${MAIN}/media.html#settings/watch`, text: 'Settings › Watch' }), '.');
     }
     const t = obj.tmdb;
     const how = { manual: 'chosen by hand', auto: 'matched automatically', nfo: 'from the .nfo file' };

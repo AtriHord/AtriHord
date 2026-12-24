@@ -92,6 +92,13 @@ def page_html(page_name, html, public=False, without=()):
     return host.page_html(page_name, html, public=public)
 
 
+def server_file(module_id, name):
+    """modules/<module_id>/server/<name>.py of this checkout, imported on its own (one that needs no Flask)."""
+    sys.path.insert(0, os.path.join(ROOT, "tests", "server_checks"))
+    import module_part
+    return module_part.submodule(os.path.join(ROOT, "server.py"), module_id, name)
+
+
 def root_page(name):
     return _host.root_pages().get(name)
 

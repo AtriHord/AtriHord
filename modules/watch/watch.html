@@ -9,9 +9,8 @@
        2D player's own styles (player.js). -->
   <link rel="stylesheet" href="/css/atrihord.css">
   <link rel="stylesheet" href="/css/main.css">
-  <!-- Optional modules add their styles here (server.py module_page_html; watch together's party.css). -->
+  <!-- This page's own styles and those of other modules (module.json "pages"; server.py module_page_html). -->
   <!--modules:head-->
-  <link rel="stylesheet" href="/css/watch.css?v=20261204party">
 </head>
 <body class="ah watch-app">
   <header class="wa-top">
@@ -28,8 +27,8 @@
     <div class="wa-top-end">
       <span class="wa-party-slot" id="waTopParty"></span>
       <button type="button" class="wa-top-link wa-vr-btn" id="waVrBtn" hidden title="Watch in the headset">VR</button>
-      <a class="wa-top-link" id="waSettingsLink" href="/media.html#settings/watch" hidden title="Choose the folders, rescan">Folders</a>
-      <a class="wa-top-link" href="/media.html" title="The media library">Library ↗</a>
+      <a class="wa-top-link" id="waSettingsLink" href="/media.html#settings/watch" data-site="main" hidden title="Choose the folders, rescan">Folders</a>
+      <a class="wa-top-link" href="/media.html" data-site="main" title="The media library">Library ↗</a>
       <div data-ah-user data-logout="/logout"></div>
     </div>
   </header>
@@ -77,9 +76,8 @@
   <!-- Scripts of optional modules that watch.js looks for when it starts. Watch together (modules/party): the
        client core, the invite link's QR code and the shared room panel. -->
   <!--modules:before-->
-  <script src="/js/watch.js?v=20261224a"></script>
-  <!-- The watch VR viewer (watch-entry.js of the VR module): only the watch library, its own layout and film
-       controls. It comes in here when the module is installed. -->
+  <!-- watch.js, and the watch VR viewer when the VR module is installed (its watch-entry.js: only the watch
+       library, its own layout and film controls). -->
   <!--modules:after-->
   <script src="/js/atrihord-user.js" defer></script>
 </body>

@@ -156,7 +156,7 @@ function playOriginal(video, at) {
 }
 
 // media.js calls this instead of setting src: plays `f` in `video`, smoothed
-// when Smooth motion (modules/interp) is there and the viewer has it on. opts (the watch site, js/watch.js):
+// when Smooth motion (modules/interp) is there and the viewer has it on. opts (the watch site, modules/watch):
 // at = start there (resume), loop: false = play once, so 'ended' fires.
 function playPreviewVideo(video, f, opts = {}) {
   const at = Math.max(0, Number(opts.at) || 0);

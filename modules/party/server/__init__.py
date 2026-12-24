@@ -44,6 +44,7 @@ routes = module_host.Routes()
 
 PARTY_FILE = None               # party_rooms.json next to server.py; set by register()
 WEB_DIR = None                  # this module's browser files (party.html, party_gone.html); set by register()
+_site_url = _page_there = None  # core.site_url, core.page_there; set by register()
 PARTY = party.Rooms()
 PARTY_KEEPALIVE_S = 15.0        # a ping this often: proxies keep the stream open, a dead client is noticed
 PARTY_SAVE_EVERY_S = 30.0       # rooms are rewritten at least this often, so "saved_at" stays recent
@@ -122,7 +123,12 @@ def _party_can_see(user):
 
 
 def _party_link(token):
-    return f"{PUBLIC_URL or external_base_url()}/party/{token}"
+    """The invite: on the address of the site the room is on, when that has one of its own (Settings)."""
+    try:
+        own = _site_url(PARTY.unit_of(token))
+    except party.PartyError:
+        own = ""
+    return f"{own or PUBLIC_URL or external_base_url()}/party/{token}"
 
 
 def _party_body():
@@ -391,16 +397,19 @@ def party_invite(token):
         unit = PARTY.unit_of(token)
     except party.PartyError:
         return _party_page("party_gone.html", 404)
-    if user:
+    # The watch and the music page are modules: without the page a room of its kind is still seen and heard here.
+    if user and _page_there(PARTY_UNIT_PAGES[unit].lstrip("/")):
         return redirect(f"{PARTY_UNIT_PAGES[unit]}?party={quote(token, safe='')}")
-    if request.args.get("signin"):
+    if request.args.get("signin") and not user:
         return login_redirect_for(_party_link(token))
     return _party_page("party.html")
 
 
 def register(core):
-    global PARTY_FILE, WEB_DIR
+    global PARTY_FILE, WEB_DIR, _site_url, _page_there
     core.bind(globals(), NAMES)
+    _site_url = getattr(core, "site_url", None) or (lambda name: "")              # an older server knows neither, and
+    _page_there = getattr(core, "page_there", None) or (lambda name: True)        # has both pages
     PARTY_FILE = os.path.join(core.base_dir, "party_rooms.json")
     WEB_DIR = core.web_path()
     routes.attach(core.blueprint())

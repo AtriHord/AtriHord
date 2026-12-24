@@ -214,7 +214,7 @@
     return s;
   };
 
-  // The watch site's slot (js/watch.js): asked for control-bar extras before the bar exists. The buttons are
+  // The watch site's slot (modules/watch/watch.js): asked for control-bar extras before the bar exists. The buttons are
   // added once the bar is in the page - in a microtask, after the synchronous player build.
   window.WatchTracks = {
     controls(video, item) {

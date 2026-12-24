@@ -1,4 +1,4 @@
-# Server-side modules: design (owner's decisions 2026-12-24; phases S1 to S7 are built)
+# Server-side modules: design (owner's decisions 2026-12-24; phases S1 to S7 and S9 are built)
 
 Owner, 2026-12-24: the next optional modules are **3D upconversion, upscaling, interpolation, auto-removal of bulk
 downloaded media, Party and VR**, and modules may carry server code. This replaces "a module never runs code on the
@@ -174,6 +174,16 @@ files the running modules name for that page in `module.json`:
     "esm":        ["watch-entry.js"]      slot scripts that are ES modules (<script type="module">)
     "root_pages": ["vr.html"]             pages of the module the server also serves at /<name>, to every signed-in
                                           account, where web_files has no page of that name (`module_root_page`)
+    "hosts":      {"watch": "watch.html"} a root page that is a site: "/" on the hosts of its setting, and /watch on every host
+
+**Sites.** The setting is `<name>_site.addresses` (`core.site_addresses(section)` puts it on the settings page): full
+addresses like `https://films.example.net`, and `watch.*` for every host whose name begins with `watch.`. `watch.*` is
+only the default and can be deleted; an empty list stays empty through restarts and updates. A full address goes before
+a prefix, and one that is taken (the main address, a sign-in site, another site) is refused. `/watch` is always there,
+unless `web_files/` has a file or folder of that name. In a core page `<!--module:watch-->...<!--/module:watch-->` is
+there only while the module runs, and a link marked `data-site="watch"` or `data-site="main"` gets the full address when
+the page is asked on `MEDIA_PUBLIC_URL`'s host or on a site's own address; on any other host (the home network) links
+stay on that host. Scripts read the same addresses from `window.AtriSites`.
 
 A share page (`public_share_page`) fills its marks with public files only, from below `/api/public/`.
 
@@ -219,9 +229,10 @@ both.
 | S4 **built** | 3D upconversion: `modules/stereo3d/` (`server/engine.py`, today's `stereo3d.py`; routes, settings, threads; `stereo3d.js`, `settings-3d.js`); core additions: settings of modules, GPU rows per module, events, `late_decorator`, threads after the modules | first GPU task and worker thread; `stereo_names.py` (which file names are 3D by nature) stays in the core |
 | Setup **built** | `module_setup.py`: `needs`, `setup/user.py`, `setup/root.sh`, `module_manager.py setup`; Settings → Modules shows what is missing | has to be there before the first `index2.json`; no module uses it yet |
 | S5 **built** | Smooth motion (interpolation): `modules/interp/` (`server/__init__.py`, `server/redo.py`, today's `interp_redo.py`; routes, share routes, settings, the redo after a cut; `interp.js`, `settings-interp.js`). First, on its own: `js/player-video.js` split out of `js/interp.js`: playing a video, the gear menu, "Stats for nerds" and the screen's rate belong to every video and stay in the core | first settings `check`; `_share_cached_source` stays in the core, the 3D module uses it too |
-| S6 **built** | Upscaling: `modules/upscale/` (routes, share routes, settings, the job loop and the cache; `upscale.js`, `settings-upscale.js`). It provides `upscale.artwork`, `upscale.busy` and `upscale.lacks` to the watch site's artwork job, which stays in the core, and says what stays on removal (`upscale.leaves`) | most entangled; first use of `worker` / `worker_extra` to refuse work the GPU worker cannot do |
+| S6 **built** | Upscaling: `modules/upscale/` (routes, share routes, settings, the job loop and the cache; `upscale.js`, `settings-upscale.js`). It provides `upscale.artwork`, `upscale.busy` and `upscale.lacks` to the watch site's artwork job (in the core until S9) and says what stays on removal (`upscale.leaves`) | most entangled; first use of `worker` / `worker_extra` to refuse work the GPU worker cannot do |
 | S7 **built** | Auto-removal: `modules/review/` (`server/__init__.py`, `server/media_review.py`: the review queue, the automatic pass, the training queue, "Check my answers", the account profiles, the label export, the setting; `review.js`, `review.css`). `media.js` got a registry, `registerPageView`, for the views and destinations of modules | first module with views inside the media page; the rules themselves are unchanged |
 | S8 | Auto-removal: generalized rules and the rule designer | new work, own design, see below |
+| S9 **built** | The watch site: `modules/watch/` (routes, `watch_library.py`, `watch_metadata.py`, `watch_skip.py`; `watch.html` with its script and style; `settings-watch.js`). Core additions: `hosts` (a site's own host names, a setting, and the short path `/watch`), `<!--module:id-->` pieces and `data-site` links in core pages, several sign-in sites, a warning when an old page hides a module's | the first whole site as a module; the music site needs the same additions. `chromaprint.py` (split out of `song_merge.py`) stays in the core, both use it |
 
 **Deploying S2.** Party is no longer part of `server.py`: a server keeps it only with the module installed. On the
 host, before the safe restart that brings the new `server.py`: `venv/bin/python module_manager.py install party` (it
@@ -266,6 +277,16 @@ in the AI database stay where they are, as does what is in the trash. Without th
 queue and Check my answers on the media page (`?view=review` opens the folder), no such setting,
 `/api/media/review*`, `/api/media/training*`, `/api/media/labels*` and `/api/media/profiles*` are a 404 (a POST a 405),
 and nothing is trashed automatically.
+
+**Deploying S9.** The watch site is no longer part of `server.py`. On the host, before the safe restart that brings the
+new `server.py`: `venv/bin/python module_manager.py install watch`, and `install party` again (1.0.1: an invite to a watch
+room on a server without the watch page shows the room instead of leading to a 404). `server.py`, `module_host.py`,
+`module_manager.py`, `song_merge.py`, the new `chromaprint.py` and `web_files/` go together. **Delete the old
+`web_files/watch.html`**, `web_files/js/watch.js` and `web_files/css/watch.css`: the old page would hide the module's
+(the server says so at start and in Settings → Modules); `watch_library.py`, `watch_metadata.py` and `watch_skip.py` next
+to `server.py` are no longer used. Everything the site has stored (`watch_*.json`, `watch_cache/`, `watch_skip_fp/`)
+stays where it is. An existing `watch.` host keeps working without a setting. Without the install: `/watch`,
+`/watch.html` and `/api/watch/*` are a 404, a `watch.` host shows the library, no link and no settings section.
 
 **Deploying the setup part.** `module_setup.py` is a new file next to `server.py`; `module_manager.py` and `module_host.py`
 import it at start, so the three go together.

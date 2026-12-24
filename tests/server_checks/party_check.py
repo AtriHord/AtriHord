@@ -731,6 +731,9 @@ def invite_checks(tmp):
     for name in ("party.html", "party_gone.html"):
         with open(os.path.join(mm.INSTALL_DIR, "party", name), "w", encoding="utf-8") as fh:
             fh.write("<!-- %s -->" % name)
+    for name in ("watch.html", "music.html", "media.html"):
+        with open(os.path.join(tmp, "web", name), "w", encoding="utf-8") as fh:
+            fh.write(name)
     ann = {"Remote-User": "ann"}
     c = app.test_client()
 
@@ -754,6 +757,19 @@ def invite_checks(tmp):
         check(f"signed in: sent to the {unit} page with the room",
               r.status_code == 302 and r.headers["Location"].endswith(home + "?party=" + d["token"]),
               (r.status_code, r.headers.get("Location")))
+    os.remove(os.path.join(tmp, "web", "watch.html"))
+    link = "/party/" + made["watch"]["token"]
+    for query in ("", "?signin=1"):
+        r = c.get(link + query, headers=ann)
+        check("the watch page is not on this server: signed in, the room is shown here" + query, r.status_code == 200 and page(r, "party.html"),
+              (r.status_code, r.headers.get("Location")))
+    check("... the others are still sent to theirs", c.get("/party/" + made["music"]["token"], headers=ann).status_code == 302)
+    kept, module._site_url = module._site_url, lambda unit: {"watch": "https://films.example.net"}.get(unit, "")
+    links = [c.get("/api/party/" + made[unit]["token"], headers=ann).get_json()["link"] for unit in ("watch", "music")]
+    check("an invite is on the site's own address when it has one", links == ["https://films.example.net" + link,
+          "https://media.example.org/party/" + made["music"]["token"]], links)
+    module._site_url = kept
+    check("... else on the main one", c.get("/api/party/" + made["watch"]["token"], headers=ann).get_json()["link"] == "https://media.example.org" + link)
     token = made["gallery"]["token"]
     r = c.get("/party/" + token)
     check("signed out: the view-only page, the invite not passed on",
@@ -865,7 +881,10 @@ def asset_checks():
         bad = [u for u in refs if not exists(u)]
         check(f"{name} loads only public assets that exist", refs and not bad, bad or refs)
     for page in pages:
-        with open(os.path.join(web, page), encoding="utf-8") as fh:
+        path = os.path.join(web, page)
+        if not os.path.isfile(path):            # the page of a module
+            path = os.path.join(MODULES_SRC, page[:-len(".html")], page)
+        with open(path, encoding="utf-8") as fh:
             html = fh.read()
         check(f"{page} has no party tags of its own", "/js/party" not in html and "/css/party" not in html)
         slots = manifest.get("pages", {}).get(page, {})

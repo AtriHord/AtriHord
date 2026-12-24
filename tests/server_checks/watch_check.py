@@ -92,6 +92,7 @@ STATE_FILES = {"watch_config.json", "watch_overrides.json", "watch_progress.json
 KEY = "goodkey0123456789abcdef"
 TOKEN = "eyJhbGciOiJIUzI1NiJ9.goodtoken0123456789"
 WATCH_HOST = "http://watch.example.test"
+MAIN_HOST, SIGN_IN = "https://media.example.test", "https://auth.example.test"
 
 
 def check(name, cond, detail=""):
@@ -401,7 +402,8 @@ class World:
             # On Windows serve_static asks for "js\\watch.js", which Flask refuses there
             "send_from_directory": lambda d, name: send_from_directory(d, name.replace(os.sep, "/")),
             "media_page_response": lambda path: Response("MEDIA PAGE"),
-            "SETTINGS_SCHEMA": [], "DEFAULT_CONFIG": {}, "CONFIG": {}, "SETTINGS_READERS": {}, "SETTINGS_CHECKS": [],
+            "SETTINGS_SCHEMA": [], "DEFAULT_CONFIG": {}, "CONFIG": self.saved_config(), "SETTINGS_READERS": {}, "SETTINGS_CHECKS": [],
+            "CONFIG_FILE": os.path.join(self.base, "config.json"), "PUBLIC_URL": MAIN_HOST, "AUTH_URL": SIGN_IN, "AUTH_URLS": [SIGN_IN],
             **self.up.names(),
         }
         mm.INSTALL_DIR = os.path.join(self.web, "js", "modules")
@@ -430,7 +432,8 @@ class World:
                 self.load_deep(fn)
             self.load_deep("_meta_loop")
             self.code = self.ns
-        for fn in ("serve_static", "_restart_probe_threads", "module_page_html"):
+        for fn in ("serve_static", "_restart_probe_threads", "module_page_html") \
+                + (("get_settings", "put_settings", "auth_url_for", "logout") if with_module else ()):
             self.load_deep(fn)
         if self.code:
             self.fake_the_slow_parts(detector)
@@ -484,6 +487,13 @@ class World:
         if not detector:
             self.code["_watch_skip"].queue = lambda seasons: None
 
+    def saved_config(self):
+        path = os.path.join(self.base, "config.json")
+        if not os.path.isfile(path):
+            return {}
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+
     @staticmethod
     def module_names(path):
         for node in ast.parse(open(path, encoding="utf-8").read()).body:
@@ -499,7 +509,8 @@ class World:
         node = ast.parse(ast.unparse(node)).body[0]
         for kw in node.value.keywords:
             if kw.arg == "exports":
-                keep = [(k, v) for k, v in zip(kw.value.keys, kw.value.values) if k.value in asked]
+                keep = [(k, v) for k, v in zip(kw.value.keys, kw.value.values)
+                        if k.value in asked or k.value in ("PUBLIC_URL", "AUTH_URLS", "WEB_FILES_DIR")]
                 kw.value.keys, kw.value.values = [k for k, _ in keep], [v for _, v in keep]
                 for _, v in keep:
                     for n in ast.walk(v):
@@ -1263,6 +1274,25 @@ def loop_checks(w):
     check("... and finds them by itself", by_path(w.view(), BIG).get("tmdb", {}).get("id") == 10, by_path(w.view(), BIG))
 
 
+def short_path_checks(w, get, html):
+    short = get("/watch")
+    check("/watch is the same page, on every host", short.status_code == 200 and short.get_data(as_text=True) == html
+          and get("/watch", host=WATCH_HOST).get_data(as_text=True) == html, short.status_code)
+    check("... for a guest", get("/watch", "gus").get_data(as_text=True) == html)
+    check("... signed out: to the sign-in", get("/watch", None).headers.get("Location") == "https://login.example.test/")
+    check("... with a query", get("/watch?party=abc").get_data(as_text=True) == html)
+    slash = get("/watch/?party=a%20b&x=1")
+    check("/watch/ leads to /watch and keeps the query", slash.status_code == 302 and slash.headers["Location"] == "/watch?party=a%20b&x=1",
+          slash.headers.get("Location"))
+    check("nothing else is a short path", [get(p).status_code for p in ("/Watch", "/watch/x", "/watch//", "/watc", "/watch.htm")] == [404] * 5,
+          [get(p).status_code for p in ("/Watch", "/watch/x", "/watch//", "/watc", "/watch.htm")])
+    hidden = os.path.join(w.web, "watch")
+    os.makedirs(hidden)
+    check("a folder of that name in web_files goes first, and the server says so", get("/watch").status_code == 404
+          and "web_files/watch hides" in w.host.hidden_pages().get("watch", ""), w.host.hidden_pages())
+    os.rmdir(hidden)
+
+
 def page_checks(w, there=True):
     """The page, on the watch host and on every other."""
     def get(path, user="ann", host=None):
@@ -1271,6 +1301,9 @@ def page_checks(w, there=True):
         check("without the module: the watch host shows the normal front page", get("/", host=WATCH_HOST).get_data() == b"INDEX.HTML")
         check("... /watch.html is not there; a guest goes to the media page", get("/watch.html").status_code == 404
               and get("/watch.html", "gus").headers.get("Location") == "/media.html", get("/watch.html").status_code)
+        for path in ("/watch", "/watch/"):
+            check("... nor is %s" % path, get(path).status_code == 404 and get(path, "gus").headers.get("Location") == "/media.html",
+                  get(path).status_code)
         return
     page = get("/watch.html")
     html = page.get_data(as_text=True)
@@ -1291,15 +1324,126 @@ def page_checks(w, there=True):
     files = re.findall(r'(?:src|href)="(/(?:js|css)/[^"]+)"', html)
     missing = [f for f in files if get(f).status_code != 200]
     check("every script and style it names is there", len(files) >= 8 and not missing, missing or files)
+    if MODE == "module":
+        short_path_checks(w, get, html)
     check("no module's mark is left in it", "<!--module" not in html and page.headers.get("Cache-Control") == "no-cache", page.headers.get("Cache-Control"))
 
 
 def link_checks(w, there=True):
     path = place_of("web_files", "media.html")
     with open(path, encoding="utf-8", errors="replace") as fh:
-        html = w.resolve(lambda: w.ns["module_page_html"]("media.html", fh.read()))
+        text = fh.read()
+    html = w.resolve(lambda: w.ns["module_page_html"]("media.html", text))
     check("the navigation %s the watch page" % ("leads to" if there else "of a server without the module does not name"),
-          (html.count('href="/watch.html"') == 1) == there and "<!--module:" not in html, html.count('href="/watch.html"'))
+          (html.count('href="/watch"' if MODE == "module" else 'href="/watch.html"') == 1) == there and (">Watch</span>" in html) == there and "<!--module:" not in html,
+          html.count('href="/watch"'))
+    if MODE != "module":
+        return
+    check("the settings page %s" % ("gets the section's script and style" if there else "has nothing of the section"),
+          ("settings-watch.js" in html, "settings-watch.css" in html) == (there, there))
+    own = open(place_of("web_files", "js", "next-settings.js"), encoding="utf-8").read()
+    check("... and nothing of it is in the core script", "renderWatch" not in own and "api/watch" not in own)
+
+
+def media_link(w, host):
+    """href of the Watch entry in the navigation of the media page asked on this host."""
+    path = place_of("web_files", "media.html")
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        html = w.resolve(lambda: w.ns["module_page_html"]("media.html", fh.read(), host))
+    return re.search(r'<a [^>]*href="([^"]*)"[^>]*data-site="watch"', html).group(1), "window.AtriSites" in html
+
+
+def save_addresses(w, lines):
+    """What the settings page does: PUT /api/settings; (status, answer)."""
+    resp = w.raw("PUT", "/api/settings", {"values": {"watch_site.addresses": lines}})
+    return resp.status_code, resp.get_json()
+
+
+def address_checks(w):
+    """The host names of the site are a setting: watch.* is only its default, and /watch is there whatever it says."""
+    def front(host, path="/", user="ann"):
+        return w.raw("GET", path, host=host, user=user)
+
+    def is_watch(host, path="/"):
+        return b"js/modules/watch/watch.js" in front(host, path).get_data()
+    got = w.raw("GET", "/api/settings").get_json()
+    section = next((s for s in got["schema"] if s["id"] == "watch"), None)
+    check("the setting is on the settings page, with its default", section and [f["key"] for f in section["fields"]] == ["watch_site.addresses"]
+          and got["values"]["watch_site.addresses"] == ["watch.*"], section)
+    check("... a guest may not change it", w.raw("PUT", "/api/settings", {"values": {"watch_site.addresses": []}}, user="gus").status_code == 403)
+    main, films, other = MAIN_HOST, "https://films.other.test", "http://media.lan:8000"
+    check("without an address of its own the links stay on the host", media_link(w, "media.example.test") == ("/watch", False)
+          and media_link(w, "watch.example.test") == ("/watch", False), media_link(w, "media.example.test"))
+
+    status, out = save_addresses(w, ["watch.*", " https://Films.Other.test/ "])
+    check("an address on another domain is accepted", status == 200, out)
+    check("... its front page is the watch page", is_watch(films) and is_watch("https://films.other.test:443"))
+    check("... watch.* still is too", is_watch(WATCH_HOST) and is_watch("http://watch.anything.test"))
+    check("... every other host is as before", not is_watch(main) and not is_watch("https://films.other.test:8443")
+          and not is_watch("https://x.films.other.test") and front("http://music.example.test").get_data() == b"MUSIC.HTML")
+    check("... /watch stays, everywhere", all(is_watch(h, "/watch") for h in (main, films, other, WATCH_HOST)))
+    check("the library links to it in full", media_link(w, "media.example.test") == ("https://films.other.test/", True), media_link(w, "media.example.test"))
+    check("... but not for somebody on a host the server does not know", media_link(w, "media.lan:8000") == ("/watch", False), media_link(w, "media.lan:8000"))
+    page = front(films).get_data(as_text=True)
+    back = re.findall(r'<a [^>]*href="([^"]*)"[^>]*data-site="main"', page)
+    check("the watch page leads back to the main address", back == [main + "/media.html#settings/watch", main + "/media.html"], back)
+    sites = json.loads(re.search(r"window\.AtriSites = (.*?);</script>", page).group(1))
+    check("... and tells its scripts", sites == {"main": main}, sites)
+    plain = front(WATCH_HOST).get_data(as_text=True)
+    check("... on watch.*, which is no full address, nothing changes", "window.AtriSites" not in plain and 'href="/media.html"' in plain)
+    check("a guest and somebody signed out get there the same way", b"js/modules/watch/watch.js" in front(films, user="gus").get_data()
+          and front(films, user=None).headers.get("Location") == "https://login.example.test/")
+    out = w.raw("GET", "/api/watch/library", host=films)
+    check("the page's own requests work there", out.status_code == 200, out.status_code)
+
+    for bad, why in (("films.other.test", "whole address"), ("https://films.other.test/watch", "without a path"),
+                     ("https://*.other.test", "not a host name"), ("ftp://films.other.test", "whole address"),
+                     ("https://a:b@films.other.test", "only https"), ("https://films.other.test?x", "only https"),
+                     (main, "main address"), (SIGN_IN, "sign-in site"), ("music.*", "whole address"), ("https://", "whole address")):
+        status, out = save_addresses(w, ["watch.*", bad])
+        check("refused: %s" % bad, status == 400 and why in out["errors"]["watch_site.addresses"], out)
+    check("... and nothing of it was saved", w.raw("GET", "/api/settings").get_json()["values"]["watch_site.addresses"]
+          == ["watch.*", "https://Films.Other.test/"] and is_watch(films))
+
+    status, out = save_addresses(w, ["https://films.other.test"])
+    check("watch.* can be deleted", status == 200 and not is_watch(WATCH_HOST) and is_watch(films), out)
+    status, out = save_addresses(w, [])
+    check("... and everything else", status == 200 and not is_watch(films) and not is_watch(WATCH_HOST), out)
+    check("... then /watch is the way in, and the links lead there", is_watch(main, "/watch") and media_link(w, "media.example.test") == ("/watch", False))
+    again = World("with", with_module=True, detector=False)
+    check("... it stays deleted after a restart", again.ns["CONFIG"]["watch_site"]["addresses"] == []
+          and b"watch.js" not in again.raw("GET", "/", host=WATCH_HOST).get_data()
+          and b"watch.js" in again.raw("GET", "/watch", host=WATCH_HOST).get_data(), again.ns["CONFIG"].get("watch_site"))
+    with open(os.path.join(w.base, "config.json"), encoding="utf-8") as fh:
+        kept = json.load(fh)
+    kept["watch_site"]["addresses"] = ["nonsense", "https://films.other.test/x", "https://ok.other.test"]
+    w.ns["CONFIG"]["watch_site"]["addresses"] = kept["watch_site"]["addresses"]
+    check("a line that is wrong in config.json is passed over", is_watch("https://ok.other.test") and not is_watch(films)
+          and front(main).status_code == 200)
+    os.remove(os.path.join(w.base, "config.json"))
+    w.ns["CONFIG"].pop("watch_site")
+    check("without the block in config.json: the default", is_watch(WATCH_HOST))
+    w.ns["CONFIG"]["watch_site"] = {"addresses": ["watch.*"]}
+
+
+def sign_in_checks(w):
+    """Several sign-in sites (MEDIA_AUTH_URL with commas): one per domain."""
+    ns = w.ns
+    kept = {k: ns[k] for k in ("AUTH_URLS", "AUTH_URL", "login_redirect_for")}
+    exec(compile(ast.Module(body=[DEFS["login_redirect_for"]], type_ignores=[]), SERVER, "exec"), ns)
+    w.resolve(lambda: ns["login_redirect_for"]("https://media.example.test/"))
+    ns["AUTH_URLS"], ns["AUTH_URL"] = [SIGN_IN, "https://login.other.test"], SIGN_IN
+    got = [ns["auth_url_for"](h) for h in ("media.example.test", "films.other.test:443", "somewhere.else.org", "localhost", "", None)]
+    check("the sign-in site of the same domain, else the first", got == [SIGN_IN, "https://login.other.test"] + [SIGN_IN] * 4, got)
+    to = w.raw("GET", "/watch?party=1", host="https://films.other.test", user=None).headers["Location"]
+    check("signed out: to that one, and back to where one was", to == "https://login.other.test/?rd=https%3A%2F%2Ffilms.other.test%2Fwatch%3Fparty%3D1", to)
+    ns["CONFIG"]["watch_site"]["addresses"] = ["https://films.other.test"]
+    to = [w.raw("GET", "/logout", host=h).headers["Location"] for h in ("https://films.other.test", MAIN_HOST, "http://media.lan")]
+    check("signing out there: back to the site's address, elsewhere to the main one", to == [
+        "https://login.other.test/logout?rd=https%3A%2F%2Ffilms.other.test%2F", SIGN_IN + "/logout?rd=https%3A%2F%2Fmedia.example.test%2F",
+        SIGN_IN + "/logout?rd=https%3A%2F%2Fmedia.example.test%2F"], to)
+    ns["CONFIG"]["watch_site"]["addresses"] = ["watch.*"]
+    ns.update(kept)
 
 
 def restart_checks(w):
@@ -1408,6 +1552,9 @@ try:
     progress_checks(world)
     page_checks(world)
     link_checks(world)
+    if MODE == "module":
+        address_checks(world)
+        sign_in_checks(world)
     restart_checks(world)
     service_checks()
     if MODE == "module":

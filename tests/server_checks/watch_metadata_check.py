@@ -3,7 +3,7 @@
 overlay onto the catalogue, manual matches, rate limits and IMDb ratings -
 against a fake TMDb (no network, no credentials).
 
-Run from the app directory: python tests/server_checks/watch_metadata_check.py
+Run: python tests/server_checks/watch_metadata_check.py [staged server.py]
 """
 import gzip
 import json
@@ -12,8 +12,10 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "..")))
-import watch_metadata as wm  # noqa: E402
+sys.path.insert(0, HERE)
+import module_part  # noqa: E402
+
+wm = module_part.submodule(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "..", "server.py"), "watch", "watch_metadata")
 
 FAILED = []
 
@@ -333,5 +335,5 @@ wm.run_upscales(ustore, ucache, failing, lambda: False, st, pause=0, sleep=lambd
 check("upscale: a failure is remembered and not retried at once", st["failed"] >= 1 and
       not any(n == "poster-eeeeeeeeo.jpg" for _, n, _, _ in wm.pending_upscales(ustore, ucache)[0]))
 
-print("\n%s: %d failed" % ("FAILED" if FAILED else "OK", len(FAILED)))
+print("\n" + ("%d FAILED: %s" % (len(FAILED), FAILED) if FAILED else "ALL PASS"))
 sys.exit(1 if FAILED else 0)

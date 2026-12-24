@@ -9,7 +9,7 @@ How:
   * The opening and the ending song repeat across the episodes of a season, at
     different offsets (a cold open before the opening is common). Every episode's
     first HEAD_S and last TAIL_S seconds are Chromaprinted (libchromaprint
-    through song_merge; 32 bits per 0.1238 s).
+    through chromaprint.py; 32 bits per 0.1238 s).
   * Every PAIR of episodes is slid against each other over all offsets; the
     longest run of items that agree (bit error rate, smoothed over ~1 s, below
     MAX_BER) is that pair's shared stretch, kept when at least MIN_S long.
@@ -30,7 +30,7 @@ How:
     fingerprints, so a new episode costs one decode, not a season's. An admin's
     correction (per file, by "root:path") beats everything and survives rescans.
 
-Pure module: no Flask. server.py hands in the catalogue's seasons and the paths.
+Pure module: no Flask. __init__.py hands in the catalogue's seasons and the paths.
 """
 import hashlib
 import json
@@ -83,8 +83,8 @@ def probe(path):
 
 def fingerprint(path, start, length):
     """Raw Chromaprint (uint32 array) of [start, start + length) of the first audio track, or None."""
-    import song_merge
-    lib = song_merge._chromaprint()
+    import chromaprint
+    lib = chromaprint.library()
     if not lib:
         return None
     import ctypes

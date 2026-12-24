@@ -5,6 +5,9 @@ auth.example.org {
 	reverse_proxy 127.0.0.1:9091
 }
 
+# A host of its own for the watch site (watch.example.org, or any name entered in Settings > Watch) goes into the same
+# block: "media.example.org, watch.example.org, films.example.net {". For a name on another domain Authelia needs a
+# sign-in site there as well: "auth.example.org, auth.example.net {" above.
 media.example.org {
 	# Public share links must work without signing in: let them past the auth check. The server
 	# serves only the share viewer's own scripts without a login (see anon_allowed_files in server.py).

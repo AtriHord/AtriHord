@@ -22,6 +22,9 @@ server.py and nothing in server.py imports a module:
     core.hold_while_draining()             call before starting a job: blocks while a safe restart drains
     core.data_path("rooms.json")           a file of the module's own, next to server.py: module_<id>_rooms.json
     core.web_path("party.html")            one of the module's installed browser files (a page its own route serves)
+    core.site_addresses(section)           the setting for the host names of the module's site ("hosts" below)
+    core.site_url("watch")                 the address an admin gave a site, or "": for links that leave the page
+    core.page_there("watch.html")          does the server have this page now, of its own or of a running module?
     core.program("smbd")                   where a program of module.json's "needs" is, or None. A daemon is found in an
                                            sbin folder, which is not on the server's PATH: call it by this path
     core.bind(globals(), NAMES)            a moved section keeps the names it was written against: each of NAMES
@@ -45,6 +48,11 @@ What the pages get of a module (its browser half, web_files/js/modules/<id>/), f
               <!--modules:after--> (Host.page_html): plain tags in the page's own order, so a page script finds a
               module's globals the way it found them when the feature was part of the page
     "public": [...]   the files a signed-out visitor may load (Host.public_files, /api/public/assets/)
+    "hosts":  {"watch": "watch.html"}      a root page that is a site: "/" on the hosts of its setting (<name>_site in
+              config.json; the default, watch.*, is every host whose name starts with "watch."), and /watch everywhere
+A core page keeps a piece of a module's in <!--module:watch-->...<!--/module:watch-->: it is there while the module
+is. A link marked data-site="watch" or data-site="main" gets the full address when the site has a host of its own;
+scripts find the same in window.AtriSites (Host.site_links).
 Only modules that are in place and - if they have server code - running count: a module that is off adds nothing.
 
 Rules this file keeps:
@@ -64,6 +72,7 @@ Standalone on purpose: no import of server.py or Flask at module level, so a har
 """
 import copy
 import functools
+import html as html_text
 import importlib.util
 import json
 import os
@@ -72,6 +81,7 @@ import sys
 import threading
 import time
 import traceback
+import urllib.parse
 
 import module_manager
 import module_setup
@@ -79,6 +89,38 @@ import module_setup
 PACKAGE_PREFIX = "atri_module_"
 BLUEPRINT_NAME_RE = re.compile(r"^[a-z0-9]{1,24}$")
 SLOT_RE = re.compile(r"<!--modules:(%s)-->" % "|".join(module_manager.PAGE_SLOTS))
+PIECE_RE = re.compile(r"<!--module:([a-z0-9-]{1,32})-->(.*?)<!--/module:\1-->", re.S)
+SITE_LINK_RE = re.compile(r'<a\b[^>]*\sdata-site="([a-z0-9-]+)"[^>]*>')
+HOST_NAME_RE = re.compile(r"(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*")
+
+
+def host_key(host):
+    """A Host header or the host part of an address, in the form two of them are compared in: lower case, without
+    the port a browser leaves out."""
+    return re.sub(r":(80|443)$", "", (host or "").strip().lower())
+
+
+def site_address(text):
+    """The address of a site in its one form, https://films.example.net, or ValueError with what is wrong with it."""
+    text = str(text or "").strip()
+    try:
+        parts = urllib.parse.urlsplit(text)
+        port = parts.port
+    except ValueError:
+        raise ValueError("not an address: %s" % text)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("write the whole address, like https://films.example.net, not: %s" % text)
+    if parts.path not in ("", "/"):
+        raise ValueError("only a host name, without a path: %s" % text)
+    if parts.username is not None or parts.password is not None or "?" in text or "#" in text:
+        raise ValueError("only https:// and a host name: %s" % text)
+    try:
+        host = parts.hostname.encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        host = ""
+    if not HOST_NAME_RE.fullmatch(host):
+        raise ValueError("not a host name: %s" % text)
+    return "%s://%s%s" % (parts.scheme, host, "" if port in (None, {"http": 80, "https": 443}[parts.scheme]) else ":%d" % port)
 
 
 class Routes:
@@ -320,6 +362,26 @@ class Core:
         self._settings.append({"section": section, "title": title, "fields": fields, "defaults": defaults,
                                "after": after, "read": read, "check": check})
 
+    def site_addresses(self, section, after=None):
+        """The setting for the host names of this module's site ("hosts" in module.json): a list, one per line, with
+        "<name>.*" as its default. An emptied list is a value like any other: the site then has no host of its own."""
+        for name in self.manifest.get("hosts") or {}:
+            key = name + "_site.addresses"
+            text = ("Hosts whose front page this site is, one per line, like https://films.example.net. \"%s.*\" is every host whose "
+                    "name begins with \"%s.\"; it can be deleted, the site is always at /%s too. A new address also needs DNS, the "
+                    "reverse proxy and the sign-in site (README)." % (name, name, name))
+            if not self._host.exports.get("PUBLIC_URL"):
+                text += " MEDIA_PUBLIC_URL is not set, so the pages do not link to these addresses."
+            self.settings(section, [{"key": key, "type": "lines", "label": "Addresses of its own", "help": text}],
+                          defaults={name + "_site": {"addresses": [name + ".*"]}}, after=after,
+                          check=lambda new, name=name, key=key: self._host.site_problems(name, key, new.get(key)))
+
+    def site_url(self, name):
+        return self._host.site_url(name)
+
+    def page_there(self, name):
+        return name in self._host.root_pages() or os.path.isfile(os.path.join(self._host.web_dir(), name))
+
     def log(self, text):
         self._host.log("[module %s] %s" % (self.id, text))
 
@@ -389,6 +451,9 @@ class Host:
                 break
             for mid in ready:
                 self._load(waiting.pop(mid))
+        for mid, text in self.hidden_pages().items():
+            self.notes[mid] = "; ".join(filter(None, [self.notes.get(mid), text]))
+            self.log("[Warning] module %s: %s" % (mid, text))
         return self.loaded
 
     def _failed(self, mid, manifest, error):
@@ -545,17 +610,23 @@ class Host:
         self._active = (time.monotonic(), found)
         return found
 
-    def page_html(self, page, html, public=False):
+    def page_html(self, page, html, public=False, host=None):
         """A page's HTML with its slots filled: the tags of the active modules that name this page. public: the page
         is one a signed-out visitor gets (a share page), so the tags point below /api/public/ and only files a
-        module lists as "public" are put in."""
-        if "<!--modules:" not in html:
+        module lists as "public" are put in. host: the one the page was asked on, for the links between the sites."""
+        if "<!--module" not in html:
             return html
         active = self.active()
+        html = PIECE_RE.sub(lambda m: m.group(2) if m.group(1) in active else "", html)
+        links = {} if public else self.site_links(host)
+        if links:
+            html = SITE_LINK_RE.sub(lambda m: self._site_link(m, links), html)
         base = "/api/public/assets/js/modules/" if public else "/js/modules/"
 
         def tags(match):
             slot, out = match.group(1), []
+            if slot == "head" and links:
+                out.append("<script>window.AtriSites = %s;</script>" % json.dumps(links).replace("<", "\\u003c"))
             for mid in sorted(active):
                 manifest = active[mid]
                 for name in ((manifest.get("pages") or {}).get(page) or {}).get(slot, ()):
@@ -569,6 +640,113 @@ class Host:
                         out.append('<script%s src="%s"></script>' % (kind, url))
             return "\n  ".join(out)
         return SLOT_RE.sub(tags, html)
+
+    @staticmethod
+    def _site_link(match, links):
+        """An <a data-site="..."> with the full address in its href, when there is one."""
+        to = links.get(match.group(1))
+        if not to:
+            return match.group(0)
+        return re.sub(r'(\shref=")([^"]*)', lambda m: m.group(1) + html_text.escape(to) + (m.group(2) if match.group(1) == "main" else ""),
+                      match.group(0), count=1)
+
+    def web_dir(self):
+        return self.exports.get("WEB_FILES_DIR") or os.path.dirname(os.path.dirname(module_manager.INSTALL_DIR))
+
+    def sites(self):
+        """{"watch": (page, [entries])} of the active modules; an entry is a full address or "watch.*". Where two
+        modules bring the same name, the one whose id sorts first has it."""
+        out, config = {}, self.settings.config if self.settings is not None else {}
+        for mid in sorted(self.active()):
+            for name, page in (self.active()[mid].get("hosts") or {}).items():
+                block = config.get(name + "_site")
+                lines = block.get("addresses") if isinstance(block, dict) else None
+                if not isinstance(lines, list):           # never set. An empty list is set: no host of its own
+                    lines = [name + ".*"]
+                entries = []
+                for line in lines:
+                    try:
+                        entries.append(line if line == name + ".*" else site_address(line))
+                    except ValueError:                    # edited into config.json by hand
+                        continue
+                out.setdefault(name, (page, entries))
+        return out
+
+    def site_problems(self, name, key, lines):
+        """The check of the setting (core.site_addresses): {key: what is wrong}, or {}."""
+        taken = {host_key(urllib.parse.urlsplit(u).netloc): what
+                 for urls, what in (([self.exports.get("PUBLIC_URL")], "the main address"), (self.exports.get("AUTH_URLS") or (), "the sign-in site"))
+                 for u in urls if u}
+        for other, (_, entries) in self.sites().items():
+            if other != name:
+                taken.update({host_key(e.split("://")[1]): "the site \"%s\"" % other for e in entries if "://" in e})
+        for line in lines or ():
+            if line == name + ".*":
+                continue
+            try:
+                host = host_key(site_address(line).split("://")[1])
+            except ValueError as exc:
+                return {key: str(exc)}
+            if host in taken:
+                return {key: "that is %s already: %s" % (taken[host], line)}
+        return {}
+
+    def front_page(self, host):
+        """The page that is "/" on this host, or None. A full address of any site goes before the "watch.*" entries."""
+        sites = self.sites()
+        for page, entries in sites.values():
+            if any("://" in e and host_key(e.split("://")[1]) == host_key(host) for e in entries):
+                return page
+        for name, (page, entries) in sites.items():
+            if name + ".*" in entries and (host or "").split(":")[0].lower().startswith(name + "."):
+                return page
+        return None
+
+    def short_page(self, path):
+        """The page for "watch" or "watch/" (the address without its first slash), or None. A file or folder of that
+        name in web_files goes first; so does any route, as this is asked by the route that catches the rest."""
+        name = path[:-1] if path.endswith("/") else path
+        if "/" in name or "." in name:                    # every script and picture is asked about
+            return None
+        page = self.sites().get(name, (None,))[0]
+        return page if page and not os.path.exists(os.path.join(self.web_dir(), name)) else None
+
+    def site_url(self, name):
+        """The first full address of a site, or "" when it has none."""
+        return next((e for e in self.sites().get(name, (None, ()))[1] if "://" in e), "")
+
+    def site_home(self, host):
+        """The address of the site that has this host as a full address, or ""."""
+        return next((e for _, entries in self.sites().values() for e in entries
+                     if "://" in e and host_key(e.split("://")[1]) == host_key(host)), "")
+
+    def site_links(self, host):
+        """{"main": "https://media.example.org", "watch": "https://films.example.net/"}: the addresses a page asked on
+        this host needs in full, because they are on another one. Empty when the host is not known - the main address
+        or one of a site - so that somebody in the home network is not sent out to the public name."""
+        main, here = self.exports.get("PUBLIC_URL") or "", host_key(host)
+        at_main = bool(main) and here == host_key(urllib.parse.urlsplit(main).netloc)
+        if not main or not (at_main or self.site_home(host)):
+            return {}
+        out = {} if at_main else {"main": main}
+        for name, (_, entries) in self.sites().items():
+            if any("://" in e and host_key(e.split("://")[1]) == here for e in entries):
+                continue                                  # already there
+            url = self.site_url(name)
+            if url or not at_main:
+                out[name] = url + "/" if url else "%s/%s" % (main, name)
+        return out
+
+    def hidden_pages(self):
+        """{id: text} for the modules whose page nobody sees, because web_files has something of that name: most likely
+        the page from before the feature became a module."""
+        out = {}
+        for mid, manifest in self.active().items():
+            names = [n for n in list(manifest.get("root_pages", ())) + list(manifest.get("hosts") or ())
+                     if os.path.exists(os.path.join(self.web_dir(), n))]
+            if names:
+                out[mid] = "web_files/%s hides what this module brings under that name; delete it" % ", web_files/".join(names)
+        return out
 
     def root_pages(self):
         """{"vr.html": path}: the pages the active modules bring that the server also serves at /<name>. Where two

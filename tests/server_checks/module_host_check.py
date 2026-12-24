@@ -530,6 +530,86 @@ def register(core):
     for mid in ("aslots", "bslots"):
         shutil.rmtree(web(mid))
 
+    # ---- sites: a page on hosts of its own, a short path, pieces and links in core pages ----------------------------------
+    def site_module(mid, name=None, after=None):
+        name = name or mid
+        m = write_module(mid, server={"__init__.py": "def register(core):\n    core.site_addresses({'id': %r, 'title': 'T'}, after=%r)\n    core.provide(%r, core)\n"
+                                                     % (mid, after, mid + ".core")})
+        m.update(files=m["files"] + [name + ".html"], root_pages=[name + ".html"], hosts={name: name + ".html"})
+        open(os.path.join(src, mid, name + ".html"), "w").write(mid)
+        json.dump(m, open(os.path.join(src, mid, "module.json"), "w"))
+        mm.install_local(mid)
+
+    site_module("films")
+    site_module("songs")
+    config = {}
+    book_of = lambda: module_host.Settings([{"id": "general", "title": "G", "fields": []}], {}, config, {}, [])
+    h = restart(settings=book_of(), exports={"PUBLIC_URL": "https://media.example.org", "AUTH_URLS": ["https://auth.example.org"]})
+    check(h.running("films") and config == {"films_site": {"addresses": ["films.*"]}, "songs_site": {"addresses": ["songs.*"]}},
+          "sites: the setting is there with its default")
+    fronts = lambda *hosts: [h.front_page(x) for x in hosts]
+    check(fronts("films.example.org", "FILMS.x:81", "songs.example.org", "media.example.org", "filmsx.example.org", "films", "", None)
+          == ["films.html", "films.html", "songs.html", None, None, None, None, None], "... the front page of films.* and of nothing else")
+    config["films_site"]["addresses"] = ["films.*", "https://songs.example.org", "https://cinema.example.net:8443", "junk", 7]
+    check(fronts("songs.example.org", "songs.example.org:443", "songs.other.org", "cinema.example.net:8443", "cinema.example.net")
+          == ["films.html", "films.html", "songs.html", "films.html", None], "... a full address goes before a prefix, with its port; junk is passed over")
+    check([h.short_page(x) for x in ("films", "films/", "Films", "films//", "/films", "films/x", "", "/", "films.html")]
+          == ["films.html"] * 2 + [None] * 7, "... the short path: the exact name, one slash at most")
+    check(h.site_url("films") == "https://songs.example.org" and h.site_url("songs") == h.site_url("nobody") == "", "... site_url: the first full address")
+    check(h.site_links("media.example.org") == {"films": "https://songs.example.org/"}
+          and h.site_links("cinema.example.net:8443") == {"main": "https://media.example.org", "songs": "https://media.example.org/songs"}
+          and h.site_links("films.example.org") == h.site_links("192.168.1.5:8000") == h.site_links(None) == {}, "... links: full ones only on a host that is known")
+    MARKED = ('<head><!--modules:head--></head><!--module:films--><a class="x" href="/films" data-site="films">F</a><!--/module:films-->'
+              '<!--module:gone--><a href="/gone">G</a><!--/module:gone--><a data-site="main" href="/media.html#a">M</a>')
+    got = h.page_html("p.html", MARKED, host="media.example.org")
+    check('href="https://songs.example.org/" data-site="films"' in got and 'href="/media.html#a"' in got and "gone" not in got and "<!--" not in got
+          and '<script>window.AtriSites = {"films": "https://songs.example.org/"};</script></head>' in got, "pieces and links of a core page")
+    got = h.page_html("p.html", MARKED, host="cinema.example.net:8443")
+    check('href="https://media.example.org/media.html#a"' in got and 'href="/films"' in got, "... and on the site's own address: back to the main one")
+    check(h.page_html("p.html", MARKED, host="media.example.org", public=True) == h.page_html("p.html", MARKED)
+          == '<head></head><a class="x" href="/films" data-site="films">F</a><a data-site="main" href="/media.html#a">M</a>',
+          "... a page for signed-out visitors, or on an unknown host, keeps its links")
+    check(h.page_html("p.html", "<!--module:films--><b>1</b><!--/module:films-->") == "<b>1</b>", "... a page needs no slot for that")
+    ask = lambda name, *lines: h.site_problems(name, "k", list(lines))
+    check(ask("songs", "songs.*", "https://a.example.net") == {} and "main address" in ask("songs", "https://media.example.org/")["k"]
+          and "sign-in site" in ask("songs", "https://AUTH.example.org:443")["k"] and 'site "films"' in ask("songs", "https://songs.example.org")["k"]
+          and ask("films", "https://songs.example.org") == {} and "whole address" in ask("songs", "films.*")["k"], "the check of the setting: taken addresses")
+    good = {"https://Films.Example.NET/": "https://films.example.net", "http://h:80": "http://h", "https://h:8443": "https://h:8443",
+            "http://192.168.1.5:8000": "http://192.168.1.5:8000", "https://b\u00fccher.example": "https://xn--bcher-kva.example"}
+    check(all(module_host.site_address(k) == v for k, v in good.items()), "an address in its one form")
+    for bad in ("", "films", "films.example.net", "//films.example.net", "https://", "https://a/b", "https://a?b", "https://a#b", "https://a:b@c", "https://*.a.b",
+                "https://a b", "https://a_b.c", "https://a:99999", "https://[::1]", "javascript:alert(1)", "https://a..b", 'https://a".b'):
+        try:
+            module_host.site_address(bad)
+            check(False, "not an address: %r" % bad)
+        except ValueError:
+            check(True, "not an address: %r" % bad)
+    core_of = h.get("films.core")
+    check(core_of.site_url("films") == "https://songs.example.org" and core_of.page_there("songs.html") and not core_of.page_there("nothing.html"),
+          "core.site_url, core.page_there")
+    config["films_site"]["addresses"] = []
+    check(h.front_page("films.example.org") is None and h.short_page("films") == "films.html" and h.site_links("media.example.org") == {},
+          "an empty list: no host of its own, the short path stays")
+    h = restart(settings=book_of(), exports={})
+    check(config["films_site"]["addresses"] == [] and h.front_page("films.example.org") is None, "... also after a restart")
+    config["films_site"]["addresses"] = ["https://f.example.net"]
+    check(h.site_links("f.example.net") == {} and h.front_page("f.example.net") == "films.html", "without MEDIA_PUBLIC_URL: no full links, the address works")
+    old = os.path.join(h.web_dir(), "films.html")
+    open(old, "w").write("the page from before")
+    os.makedirs(os.path.join(h.web_dir(), "songs"))
+    h = restart(settings=book_of())
+    check("web_files/films.html hides" in h.notes.get("films", "") and any("[Warning] module films" in line for line in LOG)
+          and h.short_page("songs") is None and "web_files/songs hides" in h.notes.get("songs", ""), "an old page or folder that hides a module's is said")
+    os.remove(old)
+    os.rmdir(os.path.join(h.web_dir(), "songs"))
+    site_module("aaa", "films")
+    h = restart(settings=book_of())
+    check(h.short_page("films") == "films.html" and h.root_pages()["films.html"] == web("aaa", "films.html"),
+          "two modules with one name: the one whose id sorts first has it")
+    for mid in ("aaa", "films", "songs"):
+        shutil.rmtree(srv(mid))
+        shutil.rmtree(web(mid))
+
     # ---- settings from modules ------------------------------------------------------------------------------------------
     SETTER = """
 def problems(clean):
