@@ -3860,26 +3860,70 @@ shader_body {
   ${tail(C, '0.5 + p.y', '0.45 - abs(p.y) * 0.5')}
 }`;
 
-  // -- Strobe Ladders: seven ladders side by side, running up and down in turn, fast (q13). Each belongs to a band;
-  //    its onsets light other rungs every time (q11, q14, q17 count).
+  // -- Strobe Ladders: ladders side by side (seven in a wide window), running up and down in turn (q13). Each belongs to a band; its
+  //    onsets light other rungs every time (q11, q14, q17 count).
+  //    The look (owner, 2026-12-24: "nice concept with the mixed up and down movements but doesn't look visually
+  //    appealing"; it was seven flat ladders of bars, all one size, on an empty ground): lines of light with a
+  //    glow, not bars. The ladders stand at different depths (z: a near one is wider, brighter, sharper and
+  //    faster). A rung that an onset lights drags a trail of light behind it, against its ladder's direction, so
+  //    the two directions show in the light as well; the trail fades with the onset. A slow wave of brightness
+  //    runs along each ladder ahead of its rungs, with the band's level. The ladders sway a little with their
+float ldN(vec2 x) {
+  vec2 i = floor(x), f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(gH2(i), gH2(i + vec2(1.0, 0.0)), f.x), mix(gH2(i + vec2(0.0, 1.0)), gH2(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+  //    band. Behind each one stands a shaft of haze in its colour, drifting its way: faint in silence, there with
+  //    the band. Every rung and rail stays drawn all the time; only its brightness changes.
   const g11LadderComp = (C) => `${G11H}
 shader_body {
   ${G11P}
-  float s = (p.x / ax + 0.5) * 7.0;
-  float id = floor(s), f = fract(s) - 0.5;
+  float ay = aspect.y / ${SHORT};
+  float cols = clamp(floor(ax * 4.0 + 0.2), 4.0, 7.0);              // seven in a wide window, four in a square or upright one
+  float s = (p.x / ax + 0.5) * cols;
+  float id = floor(s), f0 = fract(s) - 0.5;
   float band = mod(id, 3.0);
   ${BAND_LVL}
   ${BAND_CNT}
   float way = mod(id, 2.0) < 0.5 ? 1.0 : -1.0;
-  float y = p.y * 9.0 + way * q13 * (1.5 + gH(id));
-  float r = floor(y), fy = fract(y) - 0.5;
-  float pxs = px * 7.0 / ax;
-  float rail = 1.0 - smoothstep(0.014, 0.014 + pxs, abs(abs(f) - 0.3));
-  float inside = 1.0 - smoothstep(0.3, 0.3 + pxs, abs(f));
-  float rung = inside * (1.0 - smoothstep(0.07, 0.07 + px * 9.0, abs(fy)));
-  float lit = step(0.5, fract(gH(r + id * 17.0) * 7.0 + cnt * 0.381));
-  float glow = inside * exp(-abs(fy) * 7.0) * lit * env;
-  vec3 ch = (rail * (0.2 + 0.5 * lvl) + rung * (0.12 + 0.45 * lvl + 0.3 * lit + 1.3 * lit * env) + 0.6 * glow) * ${BAND3};
+  float z = 0.55 + 0.45 * fract(id * 0.618 + 0.1);                  // depth: 1 is the nearest
+  float cw = ax / cols;                                             // a column's width on screen
+  float win = 1.0 - smoothstep(0.42, 0.5, abs(f0));                 // nothing of a ladder reaches the next column
+  float edge = 1.0 - smoothstep(0.55, 1.0, abs(p.y) * 2.0 / ay);    // the ladders come out of the dark, top and bottom
+  // screen distance from the ladder's middle; the ladder sways with its band
+  float x = (f0 + 0.03 * (0.3 + lvl) * sin(p.y * 2.6 + way * q13 * 0.6 + id * 2.1)
+    + 0.008 * env * sin(p.y * 4.0 - way * q13 * 2.0 + id)) * cw;
+  float hw = 0.36 * z * cw, pitch = 0.45 * z * cw;                  // half width, distance between rungs
+  float Y = p.y / pitch + way * q13 * (2.2 + 0.6 * gH(id));
+  float r = floor(Y), fy = fract(Y) - 0.5;
+  float lw = 0.0018 + 0.003 * z, soft = px * (1.0 + 3.0 * (1.0 - z)), hs = 0.004 + 0.012 * z;
+  float dxr = max(abs(x) - hw, 0.0);
+  float inside = 1.0 - smoothstep(hw - lw - soft, hw, abs(x));
+  float core = 0.0, halo = 0.0, trail = 0.0, hot = 0.0;
+  // the rungs around this pixel: one ahead, the nearest, three behind (b: how far behind its rung the pixel is,
+  // in rungs)
+  for (int j = -1; j < 4; j++) {
+    float k = float(j);
+    float rj = r - way * k;
+    float b = k + way * fy;
+    float lit = step(0.5, fract(gH(rj + id * 17.0) * 7.0 + cnt * 0.381)) * env;
+    float run = pow(0.5 + 0.5 * sin(rj * 0.55 + way * q13 * 1.7 + id * 1.3), 3.0);
+    float amp = 0.1 + lvl * (0.2 + 0.5 * run) + 1.5 * lit;
+    float d = length(vec2(dxr, b * pitch));
+    float c = 1.0 - smoothstep(lw, lw + soft, d);
+    core += c * amp;
+    hot += c * lit;
+    halo += exp(-d / hs) * amp;
+    trail += smoothstep(-lw, lw, b * pitch) * exp(-max(b, 0.0) * 1.15) * (lit + 0.3 * lvl * run);
+  }
+  float dra = abs(abs(x) - hw);
+  float rail = (1.0 - smoothstep(lw * 0.8, lw * 0.8 + soft, dra)) + 0.5 * exp(-dra / hs);
+  float v = (rail * (0.14 + 0.45 * lvl + 0.25 * env) + core + 0.45 * halo + 0.9 * inside * trail)
+    * (0.3 + 0.7 * z) * (0.25 + 0.75 * edge) * win;
+  // the haze behind the ladder
+  float beam = exp(-x * x / (hw * hw * 1.7)) * win * (0.3 + 0.7 * ldN(vec2(id * 7.3 + 0.5, p.y * 1.3 + way * q13 * 0.2)))
+    * (0.03 + 0.28 * lvl + 0.12 * env) * (0.4 + 0.6 * edge);
+  vec3 ch = (v + beam) * ${BAND3} + vec3(0.3 * hot * win * edge);
   ${tail(C, '0.5 + p.y', '0.45 - abs(p.x) * 0.3')}
 }`;
 
@@ -5601,7 +5645,8 @@ shader_body {
         name: 'AtriHord - Strobe Ladders',
         preset: preset(C, {
           init: 'a.tr=0;a.c1=0;a.c2=0;a.c3=0;',
-          frame: 'a.tr = (a.tr + 0.02 + 0.03 * Math.min(1.5, a.energy) + 0.1 * a.ke) % 4096; a.q13 = a.tr; ' + f03Counts,
+          // the pace: slow in silence, with the loudness, a push on every kick
+          frame: 'a.tr = (a.tr + 0.006 + 0.04 * Math.min(1.5, a.energy) + 0.1 * a.ke) % 4096; a.q13 = a.tr; ' + f03Counts,
           warpSrc: AURORA_WARP, compSrc: g11LadderComp,
         }),
       },
@@ -5904,7 +5949,7 @@ shader_body {
     "Star Chart": '2026-12-21 22:25',
     "Star Gate": '2026-11-14 12:06',
     "Stomp Marks": '2026-12-24 13:31',
-    "Strobe Ladders": '2026-12-21 23:13',
+    "Strobe Ladders": '2026-12-24 15:15',
     "Tape Reels": '2026-12-13 12:17',
     "Tower Lights": '2026-12-13 12:17',
     "Tree Rings": '2026-12-13 12:17',
