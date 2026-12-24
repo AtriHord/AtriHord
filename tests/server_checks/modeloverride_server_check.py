@@ -78,11 +78,9 @@ def load(name):
 ns["CONFIG_FILE"] = os.path.join(tmp, "config.json")
 ns["USERS_FILE"] = os.path.join(tmp, "users.json")
 ns["INDEXER_CONFIG_FILE"] = os.path.join(tmp, "indexer_config.json")
-ns["USAGE_FILE"] = os.path.join(tmp, "pipeline_usage.json")
 ns["DOWNLOAD_VOLUME_FILE"] = os.path.join(tmp, "download_volume.json")
 ns["get_authenticated_user"] = lambda: {"username": "alice", "role": "admin"}
-for name in ("BASE_DIR", "CONFIG", "DEFAULT_CONFIG", "app", "_read_roots_unlocked", "_read_users_unlocked",
-             "_read_usage_unlocked"):
+for name in ("BASE_DIR", "CONFIG", "DEFAULT_CONFIG", "app", "_read_roots_unlocked", "_read_users_unlocked"):
     load(name)
 # Live upscaling is an optional module (modules/upscale), loaded the way the server does: `up` is its namespace, `ns` the
 # server's. No worker answers what it has here, so nothing is refused for that (upscale_module_check.py has those).

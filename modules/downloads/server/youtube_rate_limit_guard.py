@@ -1,6 +1,6 @@
 """
 Invoked by yt-dlp via --exec once per downloaded video, but only when
-server.py detected a playlist/channel URL (never for single videos).
+the downloads module detected a playlist/channel URL (never for single videos).
 
 Tracks recent YouTube video-download timestamps in a small local state
 file and, if more than `threshold_count` videos were downloaded within
@@ -15,7 +15,8 @@ import json
 import time
 import random
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+# AtriHord's folder: execute_download_task sets it for the yt-dlp that runs this.
+BASE_DIR = os.environ["ATRIHORD_DIR"]
 CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
 STATE_FILE = os.path.join(BASE_DIR, "youtube_download_events.json")
 

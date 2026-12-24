@@ -45,8 +45,8 @@
   // ---------------------------------------------------------------------------
   // Trash (js/next-trash.js) and Upload (js/next-upload.js) are destinations like the others; Libraries,
   // Trash and Upload are the admin's.
-  const PSEUDO = ['timeline', 'explore', 'map', 'recent', 'shares', 'libraries', 'trash', 'upload', 'downloads', 'settings'];
-  const ADMIN_PSEUDO = ['libraries', 'trash', 'upload', 'downloads', 'settings'];
+  const PSEUDO = ['timeline', 'explore', 'map', 'recent', 'shares', 'libraries', 'trash', 'upload', 'settings'];
+  const ADMIN_PSEUDO = ['libraries', 'trash', 'upload', 'settings'];
   for (const [name, view] of Object.entries(PAGE_DESTINATIONS)) {
     PSEUDO.push(name);
     if (view.admin) ADMIN_PSEUDO.push(name);
@@ -153,7 +153,6 @@
     if (dest === 'map' && window.NextMap) window.NextMap.open();
     if (dest === 'trash' && window.NextTrash) window.NextTrash.open();
     if (dest === 'upload' && window.NextUpload) window.NextUpload.open();
-    if (dest === 'downloads' && window.NextDownloads) window.NextDownloads.open();
     openRegistered(dest);
     if (dest === 'settings') { settingsPage = window.NextSettings.resolve(settingsPage); window.NextSettings.open(settingsPage); }
     const state = { mediaPath: currentMediaPath, mediaRoot: currentMediaRoot, nextDest: dest, settingsPage };
@@ -543,7 +542,6 @@
     if (pseudo === 'map' && window.NextMap) window.NextMap.open();
     if (pseudo === 'trash' && window.NextTrash) window.NextTrash.open();
     if (pseudo === 'upload' && window.NextUpload) window.NextUpload.open();
-    if (pseudo === 'downloads' && window.NextDownloads) window.NextDownloads.open();
     openRegistered(pseudo);
   });
 
@@ -571,7 +569,6 @@
         syncNav();
       } else if (admin && pseudo === 'trash' && window.NextTrash) window.NextTrash.open();
       else if (admin && pseudo === 'upload' && window.NextUpload) window.NextUpload.open();
-      else if (admin && pseudo === 'downloads' && window.NextDownloads) window.NextDownloads.open();
       else if (admin && pseudo === 'settings') window.NextSettings.open(settingsPage);
       else openRegistered(pseudo);
     });
@@ -674,7 +671,6 @@
   $('navLibraries').addEventListener('click', () => goPseudo('libraries'));
   $('navTrash').addEventListener('click', () => goPseudo('trash'));
   $('navUpload').addEventListener('click', () => goPseudo('upload'));
-  $('navDownloads').addEventListener('click', () => goPseudo('downloads'));
   for (const name of Object.keys(PAGE_DESTINATIONS)) {
     const row = document.querySelector(`#nxNav [data-nav="${name}"]`);
     if (row) row.addEventListener('click', () => goPseudo(name));

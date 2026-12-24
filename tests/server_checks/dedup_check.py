@@ -34,7 +34,10 @@ def check(label, cond, detail=""):
     print(("PASS " if cond else "FAIL ") + label + (f"  ({detail})" if detail and not cond else ""), flush=True)
 
 
-tree = ast.parse(open(SERVER, encoding="utf-8").read())
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
+
+tree = module_part.with_module(SERVER, "downloads")
 defs = {}
 ns = {"__name__": "harness", "__file__": os.path.join(BASE, "server.py")}
 for node in tree.body:

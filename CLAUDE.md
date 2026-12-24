@@ -1,8 +1,9 @@
 # Architecture map
 
 `server.py` is one Flask process (systemd unit `atrihord`, `Restart=always`,
-`ExecStart=venv/bin/python -u server.py`) that runs the download pipelines,
-the gallery, the music site and their background workers. The
+`ExecStart=venv/bin/python -u server.py`) that runs the gallery, the music
+site and their background workers, and loads the optional modules (the
+download pipelines among them). The
 other top-level modules are imported by it; `tests/server_checks/` holds the
 harnesses (`run_all.sh <stage dir>` on the media VM).
 
@@ -14,7 +15,8 @@ restart** instead - `graceful_restart.py`, wired up in `server.py` next to
 `handle_shutdown_signal`:
 
 1. The download pipelines (`worker_loop`, `worker_fallback`), the live
-   upscale worker and the 3D dispatcher call `RESTART.hold_while_draining()`
+   upscale worker and the 3D dispatcher - all in modules now, which get it
+   as `core.hold_while_draining` - call `RESTART.hold_while_draining()`
    before each job: nothing new starts; queued tasks stay Queued in
    `tasks.json` and resume after the restart. New downloads can still be
    queued.
@@ -22,7 +24,8 @@ restart** instead - `graceful_restart.py`, wired up in `server.py` next to
    one asleep on a rate limit: it is interrupted, and after the restart waits
    out the rest and goes on from gallery-dl's cursor), working live upscales, one-shot background threads
    (`RESTART_WAITS_FOR_THREADS`), a 3D dispatcher step, the genre map build,
-   a tool update, write requests in flight.
+   a tool update, write requests in flight. A module adds its own with
+   `core.restart_probe`, `core.on_restart_exit` and `core.on_shutdown`.
 3. Then (or at the deadline, or at once with `force`) it flushes share stats,
    the upscale index and the 3D queue, and sends itself SIGTERM: the normal
    shutdown handler requeues anything still running and exits; systemd
@@ -73,7 +76,11 @@ page can be a site: `"hosts": {"watch": "watch.html"}` in `module.json` makes it
 setting `watch_site.addresses` (default `watch.*`, may be emptied and stays empty) and gives it the short path
 `/watch` (`Host.front_page`, `Host.short_page`). Core pages keep a module's piece in
 `<!--module:watch-->...<!--/module:watch-->` and mark links between sites with `data-site`. `MEDIA_AUTH_URL` may
-list one sign-in site per domain. `chromaprint.py` is shared by `song_merge.py` and the watch module. A page left in
+list one sign-in site per domain. `chromaprint.py` is shared by `song_merge.py` and the watch module. Downloads are
+`modules/downloads/` (the pipelines, the queue in `tasks.json`, the tool updater, the Downloads view; check
+`downloads_check.py`, also `tool_updater_check.py`). What happens once files have arrived stays in core:
+`library_intake` in `server.py`, which announces `download.finished`. The module provides `downloads.queue`,
+`downloads.tasks` and `downloads.busy` to other modules and saves nothing until its queue file has loaded. A page left in
 `web_files/` hides a module's page of the same name (a warning says so): delete the old one on the host. What `server.py` asks of a module goes
 through `module_running(id)`, `module_feature(name)` (what a module gave with `core.provide`, or None) and
 `modules_emit(event, ...)`; every background thread of `server.py` is started in one block after

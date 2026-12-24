@@ -4808,7 +4808,7 @@
     } else {
       actions.push(el('button', { type: 'button', class: 'ah-btn', onclick: (e) => addToPlaylistMenu(e.currentTarget, list) },
         icon('plus'), 'Add to playlist'));
-      if (pl.source === 'youtube' && LIB.canSync) {
+      if (pl.source === 'youtube' && LIB.canSync && window.AtriDownloads) {       // set by modules/downloads
         const syncing = SYNC.get(pl.id) && ['Queued', 'Running'].includes(SYNC.get(pl.id).status);
         actions.push(el('button', { type: 'button', class: 'ah-btn', disabled: syncing,
           title: pl.url ? `Download what is new in ${pl.url}` : 'Download what is new - you will be asked for the link once',

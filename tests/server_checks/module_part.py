@@ -108,6 +108,27 @@ def load_beside(server_py, mid, ns, load_name, base_dir, **fakes):
                 readers=of_server("SETTINGS_READERS"), checks=of_server("SETTINGS_CHECKS"))
 
 
+def with_module(server_py, mid):
+    """The AST of server.py followed by that of the module's server/__init__.py, for a harness that takes single
+    functions out of the source text and runs them on fakes: a section that moved into a module is found where it was.
+    Of a name both have, only the server's is in it. What the module's register() fills in (paths, queues) is None or
+    empty there: the harness puts its own in its place."""
+    import ast
+    with open(server_py, encoding="utf-8") as fh:
+        tree = ast.parse(fh.read(), server_py)
+    path = os.path.join(source(server_py, mid), "server", "__init__.py")
+    with open(path, encoding="utf-8") as fh:
+        moved = ast.parse(fh.read(), path)
+
+    def names(node):
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            return {node.name}
+        return {t.id for t in getattr(node, "targets", []) if isinstance(t, ast.Name)}
+    known = set().union(*(names(node) for node in tree.body))
+    tree.body += [node for node in moved.body if not names(node) & known]
+    return tree
+
+
 def submodule(server_py, mid, name):
     """One file of the server part on its own (modules/<mid>/server/<name>.py), for a harness that needs no Flask."""
     import importlib.util

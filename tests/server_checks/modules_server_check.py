@@ -41,7 +41,7 @@ def cut(start, end):
 
 ENDPOINTS = cut("# Optional modules (MODULE_SYSTEM_PLAN.md", "# -------------------------------------------------------------------\n# Settings (web_files")
 HOST = cut("# ===== server parts of the optional modules", "# ===== background threads ====")
-ASK = cut("def module_running(mid):", "pipeline_stats = {")
+ASK = cut("def module_running(mid):", "system_stats_lock = ")
 
 # What server.py hands to modules: the keys of the exports dict where MODULES is made, and the name each stands for.
 EXPORTS = {}
@@ -379,10 +379,12 @@ try:
     check("a changed GPU setting and a changed favourite are announced", 'modules_emit("gpu.changed")' in cut("def _gpu_changed():", "GPU = gpu_control")
           and "_favorite_listeners.append(_announce_favorite)" in SRC
           and 'modules_emit("favorite.changed", username, root_id, rel_path, on, stamp)' in SRC)
+    check("new downloads are announced once the library has them", cut("def library_intake(", "\n\n\n").rstrip().endswith(
+        'modules_emit("download.finished", category, new_paths)'))
     check("no background thread starts before the modules are loaded",
-          SRC.index("MODULES.load_all()") < SRC.index("\nstart_pipeline_workers()\n") < SRC.index("RESTART.announce_up()")
+          SRC.index("MODULES.load_all()") < SRC.index("\nthreading.Thread(target=stats_sampler_loop") < SRC.index("RESTART.announce_up()")
           and all(SRC.index("MODULES.load_all()") < SRC.index("\n%s\n" % line)
-                  for line in ("_song_covers.start()", "_video_trim.start()", "TOOL_UPDATER.start()"))
+                  for line in ("_song_covers.start()", "_video_trim.start()"))
           and not [n.lineno for n in ast.parse(SRC[:SRC.index("MODULES = module_host.Host(")]).body
                    if isinstance(n, ast.Expr) and ".start()" in (ast.get_source_segment(SRC, n) or "").split("\n")[-1]])
 

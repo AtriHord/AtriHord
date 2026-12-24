@@ -1,10 +1,10 @@
-"""Harness for tool_updater.py (auto-update of gallery-dl / yt-dlp).
+"""Harness for modules/downloads/server/tool_updater.py (auto-update of gallery-dl / yt-dlp).
 
 Fakes pip, PyPI and the process list; nothing is installed and nothing in the
 live app dir is touched (state goes to a temp dir).
-    python tests/server_checks/tool_updater_check.py <dir holding tool_updater.py>
+    python tests/server_checks/tool_updater_check.py <server.py, or its folder>
 Optional end-to-end with a real throwaway venv (network, ~1 min):
-    python tests/server_checks/tool_updater_check.py <dir> --e2e <venv python>
+    python tests/server_checks/tool_updater_check.py <server.py> --e2e <venv python>
 """
 import os
 import subprocess
@@ -15,8 +15,10 @@ import time
 import types
 
 src = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..", "..")
-sys.path.insert(0, os.path.abspath(src))
-import tool_updater as tu  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
+
+tu = module_part.submodule(os.path.join(src, "server.py") if os.path.isdir(src) else src, "downloads", "tool_updater")
 
 FAILS = []
 

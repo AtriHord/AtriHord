@@ -52,7 +52,8 @@ function in `web_files/js/media.js` lists what `view` can hold.
   `body[data-dest="<name>"]`, and hide `#foldersPane` the same way; the shell handles the row's click, Back and a reload.
 
 `admin: true` keeps guests out of the view's address; the row needs `data-admin-only` or a place in the admin group, and the
-routes check for themselves. A name can be registered once. Without the module its address opens the folder.
+routes check for themselves. A name can be registered once. Without the module a browse view's address opens
+the folder, a destination's the Timeline.
 
 ## What happens while something is missing on the host
 

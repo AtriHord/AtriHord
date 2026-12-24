@@ -1,4 +1,4 @@
-/* The Downloads destination of the media page (js/next-downloads.js). Tokens only, so dark and light both work. */
+/* The Downloads destination of the media page (downloads.js). Tokens only, so dark and light both work. */
 body.next-ui .nx-dl { display: none; padding: 24px 20px 56px; max-width: 1040px; position: relative; }
 body.next-ui[data-dest="downloads"] .nx-dl { display: block; }
 body.next-ui[data-dest="downloads"] #foldersPane { display: none; }
