@@ -7,8 +7,7 @@
   <title>Music</title>
   <!-- atrihord.css holds the design tokens and shared components of every page. -->
   <link rel="stylesheet" href="/css/atrihord.css">
-  <link rel="stylesheet" href="/css/music.css?v=20261204p">
-  <!-- Optional modules add their styles here (server.py module_page_html; watch together's party.css). -->
+  <!-- This page's own styles and those of other modules (module.json "pages"; server.py module_page_html). -->
   <!--modules:head-->
 </head>
 <body class="ah music-app">
@@ -34,7 +33,7 @@
     </form>
     <div class="mu-top-end">
       <a class="mu-top-link" id="muSpatialLink" hidden href="/app/atribridge.exe" title="Windows app: plays the music through Windows Spatial Sound, including height speakers" download>Spatial app</a>
-      <a class="mu-top-link" href="/media.html" title="The media library">Library ↗</a>
+      <a class="mu-top-link" href="/media.html" data-site="main" title="The media library">Library ↗</a>
       <div data-ah-user data-logout="/logout"></div>
     </div>
   </header>
@@ -162,13 +161,13 @@
   </dialog>
 
   <script src="/js/player-video.js"></script>
-  <script src="/js/listen_time.js"></script>
-  <!-- Scripts of optional modules that music.js looks for when it starts. Live upscaling of the cover
-       (modules/upscale); watch together (modules/party): the client core, the invite link's QR code and the shared
-       room panel. -->
+  <!-- listen_time.js, and the scripts of other modules that music.js looks for when it starts. Live upscaling of the
+       cover (modules/upscale); watch together (modules/party): the client core, the invite link's QR code and the
+       shared room panel. -->
   <!--modules:before-->
   <script src="/js/modules.js?v=1"></script>
-  <script src="/js/music.js?v=20261224c"></script>
+  <!-- music.js -->
+  <!--modules:after-->
   <script src="/js/atrihord-user.js" defer></script>
 </body>
 </html>

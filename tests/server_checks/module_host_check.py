@@ -530,6 +530,28 @@ def register(core):
     for mid in ("aslots", "bslots"):
         shutil.rmtree(web(mid))
 
+    # ---- the page a shared link opens -----------------------------------------------------------------------------------
+    for mid in ("discs", "tapes"):
+        m = write_module(mid, server={"__init__.py": "def register(core):\n    pass\n" if mid == "discs" else "def register(core):\n    raise ValueError('no')\n"})
+        m.update(files=m["files"] + ["link.html"], share_pages={mid: "link.html"})
+        open(os.path.join(src, mid, "link.html"), "w").write(mid)
+        json.dump(m, open(os.path.join(src, mid, "module.json"), "w"))
+        mm.install_local(mid)
+    h = restart()
+    page = h.share_page("discs")
+    check(page and open(page).read() == "discs", "share_page: the file of the running module's page for that kind of link")
+    check([h.share_page(v) for v in ("tapes", "other", "", None)] == [None] * 4,
+          "... none for a module that did not load, an unknown kind, or a link without one")
+    mm.remove("discs")
+    check(restart().share_page("discs") is None, "... and none once the module is gone")
+    mm.remove("tapes")
+
+    # ---- a setting's section goes behind the first section that is there ------------------------------------------------
+    book = module_host.Settings([{"id": i, "title": i, "fields": []} for i in ("a", "b", "c")], {}, {}, {}, [])
+    for new, after in (("x", ("gone", "a")), ("y", ("b", "a")), ("z", ("gone", "too")), ("last", ("c",))):
+        book._place(book.schema, [{"id": new, "title": new, "fields": []}], after, "id")
+    check([s["id"] for s in book.schema] == ["a", "x", "b", "y", "c", "last", "z"], "after may name several sections: the first one there counts")
+
     # ---- sites: a page on hosts of its own, a short path, pieces and links in core pages ----------------------------------
     def site_module(mid, name=None, after=None):
         name = name or mid

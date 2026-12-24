@@ -1,5 +1,5 @@
 """Time listened per account and song (music_listened.py): the
-store itself, and /api/music/listened out of a STAGED server.py's AST with a
+store itself, and /api/music/listened out of the music module on a STAGED server.py's AST with a
 fake catalogue. Nothing of the real library or the real store is touched.
 
   venv/bin/python listened_check.py <staged server.py>
@@ -22,10 +22,14 @@ tmp = tempfile.mkdtemp(prefix="listened_check_")
 atexit.register(shutil.rmtree, tmp, True)
 os.environ["MEDIA_AI_DIR"] = os.path.join(tmp, "ai")
 os.makedirs(os.environ["MEDIA_AI_DIR"])
-import music_library as ml  # noqa: E402
-import music_listened as mlt  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 
-assert os.path.dirname(os.path.abspath(mlt.__file__)) == STAGE, mlt.__file__
+ns = module_part.Names(SERVER, BASE)         # the music module on the staged server.py's names
+ns["BASE_DIR"] = tmp
+ns.use_module("music", tmp)
+load, resolve = ns.load, ns.resolve
+ml, mlt = ns.file("music_library"), ns.file("music_listened")
 ok = True
 
 
@@ -77,41 +81,6 @@ again = mlt.Listened(st.path)
 check("read back from disk", again.summary("alice") == s)
 
 # ---- the server -----------------------------------------------------------------
-tree = ast.parse(open(SERVER, encoding="utf-8").read())
-defs = {}
-ns = {"__name__": "harness", "__file__": os.path.join(BASE, "server.py")}
-for node in tree.body:
-    if isinstance(node, (ast.Import, ast.ImportFrom)):
-        try:
-            exec(compile(ast.Module(body=[node], type_ignores=[]), SERVER, "exec"), ns)
-        except Exception:
-            pass
-    elif isinstance(node, (ast.FunctionDef, ast.ClassDef)):
-        defs[node.name] = node
-    elif isinstance(node, ast.Assign):
-        for t in node.targets:
-            if isinstance(t, ast.Name):
-                defs.setdefault(t.id, node)
-
-
-def resolve(thunk):
-    for _ in range(300):
-        try:
-            return thunk()
-        except NameError as exc:
-            missing = getattr(exc, "name", None) or str(exc).split("'")[1]
-            if missing in ns or missing not in defs:
-                raise
-            load(missing)
-    raise RuntimeError("names did not resolve")
-
-
-def load(name):
-    code = compile(ast.Module(body=[defs[name]], type_ignores=[]), SERVER, "exec")
-    resolve(lambda: exec(code, ns))
-
-
-check("the server imports music_listened from its own directory", ns.get("music_listened") is mlt)
 for name in ("app", "DEFAULT_ROOT_ID", "MUSIC_REF_RE", "MUSIC_LISTENED_MAX_ITEMS", "_music_lock", "_music_stores",
              "_music_file_songs"):
     load(name)

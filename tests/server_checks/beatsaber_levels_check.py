@@ -3,7 +3,7 @@ a stub resolver and short synthetic tracks, the real generator run as a child pr
 failures and access rules. Nothing outside the temp directory is touched.
 Needs ffmpeg/ffprobe on PATH plus librosa, numpy and soundfile; without them the checks are skipped.
 
-  python beatsaber_levels_check.py [server.py | dir containing beatsaber_levels.py]
+  python beatsaber_levels_check.py [server.py | the folder it is in]
 """
 import ast
 import io
@@ -19,13 +19,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(HERE))
 SRC = os.path.dirname(os.path.abspath(SRC)) if os.path.isfile(SRC) else SRC   # run_all.sh passes the staged server.py
 sys.path.insert(0, SRC)
+sys.path.insert(0, HERE)
+import module_part  # noqa: E402
 
 try:
     import numpy as np
     import soundfile
-    import beatsaber_gen as bg
-    import beatsaber_levels as bl
     from flask import Flask
+    music = module_part.files_of(os.path.join(SRC, "server.py"), "music")
+    bg, bl = music("beatsaber_gen"), music("beatsaber_levels")
 except ImportError as e:
     print("skip: %s" % e)
     sys.exit(0)
@@ -205,21 +207,16 @@ jobs.expire()
 check("expiry: old jobs and their pack zips are dropped", not jobs.jobs and not os.path.exists(pack_path),
       "%d jobs, pack exists %s" % (len(jobs.jobs), os.path.exists(pack_path)))
 
-# ---- wiring in the server ----------------------------------------------------------------------------
-server = os.path.join(SRC, "server.py")
-if os.path.exists(server):
-    src = open(server, encoding="utf-8").read()
-    tree = ast.parse(src)
-    check("server.py imports beatsaber_levels", any(isinstance(n, ast.Import) and any(a.name == "beatsaber_levels" for a in n.names)
-                                                    for n in ast.walk(tree)))
-    check("server.py registers the routes with the signed-in user and its own resolver",
-          "beatsaber_levels.register(app, get_authenticated_user, _beatsaber_resolve" in src)
-    fn = next((n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_beatsaber_resolve"), None)
-    body = ast.get_source_segment(src, fn) if fn else ""
-    check("the resolver only offers songs of roots the caller may see, from inside the root",
-          "roots_for_user(user)" in body and "commonpath" in body and "isfile" in body)
-else:
-    print("skip: server.py wiring (no server.py next to the module)")
+# ---- wiring in the module ----------------------------------------------------------------------------
+with open(os.path.join(module_part.source(os.path.join(SRC, "server.py"), "music"), "server", "__init__.py"), encoding="utf-8") as fh:
+    src = fh.read()
+tree = ast.parse(src)
+check("the module registers the routes with the signed-in user and its own resolver",
+      "beatsaber_levels.register(site, get_authenticated_user, _beatsaber_resolve" in src)
+fn = next((n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_beatsaber_resolve"), None)
+body = ast.get_source_segment(src, fn) if fn else ""
+check("the resolver only offers songs of roots the caller may see, from inside the root",
+      "roots_for_user(user)" in body and "commonpath" in body and "isfile" in body)
 
 shutil.rmtree(tmp, ignore_errors=True)
 print("ALL PASS" if ok else "SOME FAILED")

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The real music page with "Listen together" on a local server: the real party module (modules/party),
-a made-up music library over generated audio files. Needs Flask, ffmpeg and ffprobe.
+the page of the music module (modules/music), a made-up music library over generated audio files. Needs Flask, ffmpeg and ffprobe.
 
     python tests/ui/music_party_preview_server.py [port] [state dir]     # default 8796, a temp dir
 
@@ -20,6 +20,7 @@ import tempfile
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 sys.path.insert(0, ROOT)
 from flask import Flask, Response, jsonify, redirect, request, send_file, send_from_directory  # noqa: E402
+import module_pages  # noqa: E402
 import party_module  # noqa: E402
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8796
@@ -92,7 +93,6 @@ exports = {"__name__": "server_helpers", "app": app, "os": os, "jsonify": jsonif
       "probe_media_details": probe_media_details, "_is_hidden_or_partial": lambda n: n.startswith("."),
       "playable_media_path": lambda p: (p, None),
       "login_redirect_for": lambda url: ("sign in first", 401),
-      "_music_cover_response": lambda root_id, rel, size: ("no picture", 404),
       # Video and picture parts of the module; the library here has songs only.
       "turn_of": lambda root_id, rel: (0, 0, None), "get_file_thumbnail": lambda *a: None,
       "_tracks_list_response": lambda *a: ("404", 404), "_tracks_sub_response": lambda *a: ("404", 404),
@@ -100,7 +100,9 @@ exports = {"__name__": "server_helpers", "app": app, "os": os, "jsonify": jsonif
 wanted = {"send_media_file", "reject_cross_site_writes", "add_security_headers"}
 exec(compile(ast.Module(body=[n for n in ast.parse(SRC).body if isinstance(n, ast.FunctionDef) and n.name in wanted],
                         type_ignores=[]), SERVER, "exec"), exports)
-host, _ = party_module.load(app, STATE, exports, restart=Restart())
+# modules/music is put in place for its page and scripts; its server part is not loaded, /api/music/* is answered below.
+host, _ = party_module.load(app, STATE, exports, restart=Restart(), stubbed=("music",))
+host.provided["music.cover_response"] = lambda root_id, rel, size: ("no picture", 404)
 
 
 @app.route("/api/music/library")
@@ -142,12 +144,20 @@ def radio():
     return jsonify({"error": "Not found"}), 404
 
 
-@app.route("/js/modules/party/<name>")
-def party_files(name):
-    path = party_module.installed_file(name)
+@app.route("/js/modules/<any(party, music):mid>/<path:name>")
+def module_files(mid, name):
+    path = party_module.module_file(mid, name)
     if not path:
         return "404 Not Found", 404
-    resp = send_from_directory(os.path.dirname(path), name)
+    resp = send_file(path, mimetype=module_pages.content_type(path))
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.route("/music")
+@app.route("/music.html")
+def music_page():
+    resp = Response(party_module.page_html(host, host.root_pages()["music.html"]), mimetype="text/html")
     resp.headers["Cache-Control"] = "no-store"
     return resp
 

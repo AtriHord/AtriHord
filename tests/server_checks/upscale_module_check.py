@@ -195,7 +195,8 @@ MANIFEST = json.load(open(os.path.join(module_part.source(SERVER, "upscale"), "m
 check("module.json: a default install, with what it needs of the GPU worker", MANIFEST.get("install_default") is True
       and MANIFEST.get("worker") == ["upscale"] and MANIFEST.get("worker_extra") == ["ultrasharp"], MANIFEST)
 ids = [s["id"] for s in ns["SETTINGS_SCHEMA"]]
-check("its section is behind the song covers", "live_upscale" in ids and ids.index("live_upscale") == ids.index("song_covers") + 1, ids)
+check("its section is behind the trimmed videos' (behind the song covers with the music module: settings_server_check)",
+      "live_upscale" in ids and ids.index("live_upscale") == ids.index("video_trim") + 1, ids)
 
 # ---- the nine routes: signed out, a guest, an admin
 PIC = {"root": "downloads", "path": "shared/one.png", "need_w": 600, "need_h": 400}
@@ -230,7 +231,13 @@ check("an unknown link is 404", web("GET", "/api/public/share/nope/upscale/confi
 
 
 # ---- the pages
+MUSIC_PAGES = {"music.html": "js/modules/music/music.js", "music_share.html": "js/modules/music/music_share.js"}
+
+
 def web_file(name):
+    if name in MUSIC_PAGES:
+        page = open(os.path.join(module_part.source(SERVER, "music"), name), encoding="utf-8").read()
+        return page.replace("<!--modules:after-->", '<script src="/%s"></script><!--modules:after-->' % MUSIC_PAGES[name])
     for root in (STAGE, os.environ.get("LIVE_DIR") or STAGE, BASE, REPO):
         path = os.path.join(root, "web_files", name)
         if os.path.isfile(path):
@@ -246,7 +253,7 @@ for page, public in (("media.html", False), ("music.html", False), ("public_shar
     check(f"{page} itself names no upscaling script", not UPSCALE_TAG.search(html))
     shown = host.page_html(page, html, public=public)
     at = shown.find("/js/modules/upscale/upscale.js")
-    own = shown.find("/" + {"media.html": "js/media.js", "music.html": "js/music.js"}.get(page, "js/" + page[:-5] + ".js"))
+    own = shown.find("/" + (MUSIC_PAGES.get(page) or "js/" + page[:-5] + ".js"))
     check("... with the module it is loaded before the page's own script", 0 < at < own, (at, own))
     check("... its settings part only where the settings are", ("settings-upscale.js" in shown) == (page == "media.html"))
     left = bare.page_html(page, html, public=public)

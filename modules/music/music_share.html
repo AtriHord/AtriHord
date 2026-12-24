@@ -8,12 +8,12 @@
   <title>Shared music</title>
   <!-- atrihord.css holds the design tokens and shared components of every page. -->
   <link rel="stylesheet" href="/api/public/assets/css/atrihord.css">
-  <!-- The music page's own stylesheet, through the public allowlist: a shared
+  <!-- The music page's own stylesheet (module.json "pages" and "public"): a shared
        link must look like the music it came from, not like a file listing.
        This page is that page with the library taken out - same grid, same
        hero, same rows, same player bar, same now-playing screen - so
        body.music-share only has to close the column the sidebar used to be. -->
-  <link rel="stylesheet" href="/api/public/assets/css/music.css">
+  <!--modules:head-->
 </head>
 <body class="ah music-app music-share">
   <header class="mu-top">
@@ -84,6 +84,7 @@
        music page and the file share page use, pointed at this link's token-gated routes. -->
   <!--modules:before-->
   <script src="/api/public/assets/js/modules.js"></script>
-  <script src="/api/public/assets/js/music_share.js"></script>
+  <!-- music_share.js -->
+  <!--modules:after-->
 </body>
 </html>

@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import module_part                             # noqa: E402
 tmp = tempfile.mkdtemp(prefix="dual_check_")
 atexit.register(shutil.rmtree, tmp, True)
-import music_library                          # noqa: E402
+import music_names                            # noqa: E402
 import youtube_music_extractor as extractor   # noqa: E402
 from flask import Flask, request              # noqa: E402
 
@@ -85,7 +85,7 @@ downloads = os.path.join(tmp, "web_files", "downloads")
 os.makedirs(downloads)
 app = Flask("dual_check")
 ns.update(app=app, require_admin=lambda f: f, DOWNLOADS_DIR=downloads,
-          music_store=extractor, music_library=music_library)
+          music_store=extractor, music_names=music_names)
 queued = []
 ns["queue_download"] = lambda url: (queued.append(url), ("t1", ns["classify_url"](url)))[1]
 ns["get_sso_user"] = lambda: {"username": "me"} if request.headers.get("X-Test-SSO") else None
@@ -150,11 +150,15 @@ kept_dir = os.path.join(downloads, "music_videos", "A")
 os.makedirs(kept_dir)
 open(os.path.join(kept_dir, "Both [both0000001].webm"), "w").write("v")
 open(os.path.join(kept_dir, "Only video [vidonly0005].webm"), "w").write("v")
-ns["music_catalog"] = lambda: ({"songs": [{"video_id": "catv0000003", "video": ["lib", "x [catv0000003].mp4"]},
-                                          {"video_id": "song0000002", "video": None}]}, False)
+catalogue = lambda: ({"songs": [{"video_id": "catv0000003", "video": ["lib", "x [catv0000003].mp4"]},
+                                {"video_id": "song0000002", "video": None}]}, False)
+ns["FEATURE"] = {"music.catalog": catalogue}.get
 done = resolve(lambda: ns["dual_complete_ids"]())
 check("done: a song AND a video - kept here, or one the catalogue matched",
       done == {"both0000001", "catv0000003"}, done)
+ns["FEATURE"] = lambda name: None
+done = ns["dual_complete_ids"]()
+check("without the music module: only what is kept here counts, the other is fetched again", done == {"both0000001"}, done)
 
 # ---- the extractor keeps the video ---------------------------------------------------------------
 

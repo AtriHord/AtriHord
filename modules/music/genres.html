@@ -7,11 +7,11 @@
   <!-- atrihord.css holds the design tokens and shared components of every page. -->
   <link rel="stylesheet" href="/css/atrihord.css">
   <link rel="stylesheet" href="/css/main.css">
-  <link rel="stylesheet" href="/css/genres.css">
+  <!--modules:head-->
 </head>
 <body class="genres-page">
   <div class="top-bar">
-    <a href="/media.html" class="nav-link">&larr; Media Library</a>
+    <a href="/media.html" data-site="main" class="nav-link">&larr; Media Library</a>
     <div data-ah-user data-logout="/logout"></div>
   </div>
 
@@ -57,7 +57,7 @@
     <a id="genresOpen" class="btn btn-quiet" href="/media.html">Open in library</a>
   </div>
 
-  <script src="/js/genres.js"></script>
+  <!--modules:after-->
   <script src="/js/atrihord-user.js" defer></script>
 </body>
 </html>

@@ -447,7 +447,7 @@ class World:
                 for name in os.listdir(have) if os.path.isdir(have) else ():
                     if os.path.isfile(os.path.join(have, name)):
                         shutil.copyfile(os.path.join(have, name), os.path.join(self.web, sub, name))
-        for name in ("index.html", "music.html", "media.html"):
+        for name in ("index.html", "media.html"):
             with open(os.path.join(self.web, name), "w", encoding="utf-8") as fh:
                 fh.write(name.upper())
         if MODE == "server.py":
@@ -1315,12 +1315,13 @@ def page_checks(w, there=True):
     check("... however it is written", upper.get_data(as_text=True) == html, upper.get_data()[:80])
     check("no other host has it as its front page", [get("/", host="http://" + h).get_data()[:10] for h in
           ("media.example.test", "watchtower.example.test", "my.watch.example.test", "music.example.test")]
-          == [b"INDEX.HTML"] * 3 + [b"MUSIC.HTML"], [get("/", host="http://" + h).get_data()[:10] for h in ("media.example.test", "watchtower.example.test")])
+          == [b"INDEX.HTML"] * 4, [get("/", host="http://" + h).get_data()[:10] for h in ("media.example.test", "watchtower.example.test")])
     check("a guest may open it, on both", get("/watch.html", "gus").get_data(as_text=True) == html
           and get("/", "gus", WATCH_HOST).get_data(as_text=True) == html)
     check("signed out: to the sign-in", [get(p, None, h).headers.get("Location") for p, h in
           (("/watch.html", None), ("/", WATCH_HOST))] == ["https://login.example.test/"] * 2)
-    check("the other pages are the same on the watch host", get("/music.html", host=WATCH_HOST).get_data() == b"MUSIC.HTML")
+    check("the other pages are the same on the watch host", (get("/media.html", host=WATCH_HOST).status_code, get("/media.html", host=WATCH_HOST).get_data())
+          == (200, get("/media.html").get_data()), get("/media.html", host=WATCH_HOST).get_data()[:80])
     files = re.findall(r'(?:src|href)="(/(?:js|css)/[^"]+)"', html)
     missing = [f for f in files if get(f).status_code != 200]
     check("every script and style it names is there", len(files) >= 8 and not missing, missing or files)
@@ -1380,7 +1381,7 @@ def address_checks(w):
     check("... its front page is the watch page", is_watch(films) and is_watch("https://films.other.test:443"))
     check("... watch.* still is too", is_watch(WATCH_HOST) and is_watch("http://watch.anything.test"))
     check("... every other host is as before", not is_watch(main) and not is_watch("https://films.other.test:8443")
-          and not is_watch("https://x.films.other.test") and front("http://music.example.test").get_data() == b"MUSIC.HTML")
+          and not is_watch("https://x.films.other.test") and front("http://music.example.test").get_data() == b"INDEX.HTML")
     check("... /watch stays, everywhere", all(is_watch(h, "/watch") for h in (main, films, other, WATCH_HOST)))
     check("the library links to it in full", media_link(w, "media.example.test") == ("https://films.other.test/", True), media_link(w, "media.example.test"))
     check("... but not for somebody on a host the server does not know", media_link(w, "media.lan:8000") == ("/watch", False), media_link(w, "media.lan:8000"))

@@ -40,7 +40,7 @@ from datetime import date, timedelta
 from flask import jsonify, request
 
 import module_host
-import music_library
+import music_names
 import youtube_music_extractor as music_store
 
 from . import tool_updater
@@ -48,12 +48,13 @@ from .settings import PIPES_FIELD, pause_fields
 
 # What this file uses of server.py (the exports where MODULES is made).
 NAMES = ("ALL_CATEGORIES", "BASE_DIR", "CONFIG", "DEFAULT_ROOT_ID", "DOWNLOADS_DIR", "SHUTTING_DOWN", "get_sso_user",
-         "library_intake", "music_catalog", "music_sources", "music_sync_url", "require_admin", "sanitize_folder_name")
+         "library_intake", "require_admin", "sanitize_folder_name")
 require_admin = module_host.late_decorator(globals(), "require_admin")
 routes = module_host.Routes()
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOLD = None                     # core.hold_while_draining; these are set by register()
+FEATURE = None                  # core.get: what other modules offer
 USAGE_FILE = None
 TASKS_STATE_FILE = None
 TOOL_SUCCESS_FILE = None
@@ -386,10 +387,12 @@ def dual_complete_ids():
     kept = os.path.join(DOWNLOADS_DIR, music_store.MUSIC_VIDEOS_NAME)
     for _dirpath, _dirs, files in os.walk(kept):
         for name in files:
-            m = music_library.NAME_ID_RE.search(os.path.splitext(name)[0])
-            if m and music_library.is_video(name):
+            m = music_names.NAME_ID_RE.search(os.path.splitext(name)[0])
+            if m and music_names.is_video(name):
                 videos.add(m.group(1))
-    catalog, _building = music_catalog()
+    # Without the music module only the videos kept here are known: one that lies elsewhere is fetched again.
+    build = FEATURE("music.catalog")
+    catalog, _building = build() if build is not None else (None, False)
     for s in (catalog or {}).get("songs", []):
         if s.get("video") and s.get("video_id"):
             videos.add(s["video_id"])
@@ -1908,15 +1911,16 @@ def record_music_source(url, tracks):
     YouTube Music holds the songs - what the page orders the playlist by and
     what its Sync button downloads again."""
     folder = playlist_dir_for(tracks[0]) if tracks else None
-    if not folder:
+    sources = FEATURE("music.sources")
+    if not folder or sources is None:
         return
     rel = os.path.relpath(folder, DOWNLOADS_DIR).replace(os.sep, "/")
-    m = music_library.LIST_ID_RE.search(url or "")
+    m = music_names.LIST_ID_RE.search(url or "")
     try:
-        music_sources().put(f"{DEFAULT_ROOT_ID}:{rel}", url=music_sync_url(url) or url,
-                            list_id=m.group(1) if m else None, title=tracks[0].get("album"),
-                            owner=tracks[0].get("folder_owner"),
-                            tracks=[t["id"] for t in tracks if t.get("id")], synced_at=time.time())
+        sources().put(f"{DEFAULT_ROOT_ID}:{rel}", url=music_names.sync_url(url) or url,
+                      list_id=m.group(1) if m else None, title=tracks[0].get("album"),
+                      owner=tracks[0].get("folder_owner"),
+                      tracks=[t["id"] for t in tracks if t.get("id")], synced_at=time.time())
     except OSError as exc:
         print(f"[Warning] music: the source of {rel} was not recorded: {exc}", flush=True)
 
@@ -1930,7 +1934,10 @@ def music_sync():
     downloaded before its source was recorded needs its link once ("url");
     it is kept from then on."""
     data = request.get_json(silent=True) or {}
-    catalog, _building = music_catalog()
+    build, sources = FEATURE("music.catalog"), FEATURE("music.sources")
+    if build is None or sources is None:
+        return jsonify({"error": "the music page is not installed"}), 404
+    catalog, _building = build()
     if catalog is None:
         return jsonify({"error": "the library is still being read - try again in a minute"}), 409
     pl = next((p for p in catalog["playlists"] if p["id"] == data.get("playlist")), None)
@@ -1938,14 +1945,14 @@ def music_sync():
         return jsonify({"error": "no such downloaded playlist"}), 404
     key = f"{pl['root']}:{pl['folder']}"
     given = (data.get("url") or "").strip()
-    url = music_sync_url(given) if given else (music_sources().get(key) or {}).get("url")
+    url = music_names.sync_url(given) if given else (sources().get(key) or {}).get("url")
     if given and not url:
         return jsonify({"error": "that is not a YouTube Music playlist or album link"}), 400
     if not url:
         return jsonify({"need_url": True,
                         "error": "this playlist was downloaded before its link was kept - paste it once"}), 400
     if given:
-        music_sources().put(key, url=url, claimed_at=time.time())
+        sources().put(key, url=url, claimed_at=time.time())
     try:
         task_id, _category = queue_download(url)
     except ValueError as exc:
@@ -2099,9 +2106,10 @@ def check_pauses(new):
 
 
 def register(core):
-    global HOLD, USAGE_FILE, TASKS_STATE_FILE, TOOL_SUCCESS_FILE, TOOL_UPDATER, _tool_success
+    global FEATURE, HOLD, USAGE_FILE, TASKS_STATE_FILE, TOOL_SUCCESS_FILE, TOOL_UPDATER, _tool_success
     core.bind(globals(), NAMES)
     HOLD = core.hold_while_draining
+    FEATURE = core.get
     USAGE_FILE = os.path.join(BASE_DIR, "pipeline_usage.json")
     TASKS_STATE_FILE = os.path.join(BASE_DIR, "tasks.json")
     TOOL_SUCCESS_FILE = os.path.join(BASE_DIR, "tool_success.json")

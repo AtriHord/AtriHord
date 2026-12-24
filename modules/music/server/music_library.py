@@ -52,21 +52,12 @@ import subprocess
 import threading
 import time
 
-AUDIO_EXTS = (".opus", ".m4a", ".mka", ".mp3", ".ogg", ".oga", ".flac", ".wav", ".aac", ".weba")
-VIDEO_EXTS = (".mp4", ".webm", ".mkv", ".mov", ".m4v", ".avi")
+from music_names import AUDIO_EXTS, LIST_ID_RE, NAME_ID_RE, VIDEO_EXTS, is_audio, is_video, playlist_url_ok  # noqa: F401
+
 PROBE_VERSION = 2          # 2: a Matroska cover can be a plain mjpeg stream
 MUSIC_DIR = "youtube_music"
-NAME_ID_RE = re.compile(r"\s*\[([A-Za-z0-9_-]{11})\]")
 URL_ID_RE = re.compile(r"(?:[?&]v=|youtu\.be/)([A-Za-z0-9_-]{11})")
 TOPIC_RE = re.compile(r"\s*-\s*Topic$", re.I)
-
-
-def is_audio(name):
-    return name.lower().endswith(AUDIO_EXTS)
-
-
-def is_video(name):
-    return name.lower().endswith(VIDEO_EXTS)
 
 
 # ---- the music video of a song ---------------------------------------------
@@ -302,15 +293,6 @@ class TagCache:
 
 
 # ---- where a playlist came from ---------------------------------------------
-
-LIST_ID_RE = re.compile(r"[?&]list=([A-Za-z0-9_-]+)")
-
-
-def playlist_url_ok(url):
-    """A YouTube (Music) playlist or album link: what a sync can download."""
-    url = (url or "").strip()
-    return bool(re.match(r"^https://(music\.|www\.|m\.)?youtube\.com/", url)) and bool(LIST_ID_RE.search(url))
-
 
 class SourceRegistry:
     """Which YouTube Music playlist each playlist folder was downloaded from,

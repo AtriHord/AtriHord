@@ -38,7 +38,7 @@ import module_host
 from .settings import DEFAULTS, FIELDS, UPSCALE_PHOTO_MODELS
 
 # What this file uses of server.py (the exports where MODULES is made).
-NAMES = ("BASE_DIR", "CONFIG", "DEFAULT_ROOT_ID", "DOWNLOADS_DIR", "GPU", "_music", "_music_lock", "cache_location",
+NAMES = ("BASE_DIR", "CONFIG", "DEFAULT_ROOT_ID", "DOWNLOADS_DIR", "GPU", "cache_location",
          "classify_media_type", "find_share", "get_authenticated_user", "get_embedded_cover", "is_admin",
          "media_dimensions_map", "named_folder_rules", "path_allowed_by_share", "require_admin", "resolve_media_path",
          "root_visible_to", "share_root_of", "vision_worker_address", "worker_call")
@@ -46,6 +46,7 @@ require_admin = module_host.late_decorator(globals(), "require_admin")
 routes = module_host.Routes()
 
 HOLD = None                     # core.hold_while_draining; set by register()
+FEATURE = None                  # core.get: what other modules offer; set by register()
 
 
 # -------------------------------------------------------------------
@@ -542,8 +543,8 @@ def _song_names(root_id, rel_path):
     played from a playlist is in its channel's folder too. Only the name
     asked for while there is no catalogue, or for a file that is not a song
     there. Never starts a catalogue build."""
-    with _music_lock:
-        catalog = _music["catalog"]
+    now = FEATURE("music.catalog_now")          # None without the music module
+    catalog = now() if now is not None else None
     if catalog is None:
         return {(root_id, rel_path)}
     built_from, names = _soft_names["pair"]
@@ -1619,15 +1620,16 @@ def upscale_start():
 
 
 def register(core):
-    global HOLD, UPSCALE_MODEL_STORE, UPSCALE_COVER_STORE, SOFT_EDGE_STORE
+    global FEATURE, HOLD, UPSCALE_MODEL_STORE, UPSCALE_COVER_STORE, SOFT_EDGE_STORE
     core.bind(globals(), NAMES)
     HOLD = core.hold_while_draining
+    FEATURE = core.get
     UPSCALE_MODEL_STORE = os.path.join(core.base_dir, "upscale_models.json")
     UPSCALE_COVER_STORE = os.path.join(core.base_dir, "upscale_covers.json")
     SOFT_EDGE_STORE = os.path.join(core.base_dir, "upscale_cover_edges.json")
     routes.attach(core.blueprint())
     core.settings({"id": "live_upscale", "title": "Live upscaling"}, FIELDS, defaults={"live_upscale": DEFAULTS},
-                  after="song_covers")
+                  after=("song_covers", "video_trim"))
     core.provide("upscale.busy", artwork_busy)
     core.provide("upscale.artwork", upscale_artwork)
     core.provide("upscale.lacks", artwork_lacks)

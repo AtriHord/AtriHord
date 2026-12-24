@@ -98,8 +98,8 @@ for name in ("BASE_DIR", "CONFIG", "DEFAULT_CONFIG", "app", "_read_roots_unlocke
 up = module_part.load_beside(SERVER, "upscale", ns, load, tmp,
                              worker_call=lambda path, timeout=3: {"state": "unavailable", "error": ""}).names
 # The music catalogue the soft-cover rule reads a song's other names from, and the roots it names folders by.
-up["_music_lock"] = threading.Lock()
-up["_music"] = {"catalog": None}
+music = {"catalog": None}
+up["FEATURE"] = {"music.catalog_now": lambda: music["catalog"]}.get
 ns["get_all_roots"] = lambda: [{"id": "downloads", "name": "Downloads", "path": "/lib"},
                                {"id": "jf", "name": "Jellyfin", "path": "/jf"}]
 app = ns["app"]
@@ -458,8 +458,8 @@ try:
     data = ask("music/Mix/soft.m4a", need=UHD)
     check("without a catalogue, a playlist's link is only its own folder: not needed",
           data.get("status") == "not_needed" and "soft" not in data, data)
-    up["_music"]["catalog"] = {"songs": [{"root": R, "path": "music/MHM/soft.m4a",
-                                          "names": [[R, "music/Mix/soft.m4a"]]}]}
+    music["catalog"] = {"songs": [{"root": R, "path": "music/MHM/soft.m4a",
+                                   "names": [[R, "music/Mix/soft.m4a"]]}]}
     data = until_ready("music/Mix/soft.m4a", need=UHD)
     check("with the catalogue, the playlist's link is a soft cover too", data.get("status") == "ready"
           and (data.get("soft") or {}).get("folder") == "music/MHM", data)

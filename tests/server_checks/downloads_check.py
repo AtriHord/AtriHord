@@ -453,6 +453,7 @@ class Life:
             def put(key, **values):
                 self.sources.setdefault(key, {}).update(values)
 
+        self.music = {"music.catalog": lambda: (self.catalog, False), "music.sources": lambda: Sources}
         self.config = {"pipeline_wait_seconds": {s: 0 for s in SITES}, "max_displayed_tasks_per_pipe": 5,
                        "youtube_playlist_sleep": {"min_seconds": 0, "max_seconds": 0, "threshold_count": 100,
                                                   "window_minutes": 60}}
@@ -464,7 +465,6 @@ class Life:
             "get_authenticated_user": lambda: USERS.get(request.headers.get("Remote-User", "")),
             "get_sso_user": lambda: USERS.get(request.headers.get("X-Sso-User", "")),
             "resolve_media_path": lambda root, rel: os.path.join(self.downloads, *rel.split("/")),
-            "music_catalog": lambda: (self.catalog, False), "music_sources": lambda: Sources,
             # the library's side of a finished download
             "scan_new_media_since": scan, "record_download_volume": note("volume"),
             "recent_media_store": types.SimpleNamespace(record_recent_media=lambda _b, p: note("recent")(p)),
@@ -511,6 +511,7 @@ class Life:
         self.host = self.core["MODULES"] = module_host.Host(
             self.app, self.base, exports=exports, restart=self.restart, log=self.log.append,
             settings=module_host.Settings(self.schema, dict(self.config), self.config, {}, self.setting_checks))
+        self.host.provided.update(self.music)       # what the music module offers
         tell = self.host.emit
         self.host.emit = lambda event, *args: (self.events.append((event, *args)), tell(event, *args))
         return module_host, mm

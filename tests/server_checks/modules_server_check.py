@@ -384,7 +384,7 @@ try:
     check("no background thread starts before the modules are loaded",
           SRC.index("MODULES.load_all()") < SRC.index("\nthreading.Thread(target=stats_sampler_loop") < SRC.index("RESTART.announce_up()")
           and all(SRC.index("MODULES.load_all()") < SRC.index("\n%s\n" % line)
-                  for line in ("_song_covers.start()", "_video_trim.start()"))
+                  for line in ("_video_trim.start()",))
           and not [n.lineno for n in ast.parse(SRC[:SRC.index("MODULES = module_host.Host(")]).body
                    if isinstance(n, ast.Expr) and ".start()" in (ast.get_source_segment(SRC, n) or "").split("\n")[-1]])
 
@@ -433,7 +433,7 @@ try:
           "page = module_public_page_html(name, page)" in cut("def public_share_page", "# Revoking a share must actually stop"))
     check("media.html fills its slots too", 'module_page_html("media.html", html, request.host)' in cut("def media_page_response", "def warm_media_caches"))
     check("public assets include the modules' public files",
-          "relative_path not in module_public_files()" in cut("def public_share_asset", "BRIDGE_DOWNLOAD_URL"))
+          "relative_path not in module_public_files()" in cut("def public_share_asset", "def public_share_page"))
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

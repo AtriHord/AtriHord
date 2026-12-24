@@ -80,6 +80,7 @@ PAGE_SLOTS = {"head": ".css", "before": ".js", "after": ".js"}
 # "hosts": {"watch": "watch.html"} makes a root page a site: it is the front page of the hosts an admin gives it
 # (watch.* until then) and has the short path /watch (module_host.py). Not a name whose addresses the server uses.
 HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$")
+# "share_pages": {"music": "music_share.html"} is the page that shared links of that kind open ("view" of the share).
 HOST_TAKEN = ("api", "app", "css", "downloads", "js", "login", "logout", "party", "share")
 MAX_FILES = 64
 MAX_MODULE_BYTES = 8 * 1024 * 1024
@@ -165,6 +166,11 @@ def check_manifest(m, expect_id=None):
     if (not isinstance(hosts, dict) or len(hosts) > 1
             or any(not isinstance(n, str) or not HOST_RE.match(n) or n in HOST_TAKEN or p not in root_pages for n, p in hosts.items())):
         raise ModuleError("%s: hosts must be one name with one of the root_pages, like {\"watch\": \"watch.html\"}" % mid)
+    share_pages = m.get("share_pages", {})
+    if (not isinstance(share_pages, dict) or len(share_pages) > 4
+            or any(not isinstance(n, str) or not isinstance(p, str) or not HOST_RE.match(n) or p not in browser
+                   or not PAGE_RE.match(p) for n, p in share_pages.items())):
+        raise ModuleError("%s: share_pages must name .html files at the top of the module, like {\"music\": \"music_share.html\"}" % mid)
     return m
 
 

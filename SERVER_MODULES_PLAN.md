@@ -175,6 +175,8 @@ files the running modules name for that page in `module.json`:
     "root_pages": ["vr.html"]             pages of the module the server also serves at /<name>, to every signed-in
                                           account, where web_files has no page of that name (`module_root_page`)
     "hosts":      {"watch": "watch.html"} a root page that is a site: "/" on the hosts of its setting, and /watch on every host
+    "share_pages": {"music": "music_share.html"}  the page a shared link of that kind ("view" of the share) opens; without the
+                                          module such a link opens the general share page (`module_share_page`)
 
 **Sites.** The setting is `<name>_site.addresses` (`core.site_addresses(section)` puts it on the settings page): full
 addresses like `https://films.example.net`, and `watch.*` for every host whose name begins with `watch.`. `watch.*` is
@@ -235,6 +237,7 @@ both.
 | Sync **built** | The library's sync with pixiv: `modules/sync/` (`server/follow.py` and `server/tags.py`, before the programs `pixiv_follow_sync.py` and `pixiv_tag_sync.py` with systemd units of their own; `runner.py`, `limits.py`, `pixiv.py` and `pixiv_helper.py`, `downloads.py`; `settings-sync.js`). The server runs both as threads; requests go through one helper process | first module that `requires` another (`downloads`: `downloads.queue`, `downloads.tasks`); nothing of `server.py` moves |
 | S8 | Auto-removal: generalized rules and the rule designer | new work, own design, see below |
 | S9 **built** | The watch site: `modules/watch/` (routes, `watch_library.py`, `watch_metadata.py`, `watch_skip.py`; `watch.html` with its script and style; `settings-watch.js`). Core additions: `hosts` (a site's own host names, a setting, and the short path `/watch`), `<!--module:id-->` pieces and `data-site` links in core pages, several sign-in sites, a warning when an old page hides a module's | the first whole site as a module; the music site needs the same additions. `chromaprint.py` (split out of `song_merge.py`) stays in the core, both use it |
+| S10 **built** | The music site: `modules/music/` (routes and fourteen files that were next to `server.py`: catalogue, listening, loudness, tempo, genre map, song covers, song merge, Beat Saber levels; `companion.py` for the Spatial app; the music, genre map, share and merge pages; `settings-music.js`). Before it, on its own: `cover_frames.py` and `music_names.py` split out for the downloader, and the core, Party and upscaling ask for `music.catalog`, `music.catalog_now`, `music.sources`, `music.cover_response`, `music.share_preview` instead of reaching into its code. Core additions: `share_pages`; `after` of a settings section may name several | the largest part of `server.py`; uses the site pieces of S9 |
 
 **Deploying S2.** Party is no longer part of `server.py`: a server keeps it only with the module installed. On the
 host, before the safe restart that brings the new `server.py`: `venv/bin/python module_manager.py install party` (it
@@ -331,6 +334,33 @@ All files next to `server.py` keep name and place (`pixiv_follow_sync.json`, `.s
 `pixiv_tags.sqlite3`, `pixiv_tag_sync.pause`, `pixiv_tag_priority.json`); `server_url` and `api_user` in the old settings
 file are ignored. Going back: switch the jobs off, restore the two programs and their units from git; the state files fit
 both. Without the install nothing is synced; what is here stays.
+
+**Deploying S10.** The music site is no longer part of `server.py`. Needs S9 and the downloads. On the host, in this order:
+
+1. Before the `git pull`, copy `beat_tempo.py`, `music_tempo.py`, `music_loudness.py`, `music_bake.py` and `genre_map.py` aside, and put
+   them back after it. **They have to stay until the restart is through**: the old server starts them by their path. Without
+   them its tempo job stores "no tempo" for every song still waiting, and a stored answer is not asked for again.
+2. `venv/bin/python module_manager.py install music`, and again `install downloads` (1.0.1), `install party` (1.0.2) and
+   `install upscale` (1.0.1). All four wait for the same restart.
+3. **Delete the old pages if they are still there** (a `git pull` does it, copying does not): in `web_files/`
+   `music.html`, `genres.html`, `merges.html`, `music_share.html`, `js/music.js`, `js/genres.js`, `js/music_share.js`,
+   `js/listen_time.js`, `css/music.css`, `css/genres.css`. An old page would hide the module's; the server says so at start and in
+   Settings → Modules.
+4. The safe restart. `server.py`, `module_host.py`, `module_manager.py`, `youtube_music_extractor.py`, the new `cover_frames.py` and
+   `music_names.py` and `web_files/` go together.
+5. Afterwards delete the five files of step 1; the other nine that moved (`beatsaber_gen.py`, `beatsaber_levels.py`, `genre_categories.py`,
+   `music_library.py`, `music_listened.py`, `song_covers.py`, `song_merge.py`, `song_merge_report.py`, `video_offsets.py`) are no longer used either.
+
+If step 2 is forgotten, the older versions do not start: they ask for names this `server.py` no longer exports, the log and
+Settings → Modules name the missing one, and none of their routes exist. Without the downloads the sync does not start either
+("needs the module(s) downloads"). The queue file is not touched. Install them and restart again.
+
+Everything stored stays where it is, next to `server.py` (`music_*.json`, `music_*.sqlite`, `song_*.json`, `video_offsets.json`,
+`genre_categories.json`, `genre_map.json`, `music_cover_cache/`), with the keys `song_merge` and `song_covers` of `config.json`. An existing `music.` host
+keeps working without a setting. Settings → Music has the addresses and "Keep one copy of a song downloaded twice", which stood
+under Downloads. Without the install: `/music`, `/music.html`, `/genres.html`, `/merges.html` and `/api/music/*` are a 404 (the sync of a
+playlist too, with a reason), a `music.` host shows the library, a music link opens the general share page and still plays and
+downloads its songs, and downloads store music as before.
 
 ## Auto-removal: the move (S7) and what is new (S8)
 

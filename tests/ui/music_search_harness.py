@@ -2,7 +2,7 @@
 
   python music_search_harness.py [port]      -> http://127.0.0.1:<port>/music.html
 
-Serves web_files/ and fakes the few /api/music routes the page needs, with a
+Serves web_files/ with the music page of modules/music in it and fakes the few /api/music routes the page needs, with a
 made-up library: 6 genre categories of 2 styles each, 3 clusters of songs per
 style on a 3D "genre map", a tempo per style, some songs with no tempo / an
 unclear beat / a changing tempo. POST /api/music/played behaves like the real
@@ -16,6 +16,8 @@ import random
 import sys
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
+
+import module_pages
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web_files")
 PLAYED = []
@@ -93,6 +95,9 @@ if os.environ.get("MUSIC_HARNESS_LEGACY"):        # a server from before the cat
     del LIB["categories"]
 
 
+module_pages.install(stubbed=("music",))
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=WEB, **kw)
@@ -108,8 +113,25 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_file(self, body, path):
+        self.send_response(200)
+        self.send_header("Content-Type", module_pages.content_type(path))
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         u = urlparse(self.path)
+        page = module_pages.root_page(u.path.lstrip("/"))
+        if page:
+            with open(page, encoding="utf-8") as fh:
+                return self.send_file(module_pages.page_html(os.path.basename(page), fh.read()).encode(), page)
+        if u.path.startswith("/js/modules/"):
+            path = module_pages.file(*u.path[len("/js/modules/"):].split("/", 1))
+            if not path:
+                return self.send_json({}, 404)
+            with open(path, "rb") as fh:
+                return self.send_file(fh.read(), path)
         if u.path == "/api/music/library":
             return self.send_json(LIB)
         if u.path == "/api/music/radio":

@@ -119,9 +119,7 @@ HOOK = ("<script>window.__errors=[];(function(){var ce=console.error;console.err
 
 # server.py GUEST_ALLOWED_FILES as deployed before P8 (P4/P5), copied so the harness can replay the redirect
 GUEST_ALLOWED_FILES = {"media.html", "js/media.js", "js/gallery.js", "js/player.js", "js/player-video.js",
-                       "js/overlay-dismiss.js", "js/user-profile.js",
-                       "genres.html", "js/genres.js", "music.html", "js/music.js",
-                       "js/listen_time.js"}
+                       "js/overlay-dismiss.js", "js/user-profile.js"}
 
 
 def guest_script_ok(filename):

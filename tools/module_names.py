@@ -40,7 +40,10 @@ def check(path):
     src = open(path, encoding="utf-8").read()
     tree = ast.parse(src, path)
     defined, asked, late = set(), set(), set()
-    for node in tree.body:
+    top = list(tree.body)
+    for node in top:                                # with what stands in an if, try or with at the top level
+        top += [n for part in ("body", "orelse", "finalbody") if isinstance(node, (ast.If, ast.Try, ast.With, ast.For))
+                for n in getattr(node, part, ())] + [n for h in getattr(node, "handlers", ()) for n in h.body]
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             defined.add(node.name)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):

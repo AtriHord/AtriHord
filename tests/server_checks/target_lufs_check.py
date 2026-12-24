@@ -20,7 +20,12 @@ def check(label, cond, detail=""):
     print(("PASS " if cond else "FAIL ") + label + (f"  ({detail})" if detail and not cond else ""), flush=True)
 
 
-import music_loudness as ml  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
+
+music = module_part.files_of(os.path.join(D, "server.py"), "music")
+PART = os.path.join(module_part.source(os.path.join(D, "server.py"), "music"), "server")
+ml, mlib = music("music_loudness"), music("music_library")
 
 rnd = random.Random(1)
 measured = {("r", f"f{i}"): [rnd.uniform(-20, -4), rnd.uniform(-8, 1)] for i in range(500)}
@@ -54,8 +59,6 @@ for (root, path), v in measured.items():
 check("at the library target the page gain matches the server's within 0.1 dB", same == 500, same)
 check("no clipping, never above the target (500 files x 5 targets)", ok)
 
-import music_library as mlib  # noqa: E402
-
 tmp = tempfile.mkdtemp()
 L = mlib.Listening(os.path.join(tmp, "l.json"))
 check("default: automatic", L.summary("u").get("target_lufs") is None)
@@ -66,14 +69,14 @@ check("back to automatic", mlib.Listening(os.path.join(tmp, "l.json")).summary("
 L.set_autoplay("u", False)
 check("autoplay untouched", L.summary("u")["autoplay"] is False)
 
-src = open(os.path.join(D, "server.py"), encoding="utf-8").read()
+src = open(os.path.join(PART, "__init__.py"), encoding="utf-8").read()
 tree = ast.parse(src)
 fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "music_settings")
 body = ast.get_source_segment(src, fn)
 check("route validates the range", "MUSIC_TARGET_LUFS_MIN <= target <= MUSIC_TARGET_LUFS_MAX" in body)
 check("route rejects booleans", "isinstance(target, bool)" in body)
 check("autoplay-only request still works", '"autoplay" in data' in body and "set_autoplay" in body)
-lib_src = open(os.path.join(D, "music_library.py"), encoding="utf-8").read()
+lib_src = open(os.path.join(PART, "music_library.py"), encoding="utf-8").read()
 check("row fields", '"gain", "video_gain", "level", "video_level"' in lib_src)
 print("ALL PASS" if ok else "SOME CHECKS FAILED")
 sys.exit(0 if ok else 1)

@@ -38,12 +38,13 @@ from . import rooms as party
 # What this file uses of server.py (the exports where MODULES is made).
 NAMES = ("app", "DEFAULT_ROOT_ID", "PUBLIC_URL", "external_base_url", "get_authenticated_user", "root_visible_to",
          "resolve_media_path", "classify_media_path", "probe_media_details", "_is_hidden_or_partial", "turn_of",
-         "send_media_file", "get_file_thumbnail", "_music_cover_response", "_tracks_list_response",
-         "_tracks_sub_response", "_tracks_audio_response", "login_redirect_for")
+         "send_media_file", "get_file_thumbnail", "_tracks_list_response", "_tracks_sub_response",
+         "_tracks_audio_response", "login_redirect_for")
 routes = module_host.Routes()
 
 PARTY_FILE = None               # party_rooms.json next to server.py; set by register()
 WEB_DIR = None                  # this module's browser files (party.html, party_gone.html); set by register()
+FEATURE = None                  # core.get: what other modules offer; set by register()
 _site_url = _page_there = None  # core.site_url, core.page_there; set by register()
 PARTY = party.Rooms()
 PARTY_KEEPALIVE_S = 15.0        # a ping this often: proxies keep the stream open, a dead client is noticed
@@ -338,8 +339,9 @@ def party_file(token):
 @_party_errors
 def party_cover(token):
     entry, file_path = _party_entry_file(token)
-    if classify_media_path(file_path) == "audio":
-        return _music_cover_response(entry["root"], entry["path"], request.args.get("s"))
+    song_cover = FEATURE("music.cover_response") if classify_media_path(file_path) == "audio" else None
+    if song_cover is not None:                  # without the music module a song has the gallery's thumbnail
+        return song_cover(entry["root"], entry["path"], request.args.get("s"))
     cover = get_file_thumbnail(file_path, turn_of(entry["root"], entry["path"])[0])
     if not cover:
         return _party_json({"error": "no_cover"}, 404)
@@ -406,8 +408,9 @@ def party_invite(token):
 
 
 def register(core):
-    global PARTY_FILE, WEB_DIR, _site_url, _page_there
+    global FEATURE, PARTY_FILE, WEB_DIR, _site_url, _page_there
     core.bind(globals(), NAMES)
+    FEATURE = core.get
     _site_url = getattr(core, "site_url", None) or (lambda name: "")              # an older server knows neither, and
     _page_there = getattr(core, "page_there", None) or (lambda name: True)        # has both pages
     PARTY_FILE = os.path.join(core.base_dir, "party_rooms.json")

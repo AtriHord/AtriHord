@@ -2,7 +2,7 @@
 
 The beat tracking is beat_tempo.py's, the code beatsaber_gen.py fits its
 level grids with. It runs in a child process of the server (`python
-music_tempo.py serve`, one line in per file, one JSON line out): librosa and
+beat_tempo.py serve 300`, one line in per file, one JSON line out): librosa and
 numba stay out of the server's memory, import once per child instead of once
 per song, and a crash or a stuck file costs one child, not the server. Niced.
 
@@ -20,7 +20,7 @@ import subprocess
 import sys
 import threading
 
-import music_loudness
+from . import beat_tempo, music_loudness
 
 TEMPO_VERSION = 1            # part of every key: a change to the analysis re-measures everything
 ANALYSE_SECONDS = 300        # the first five minutes: a two-hour mix is not analysed whole
@@ -52,7 +52,7 @@ def row_of(result):
 
 class _Child:
     def __init__(self, python):
-        cmd = [python, "-u", os.path.abspath(__file__), "serve"]
+        cmd = [python, "-u", os.path.abspath(beat_tempo.__file__), "serve", str(ANALYSE_SECONDS)]
         if shutil.which("nice"):
             cmd = ["nice", "-n", "15"] + cmd
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -121,24 +121,3 @@ def plan(measured):
         if row and row[0] is not None:
             out.setdefault(root, {})[path] = row
     return out
-
-
-def _serve():
-    import beat_tempo
-    for line in sys.stdin:
-        try:
-            path = json.loads(line)["path"]
-            tempo = beat_tempo.tempo_of(path, max_seconds=ANALYSE_SECONDS)
-            print(json.dumps({"tempo": tempo}), flush=True)
-        except Exception as exc:
-            print(json.dumps({"error": str(exc)[:200]}), flush=True)
-
-
-if __name__ == "__main__":
-    if len(sys.argv) >= 2 and sys.argv[1] == "serve":
-        _serve()
-    elif len(sys.argv) >= 3 and sys.argv[1] == "one":
-        import beat_tempo
-        print(json.dumps(beat_tempo.tempo_of(sys.argv[2], max_seconds=ANALYSE_SECONDS)))
-    else:
-        sys.exit("usage: music_tempo.py serve | one <file>")

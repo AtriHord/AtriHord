@@ -1802,7 +1802,7 @@ body.mu-fs:not(.mu-chrome) * {
 
 /* ---- a shared link ------------------------------------------------------ */
 /* What /share/<token> opens for a music link (music_share.html,
-   js/music_share.js). The page IS this page with the library taken out - no
+   music_share.js). The page IS this page with the library taken out - no
    sidebar, no search, nobody signed in - so it keeps the same grid, hero,
    track rows, player bar and now-playing screen, and only closes the column
    the sidebar held. What follows is the handful of things that have no

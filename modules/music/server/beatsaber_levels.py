@@ -34,7 +34,7 @@ import unicodedata
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
-import beatsaber_gen
+from . import beatsaber_gen
 
 MAX_PACK = 30
 BUILD_TIMEOUT_S = 600            # per song, then its child is killed

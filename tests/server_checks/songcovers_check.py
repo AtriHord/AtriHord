@@ -1,5 +1,5 @@
 """song_covers.py: the job that remakes a cover from a better frame, and the
-/api/music/covers* routes out of a STAGED server.py's AST.
+/api/music/covers* routes out of the music module on a STAGED server.py's AST.
 
 Nothing here reaches YouTube: the timeline of a video is handed in as measured
 frames, and the songs are real audio files made with ffmpeg in a temp store.
@@ -28,9 +28,17 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import module_part  # noqa: E402
 tmp = tempfile.mkdtemp(prefix="song_covers_check_")
 atexit.register(shutil.rmtree, tmp, True)
-import song_covers as sc  # noqa: E402
+import cover_frames  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 
-assert os.path.dirname(os.path.abspath(sc.__file__)) == STAGE, sc.__file__
+ns = module_part.Names(SERVER, BASE)         # the music module on the staged server.py's names
+ns["BASE_DIR"] = tmp
+ns["DOWNLOADS_DIR"] = os.path.join(tmp, "downloads")
+ns["CONFIG"] = {"song_covers": {"songs_per_hour": 3}}      # what config.json holds
+ns.use_module("music", tmp)
+load, resolve = ns.load, ns.resolve
+sc = ns.file("song_covers")
 ok = True
 
 
@@ -63,7 +71,7 @@ dim = Image.new("RGB", (640, 360), (18, 20, 22))
 m_black, m_corner, m_photo, m_dim = (sc.measure(jpeg(i)) for i in (black, lit_corner, photo, dim))
 check("a black frame is black", sc.is_black(m_black), m_black)
 check("... and so is one with a bright corner, which lifts the mean over the line",
-      m_corner["mean"] >= sc.BLACK_MEAN and m_corner["dark"] > sc.BLACK_DARK_SHARE and sc.is_black(m_corner), m_corner)
+      m_corner["mean"] >= cover_frames.BLACK_MEAN and m_corner["dark"] > cover_frames.BLACK_DARK_SHARE and sc.is_black(m_corner), m_corner)
 check("a picture is not", not sc.is_black(m_photo), m_photo)
 # The first song the job looked at on prod: a 1080x1080 artwork at mean 17 with
 # real contrast. Dark is not the same as faded, and re-fetching it can only
@@ -83,7 +91,7 @@ def frame(t, dh, mean=120, std=40, dark=0.0):
 
 INTRO, ART = 0x0000000000000000, 0xf0f0f0f0f0f0f0f0
 check("frames that look alike are one shot, a cut starts another",
-      sc.shot_runs([frame(0, INTRO), frame(2, INTRO), frame(4, INTRO), frame(6, ART), frame(8, ART)], 2)
+      cover_frames.shot_runs([frame(0, INTRO), frame(2, INTRO), frame(4, INTRO), frame(6, ART), frame(8, ART)], 2)
       == [(0, 2), (3, 4)])
 
 # An intro (bright, high contrast, before the song's own picture) and then 160
@@ -300,41 +308,6 @@ check("a second scan reads the same songs and does not drop what was asked for b
 
 
 # ---- the server ----------------------------------------------------------------------------
-tree = ast.parse(open(SERVER, encoding="utf-8").read())
-defs = {}
-ns = {"__name__": "harness", "__file__": os.path.join(BASE, "server.py")}
-for node in tree.body:
-    if isinstance(node, (ast.Import, ast.ImportFrom)):
-        try:
-            exec(compile(ast.Module(body=[node], type_ignores=[]), SERVER, "exec"), ns)
-        except Exception:
-            pass
-    elif isinstance(node, (ast.FunctionDef, ast.ClassDef)):
-        defs[node.name] = node
-    elif isinstance(node, ast.Assign):
-        for t in node.targets:
-            if isinstance(t, ast.Name):
-                defs.setdefault(t.id, node)
-
-
-def resolve(thunk):
-    for _ in range(300):
-        try:
-            return thunk()
-        except NameError as exc:
-            missing = getattr(exc, "name", None) or str(exc).split("'")[1]
-            if missing in ns or missing not in defs:
-                raise
-            load(missing)
-    raise RuntimeError("names did not resolve")
-
-
-def load(name):
-    code = compile(ast.Module(body=[defs[name]], type_ignores=[]), SERVER, "exec")
-    resolve(lambda: exec(code, ns))
-
-
-check("the server imports song_covers from its own directory", ns.get("song_covers") is sc)
 for name in ("app", "DEFAULT_CONFIG", "DEFAULT_ROOT_ID", "is_admin", "require_admin",
              "song_covers_settings", "downloads_busy"):
     load(name)
@@ -342,7 +315,7 @@ check("the defaults carry the job, running over the black covers and the intro c
       ns["DEFAULT_CONFIG"]["song_covers"]["enabled"] is True
       and ns["DEFAULT_CONFIG"]["song_covers"]["scope"] == "channels")
 check("a config of its own is merged over them, not swapped for them",
-      "song_covers" in open(SERVER, encoding="utf-8").read().split("def load_config")[1].split("def ")[0])
+      ns["CONFIG"]["song_covers"] == dict(sc.DEFAULTS, songs_per_hour=3), ns["CONFIG"]["song_covers"])
 
 srv_tmp = os.path.join(tmp, "server")
 os.makedirs(srv_tmp, exist_ok=True)
@@ -353,7 +326,7 @@ check("the settings are the defaults with the user's own on top",
       resolve(lambda: ns["song_covers_settings"]()) == dict(sc.DEFAULTS, enabled=True, songs_per_hour=4))
 
 check("without the downloads module the job may run", resolve(lambda: ns["downloads_busy"]()) is False)
-part = module_part.load_beside(SERVER, "downloads", ns, load, srv_tmp)
+part = module_part.load_beside(SERVER, "downloads", ns.server, load, srv_tmp)
 ns["MODULES"] = part.host
 tasks = part.names["active_tasks"]
 check("with nothing downloading the job may run", ns["downloads_busy"]() is False)

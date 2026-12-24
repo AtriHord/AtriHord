@@ -47,7 +47,7 @@ _spec.loader.exec_module(party)
 # What server.py exports to the module (its NAMES); the fakes are made in server_namespace().
 EXPORTS = ("app", "DEFAULT_ROOT_ID", "PUBLIC_URL", "external_base_url", "get_authenticated_user", "root_visible_to",
            "resolve_media_path", "classify_media_path", "probe_media_details", "_is_hidden_or_partial", "turn_of",
-           "send_media_file", "get_file_thumbnail", "_music_cover_response", "_tracks_list_response",
+           "send_media_file", "get_file_thumbnail", "_tracks_list_response",
            "_tracks_sub_response", "_tracks_audio_response", "login_redirect_for")
 
 SRC = open(SERVER, encoding="utf-8").read()
@@ -510,7 +510,7 @@ def server_namespace(tmp):
           "classify_media_path": classify_media_path, "probe_media_details": probe_media_details,
           "_is_hidden_or_partial": lambda n: n.startswith(".") or n.endswith(".part"),
           "turn_of": lambda root, rel: (90 if rel == "clip.mp4" else 0, 0, None),
-          "quote": quote, "asked": asked, "_music_cover_response": music_cover_response,
+          "quote": quote, "asked": asked, "music_cover_response": music_cover_response,
           "get_file_thumbnail": get_file_thumbnail, "_tracks_list_response": tracks_response("list"),
           "_tracks_sub_response": tracks_response("sub"), "_tracks_audio_response": tracks_response("audio"),
           "login_redirect_for": lambda url: redirect("https://auth.example.org/?rd=" + quote(url, safe="")),
@@ -539,6 +539,7 @@ def load_party(ns, base_dir):
     log = []
     host = module_host.Host(ns["app"], base_dir, exports={n: ns[n] for n in EXPORTS}, restart=ns["RESTART"],
                             log=log.append, cache_s=0)
+    host.provided["music.cover_response"] = ns["music_cover_response"]        # the music page's
     host.load_all()
     check("the module is installed and running", host.running("party"), log)
     return host, sys.modules["atri_module_party"]
@@ -726,7 +727,7 @@ def invite_checks(tmp):
     """The invite link's page, and what a signed-out holder gets about the room's entries."""
     ns, _, _ = server_namespace(tmp)
     app, asked = ns["app"], ns["asked"]
-    _, module = load_party(ns, tmp)
+    host, module = load_party(ns, tmp)
     # the two pages, replaced in the installed (temp) copy by ones that say which was sent
     for name in ("party.html", "party_gone.html"):
         with open(os.path.join(mm.INSTALL_DIR, "party", name), "w", encoding="utf-8") as fh:
@@ -795,6 +796,13 @@ def invite_checks(tmp):
     check("a song's cover", r.status_code == 200 and r.data == b"cover"
           and asked == [("song cover", "downloads", "song.mp3", "96")], (r.status_code, asked))
     r.close()
+    del asked[:]
+    song_cover = host.provided.pop("music.cover_response")
+    r = c.get(base + "/cover?entry=" + song["entry_id"] + "&s=96")
+    check("... without the music module, its thumbnail", r.status_code == 200 and r.data == b"thumb"
+          and [a[0] for a in asked] == ["thumbnail"], (r.status_code, asked))
+    r.close()
+    host.provided["music.cover_response"] = song_cover
     del asked[:]
     r = c.get(base + "/cover?entry=" + video["entry_id"])
     check("a video's thumbnail, turned, not cached by others",
