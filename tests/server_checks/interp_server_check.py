@@ -1,10 +1,13 @@
 """The player's frame-interpolation routes (/api/media/interp/config and
-/api/media/interp/stream) out of a STAGED server.py's AST, with the vision
+/api/media/interp/stream) of the module modules/interp, loaded the way the server
+does (module_part.py) with what it needs out of a STAGED server.py's AST and the vision
 worker replaced by a fake: config answers, the output rate (exact screen rates
 ?o= and the older ?m= multiplier, their ceilings and cache variant names),
 upload once per key, the stream relay, and worker errors turned into answers.
 Also the two routes of a shared link (/api/public/share/<token>/interp/...):
-what a link covers, and that a visitor only ever gets what is cached.
+what a link covers, and that a visitor only ever gets what is cached. And
+what the module adds to the server: its settings, what it does when the GPU
+setting changes and what it says before it is removed.
 
   venv/bin/python interp_server_check.py /tmp/.../server.py
 """
@@ -12,21 +15,25 @@ import ast
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
+import threading
 import urllib.error
 
 BASE = os.environ.get("ATRIHORD_DIR") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SERVER = sys.argv[1]
 sys.path.insert(0, BASE)
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 
 tree = ast.parse(open(SERVER, encoding="utf-8").read())
 defs = {}
-ns = {"__name__": "harness", "__file__": os.path.join(BASE, "server.py")}
+core = {"__name__": "harness", "__file__": os.path.join(BASE, "server.py")}
 for node in tree.body:
     if isinstance(node, (ast.Import, ast.ImportFrom)):
         try:
-            exec(compile(ast.Module(body=[node], type_ignores=[]), SERVER, "exec"), ns)
+            exec(compile(ast.Module(body=[node], type_ignores=[]), SERVER, "exec"), core)
         except Exception:
             pass
     elif isinstance(node, (ast.FunctionDef, ast.ClassDef)):
@@ -43,7 +50,7 @@ def resolve(thunk):
             return thunk()
         except NameError as exc:
             missing = getattr(exc, "name", None) or str(exc).split("'")[1]
-            if missing in ns or missing not in defs:
+            if missing in core or missing not in defs:
                 raise
             load(missing)
     raise RuntimeError("names did not resolve")
@@ -51,7 +58,7 @@ def resolve(thunk):
 
 def load(name):
     code = compile(ast.Module(body=[defs[name]], type_ignores=[]), SERVER, "exec")
-    resolve(lambda: exec(code, ns))
+    resolve(lambda: exec(code, core))
 
 
 RESULTS = []
@@ -62,15 +69,37 @@ def check(name, ok, detail=""):
     print(("PASS " if ok else "FAIL ") + name + (f" - {detail}" if detail and not ok else ""))
 
 
-for n in ("app", "DEFAULT_CONFIG", "interp_settings", "_interp_worker", "_interp_upload_locks",
-          "_interp_upload_locks_guard", "_interp_worker_request", "interp_worker_status",
-          "interp_ensure_uploaded", "media_interp_config", "media_interp_stream",
-          "_interp_fps_cache", "INTERP_SEG_NAME", "media_interp_segment", "_interp_seg_fetch_raw",
-          "_interp_seg_fetch_wait",
-          "INTERP_MAX_RATIO", "INTERP_MIN_RATIO", "INTERP_OUT_FPS", "interp_output_rate"):
-    load(n)
-app = ns["app"]
-ns["CONFIG"] = {}
+def server_name(name):
+    """What server.py exports to the module: its own function, or nothing where a fake is put in below."""
+    if name not in core:
+        try:
+            load(name)
+        except Exception:
+            core[name] = None
+    return core[name]
+
+
+core["CONFIG"] = {"interpolation": {"max_height": 2160}}      # a block from before a default was added
+tmp = tempfile.mkdtemp(prefix="interp_check_")
+part = module_part.load(SERVER, "interp", server_name, base_dir=tmp, config=core["CONFIG"])
+app = part.app
+
+
+class Names:
+    """The module's names, else the server's; a fake goes to both, for server functions the module calls."""
+
+    def __getitem__(self, name):
+        return part.names[name] if name in part.names else core[name]
+
+    def __setitem__(self, name, value):
+        core[name] = value
+        if name in part.names:
+            part.names[name] = value
+
+
+ns = Names()
+check("the module's defaults fill the block of config.json, which wins",
+      part.config["interpolation"] == ns["DEFAULTS"] and part.defaults["interpolation"] == ns["DEFAULTS"], part.config)
 ns["GPU"] = ns["gpu_control"].Control(lambda: ns["CONFIG"], None, None)      # the default: on; gpu_setting_check.py has the rest
 ns["DEFAULT_ROOT_ID"] = "downloads"
 user = {"username": "alice", "role": "admin"}
@@ -309,17 +338,13 @@ with app.test_request_context("/api/media/interp/seg?path=a.webm&m=2&mbps=20&nam
 check("seg: 401 without a login", (r[1] if isinstance(r, tuple) else r.status_code) == 401)
 ns["get_authenticated_user"] = lambda: user
 
-ns["interp_settings"] = lambda: {**ns["DEFAULT_CONFIG"]["interpolation"], "enabled": False}
+ns["interp_settings"] = lambda: {**ns["DEFAULTS"], "enabled": False}
 with app.test_request_context("/api/media/interp/stream?path=a.webm&t=0&m=2&mbps=20"):
     r = ns["media_interp_stream"]()
 check("stream: disabled on the server -> 403", isinstance(r, tuple) and r[1] == 403, r)
 
 # ---- "Download smooth motion": a rendition cached in full comes from the cache alone
-for n in ("INTERP_DOWNLOAD_SEG_TIMEOUT_S", "_interp_seg_fetch_wait", "interp_open_rendition",
-          "interp_segment_stream", "content_disposition_header", "interp_cached_total", "_interp_details_cache", "_interp_rendition_request",
-          "media_interp_complete", "INTERP_MP4_COPY_AUDIO", "interp_mux_audio", "media_interp_download"):
-    load(n)
-ns["interp_settings"] = lambda: dict(ns["DEFAULT_CONFIG"]["interpolation"])
+ns["interp_settings"] = lambda: dict(ns["DEFAULTS"])
 ns["classify_media_path"] = lambda p: "video"
 probe = {"fps": 30.0, "audio_codec": "aac"}
 ns["probe_media_details"] = lambda p: dict(probe)
@@ -399,9 +424,10 @@ ns["get_authenticated_user"] = lambda: user
 
 # ---- shared links (/api/public/share/<token>/interp/...): nobody is signed in, and a visitor gets only what is
 # cached already. Which paths a link covers is decided by the server's own code; the share itself is made up.
-for n in ("share_hidden_name", "share_root_of", "path_allowed_by_share", "_share_cached_source",
-          "public_share_interp_config", "public_share_interp_segment"):
+for n in ("share_hidden_name", "share_root_of", "path_allowed_by_share"):
     load(n)
+check("the server's own path rule is what the module asks", ns["_share_cached_source"] is core["_share_cached_source"]
+      and core["_share_cached_source"].__code__.co_filename == SERVER)
 ns["get_authenticated_user"] = lambda: None
 ns["find_share"] = {"tok": {"kind": "folder", "path": "shared", "root": "clips"}}.get
 ns["resolve_media_path"] = lambda root, rel: video.name if rel.endswith(".webm") else None
@@ -491,5 +517,36 @@ status, r, sent = share_seg()
 check("share seg: worker away -> 502, and its address is not told", status == 502
       and r.get_json() == {"error": "Cached rendition unavailable"}, (status, r.get_json()))
 
+# ---- what the server gets of the module
+rules = {str(r) for r in app.url_map.iter_rules()}
+check("the seven routes are on the server's app, at their old addresses", rules >= {
+    "/api/media/interp/" + n for n in ("config", "stream", "seg", "complete", "download")} | {
+    "/api/public/share/<token>/interp/" + n for n in ("config", "seg")}, rules)
+ns["get_authenticated_user"] = lambda: None
+check("... and ask for a login there", app.test_client().get("/api/media/interp/stream?path=a.webm&m=2").status_code == 401)
+check("its settings section goes behind the vision worker's", [s["id"] for s in part.schema] == ["interpolation"]
+      and part.host.exports is not None and {f["key"].split(".")[1] for f in part.schema[0]["fields"]} == set(ns["DEFAULTS"]), part.schema)
+ns["_interp_worker"].update(at=1e12, status={"available": True})
+part.host.emit("gpu.changed")
+check("a changed GPU setting: the worker is asked afresh", ns["_interp_worker"] == {"at": 0.0, "status": None}, ns["_interp_worker"])
+queue = os.path.join(tmp, "interp_redo.json")
+leaves = part.host.get("interp.leaves")
+check("nothing waits: removing it only says what the vision worker keeps", "vision worker" in leaves() and queue not in leaves(), leaves())
+cut_calls = []
+ns["_interp_redo_variants"] = lambda key: cut_calls.append(key) or [{"variant": "m4_h2160_r20", "segments": 3, "complete": True}]
+redo = part.host.get("interp.redo_after_cut")
+ns["interp_settings"] = lambda: {**ns["DEFAULTS"], "enabled": False}
+check("a cut while Smooth motion is off: nothing is asked, nothing queued",
+      redo("downloads", "a.webm", {"size": 5, "mtime": 7.9}) is False and not cut_calls and not os.path.exists(queue))
+ns["interp_settings"] = lambda: dict(ns["DEFAULTS"])
+check("a cut: the version before is looked up and a job kept next to server.py",
+      redo("downloads", "a.webm", {"size": 5, "mtime": 7.9}) is True and os.path.isfile(queue)
+      and cut_calls == [ns["interp_key_for"]("downloads", "a.webm", 5, 7)], cut_calls)
+check("... which the cutter's status shows, and the removal names", part.host.get("interp.redo_status")()["queued"] == 1
+      and queue in leaves() and "1 waiting" in leaves(), (part.host.get("interp.redo_status")(), leaves()))
+check("no thread of the module runs before the server starts it",
+      "interp-redo" not in [t.name for t in threading.enumerate()])
+
 os.unlink(video.name)
+shutil.rmtree(tmp, ignore_errors=True)
 print("ALL PASS" if all(RESULTS) else f"{RESULTS.count(False)} FAILED")

@@ -1,7 +1,7 @@
 """The installer's last check: the new worker, started on a port of its own, does one real job per feature.
 
-/v1/status cannot tell: it names models without looking for their files, and a package that does not fit
-shows only when a model is loaded. Nothing here touches the running worker or its settings; the caller
+/v1/features only looks whether the files are there, and a package that does not fit shows only when a model
+is loaded. Nothing here touches the running worker or its settings; the caller
 pauses it (installer.QuietCard), because the two would not fit on one card. Standard library only.
 """
 import glob
@@ -142,6 +142,11 @@ class Worker:
             time.sleep(0.5)
         raise Failed("it does not answer within %d seconds" % seconds)
 
+    def features(self):
+        """What it tells the server about itself."""
+        code, body = self.ask("/v1/features", timeout=20)
+        return json.loads(body)["features"] if code == 200 else {}
+
     def close(self):
         self.proc.terminate()
         try:
@@ -271,6 +276,9 @@ def run(plan, source, env_dir, stereo_env, say=print, port=PORT):
             why, ok, waits = "", True, False
             try:
                 TESTS[feature](w, plan)
+                said = w.features().get(feature, {})
+                if not said.get("ok"):       # it works, yet the server would be told that it is not there
+                    why = "ok, but the worker reports it as missing: %s. Please report this." % ", ".join(said.get("missing") or ["no answer"])
             except SwitchedOff:
                 why = "not tested: switched off in Settings > GPU"
             except Incomplete as exc:

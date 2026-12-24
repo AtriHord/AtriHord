@@ -1,5 +1,5 @@
 """The GPU setting on the server side (gpu_control.py, its routes in a STAGED server.py, media_indexer.py and
-the engine of modules/stereo3d): on, off, a missing GPU, a worker that is unreachable, too old or not set up, and a restart.
+the engine of modules/stereo3d, the player's question of modules/interp): on, off, a missing GPU, a worker that is unreachable, too old or not set up, and a restart.
 Everything runs on temporary files against a fake worker on localhost that keeps the setting
 the way vision/gpus.py does.
 
@@ -154,12 +154,25 @@ ns.update(CONFIG_FILE=CONFIG_FILE, get_authenticated_user=lambda: USER["who"])
 for name in ("BASE_DIR", "app"):
     load(name)
 ns["BASE_DIR"] = tmp
-for name in ("CONFIG", "_worker_config", "_worker_call_lock", "_worker_call_cache", "_interp_worker", "_worker_status_cache", "_settings_write_lock",
+for name in ("CONFIG", "_worker_config", "_worker_call_lock", "_worker_call_cache", "_worker_status_cache", "_settings_write_lock",
              "_atomic_json_write", "_gpu_worker_call", "_gpu_save", "_gpu_changed", "GPU", "get_gpu_settings", "put_gpu_settings",
-             "upscale_settings", "_run_upscale", "interp_settings"):
+             "upscale_settings", "_run_upscale", "modules_emit"):
     load(name)
-HAS = {"stereo3d": True}                       # the optional modules that are running
-ns["MODULES"] = type("Modules", (), {"running": staticmethod(lambda mid: HAS.get(mid, False)), "emit": staticmethod(lambda *a: None)})()
+HAS = {"stereo3d": True, "interp": True}         # the optional modules that are running
+
+
+def server_name(name):
+    """What server.py exports to modules/interp; nothing here calls more of it than its config route."""
+    if name not in ns:
+        try:
+            load(name)
+        except Exception:
+            ns[name] = None
+    return ns[name]
+
+
+interp = module_part.load(SERVER, "interp", server_name, base_dir=tmp, config=ns["CONFIG"])
+ns["MODULES"] = type("Modules", (), {"running": staticmethod(lambda mid: HAS.get(mid, False)), "emit": staticmethod(interp.host.emit)})()
 app, GPU = ns["app"], ns["GPU"]
 
 
@@ -212,6 +225,15 @@ rows = [t["id"] for t in call("get_gpu_settings", "/api/settings/gpu")[1]["tasks
 check("without the 3D module its row is gone, the others and the stored policy stay",
       rows == [t["id"] for t in d["tasks"] if t["id"] != "stereo"] and GPU.policy() == before and "stereo" in before["tasks"], (rows, before))
 HAS["stereo3d"] = True
+HAS["interp"] = False
+rows = [t["id"] for t in call("get_gpu_settings", "/api/settings/gpu")[1]["tasks"]]
+check("the same for Smooth motion", rows == [t["id"] for t in d["tasks"] if t["id"] != "interp"] and GPU.policy() == before
+      and "interp" in before["tasks"], (rows, before))
+HAS["interp"] = True
+interp.names["_interp_worker"].update(at=time.time(), status={"available": True})
+ns["_gpu_changed"]()
+check("a changed GPU setting: the Smooth motion module forgets what the worker said", interp.names["_interp_worker"]["status"] is None,
+      interp.names["_interp_worker"])
 
 # ---------------------------------------------------------------- off
 status, d = put(enabled=False)
@@ -224,7 +246,7 @@ load("analyse_cover")
 load("_image_search_analyze")
 check("OFF: the song cover check too", "switched off" in refused(ns["analyse_cover"], b"x"))
 check("OFF: search by image too", "switched off" in refused(ns["_image_search_analyze"], b"x"))
-status, d = call("media_interp_config", "/api/media/interp/config") if "media_interp_config" in ns else (load("media_interp_config") or call("media_interp_config", "/api/media/interp/config"))
+d = interp.app.test_client().get("/api/media/interp/config").get_json()
 check("OFF: the player hears that Smooth motion is not available, and why", d["available"] is False and "switched off" in d["reason"], d)
 check("OFF: nothing reached the worker", not W["work"], W["work"])
 load("upscale_answer")

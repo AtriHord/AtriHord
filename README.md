@@ -133,7 +133,7 @@ Environment (see `deploy/atrihord.env.example`): `MEDIA_BIND`, `MEDIA_PORT`, `ME
 
 `server.py` (Flask app) and its modules (`media_*`, `music_*`, `song_*`, ...), `web_files/` (HTML/JS/CSS; the
 UI is `media.html`, the settings are its `#settings`), `vision/` (GPU worker, upscaler, 3D, `vidinterp` smooth motion),
-`modules/` (optional features: watch together, the VR viewer, 2D→3D conversion, the music visualizer),
+`modules/` (optional features: watch together, the VR viewer, 2D→3D conversion, Smooth motion in the video player, the music visualizer),
 `pixiv_follow_sync.py` (daemon that keeps followed Pixiv artists up to date), `tests/server_checks/`.
 `WHAT_BELONGS_WHERE.md` explains how the review/categorisation rules treat content.
 

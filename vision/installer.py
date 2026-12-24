@@ -26,6 +26,7 @@ import time
 import urllib.error
 import urllib.request
 
+import features as features_list
 import fetch_models
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -36,22 +37,11 @@ OLD_UNIT = "atri-vision.service"            # the user unit installs from before
 PORT = 8410
 GB = 1 << 30
 
-# id: (title, needs, ticked by default). The licence questions come from models.json.
-FEATURES = {
-    "tags": ("Tags: characters, contents, rating", (), True),
-    "names": ("Character names, from a second tagger", ("tags",), True),
-    "captions": ("Captions and text in pictures", (), True),
-    "faces": ("Faces, and which way up a picture is", (), False),
-    "genre": ("Music styles", (), False),
-    "upscale": ("Upscaling", (), True),
-    "ultrasharp": ("One more upscaler for photos, 4x-UltraSharp", ("upscale",), False),
-    "interp": ("Smooth motion (needs lsfg-vk.dll from Lossless Scaling)", (), False),
-    "stereo3d": ("2D to 3D (needs Smooth motion)", ("interp",), False),
-    "stereo3d-pictures": ("2D to 3D for pictures too, not only videos", ("stereo3d",), False),
-}
+# id: (question, needs, ticked by default). The licence questions come from models.json.
+FEATURES = {f["id"]: (f["question"], tuple(f["needs"]), f["default"]) for f in features_list.catalogue()}
 # file in vision/ -> file in the install folder
 CODE = {**{f: f for f in ("vision_worker.py", "gpus.py", "genre.py", "names.py", "names_blocked.txt", "grain.py",
-                          "upscaler.py")},
+                          "upscaler.py", "features.py", "features.json")},
         "stereo/stereo_job.py": "stereo/job/stereo_job.py"}
 WORKER_PY = ((3, 10), (3, 14))              # what locks/ has packages for
 STEREO_PY = ((3, 10), (3, 13))
@@ -541,7 +531,8 @@ def make_plan(args, info, features, listen, hours, cat):
                         "vision_config.json)" % left)
     if mode == "system" and re.match(r"/(home|root)(/|$)", args.prefix):
         raise Stop("a system service should not live in a home folder: choose another --prefix, or --service user")
-    return {"prefix": args.prefix, "features": features, "cuda": cuda, "gpu": gpus[0]["name"], "service": mode,
+    asked = [w.strip()[1:] for w in (args.features or "").split(",") if w.strip().startswith("+")]
+    return {"prefix": args.prefix, "features": features, "asked": with_needs(asked), "cuda": cuda, "gpu": gpus[0]["name"], "service": mode,
             "unit": unit["unit"] if unit else (SERVICE + ".service" if mode != "none" else ""),
             "own_unit": not (unit and unit["unit"] == OLD_UNIT), "unit_env": unit["env"] if unit else {},
             "user": user, "listen": listen, "hours": hours, "port": port,
@@ -579,6 +570,10 @@ def show_plan(plan, info, cat, first, last):
     say("  Machine      %s%s, %s, driver %s" % (info["os"], " (WSL)" if info["wsl"] else "", plan["gpu"], info["gpus"][0]["driver"]))
     say("  Folder       %s (%s)" % (plan["prefix"], "update" if plan["had"] else "new" if not plan["update"] else "going on with an install that broke off"))
     say("  Features     %s" % (", ".join(plan["features"]) or "none"))
+    if plan["asked"]:                                   # --features +a,+b, as Settings > Modules on the server writes it
+        others = [f for f in plan["features"] if f not in plan["asked"]]
+        say("               asked for: %s%s" % (", ".join(plan["asked"]), "; not asked for, %s: %s" % (
+            "here already" if plan["had"] else "the usual choice", ", ".join(others)) if others else ""))
     if plan["adopted"] and not plan["refresh"]:
         say("  Kept         this install was not made by this script: its Python packages, programs, models, settings and")
         say("               service stay as they are (--upgrade-packages replaces packages and programs)")

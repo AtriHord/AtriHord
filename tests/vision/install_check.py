@@ -28,6 +28,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 VISION = os.path.join(REPO, "vision")
 FAKES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fakes")
 sys.path.insert(0, VISION)
+import features as feat
 import fetch_models as fm
 import installer as ins
 import selftest
@@ -105,6 +106,45 @@ ignored = subprocess.run(["git", "-C", REPO, "check-ignore"] + ["vision/" + f fo
 check("git does not ignore any of it", not ignored.stdout.strip(), ignored.stdout)
 sh = [os.path.join(d, f) for d, _, fs in os.walk(VISION) for f in fs if f.endswith((".sh", ".in", ".json", ".py", ".txt"))] + [os.path.join(FAKES, f) for f in os.listdir(FAKES)]
 check("LF line ends", not [p for p in sh if b"\r" in open(p, "rb").read()])
+
+# ------------------------------------------------------------------ what the worker says it has --
+FEATS = feat.catalogue()
+check("features.json: ids a manifest can carry, needs that come before, texts",
+      all(re.fullmatch(r"[a-z][a-z0-9-]{0,31}", f["id"]) and set(f["needs"]) <= {g["id"] for g in FEATS[:i]} and f["name"] and f["question"]
+          and isinstance(f["default"], bool) and isinstance(f["core"], bool) for i, f in enumerate(FEATS)) and len({f["id"] for f in FEATS}) == len(FEATS))
+check("the installer, its self-test and features.py know the same ones", list(ins.FEATURES) == list(selftest.TESTS) == [f["id"] for f in FEATS])
+P = TMP + "/have"
+WHERE = {"tagger": P + "/models/wd-eva02-2026-canary", "namer": P + "/models/haruka-tagger", "faces": P + "/insightface/models/buffalo_l",
+         "florence": P + "/hf/hub/models--microsoft--Florence-2-large/snapshots/" + rev, "genre": P + "/models/audio", "genre_model": genre,
+         "upscale": P + "/models", "upscalers": {k: v["file"] for k, v in specs.items()}, "interp_missing": [], "stereo_missing": [], "nunif": P + "/stereo/nunif"}
+for rel in [r for m in CAT["models"] for r in fm.result_files(m)] + ["stereo/nunif/iw3/utils.py"]:
+    os.makedirs(os.path.dirname(P + "/" + rel), exist_ok=True)
+    open(P + "/" + rel, "w").close()
+have = lambda **kw: feat.report(dict(WHERE, **kw), lambda p: True)
+lost = lambda r: {f for f, v in r.items() if not v["ok"]}
+check("with every file models.json installs, every feature is there and nothing is missing", not lost(have()) and not [v for v in have().values() if v["missing"]], have())
+wrong = []
+SMALL = ("generation_config.json", "tokenizer_config.json", "vocab.json")
+for m in CAT["models"]:
+    for rel in fm.result_files(m):
+        os.rename(P + "/" + rel, P + "/gone")
+        r = have()
+        want = set() if m["feature"] == "upscale" or rel.endswith(SMALL) else {m["feature"]} | ({"stereo3d-pictures"} if m["feature"] == "stereo3d" else set())
+        if lost(r) != want or (not rel.endswith(SMALL) and os.path.basename(rel) not in " ".join(r[m["feature"]]["missing"])):
+            wrong.append((rel, lost(r)))
+        os.rename(P + "/gone", P + "/" + rel)
+check("each file that is gone takes away its own feature, is named, and nothing else changes", not wrong, wrong)
+os.rename(P + "/models/RealESRGAN_x2plus.pth", P + "/gone")
+r = have()
+check("upscaling with one model less: there, with the models it has and the one it lacks",
+      r["upscale"]["ok"] and "general" not in r["upscale"]["models"] and "anime" in r["upscale"]["models"] and r["upscale"]["missing"] == ["models/RealESRGAN_x2plus.pth"], r["upscale"])
+os.rename(P + "/gone", P + "/models/RealESRGAN_x2plus.pth")
+r = feat.report(WHERE, lambda p: p not in ("insightface", "timm"))
+check("models without their Python package do not count", lost(r) == {"faces", "captions"} and r["faces"]["missing"] == ["Python package insightface"], r)
+check("no DLL: neither Smooth motion nor 3D, videos or pictures", lost(have(interp_missing=["lsfg-vk.dll"], stereo_missing=["lsfg-vk.dll"])) == {"interp", "stereo3d", "stereo3d-pictures"})
+check("the names model switched off counts as not there", have(namer=None)["names"] == {"ok": False, "missing": ["switched off in vision_config.json"]})
+nothing = feat.report(dict(WHERE, **{k: v.replace(P, P + "/no") for k, v in WHERE.items() if isinstance(v, str) and v.startswith(P)}))
+check("the answer holds no path of the machine", len(lost(nothing)) >= 8 and P not in json.dumps(nothing) and "/hf/" not in json.dumps(nothing) and TMP not in json.dumps(nothing), nothing)
 
 # ------------------------------------------------------------------ cards and drivers --
 gpu = lambda cc, name="Card", driver="595.71.05", mb=8151: {"name": name, "driver": driver, "mb": mb, "cc": cc}
@@ -375,6 +415,9 @@ try:
           and not re.search(r"^(sudo|apt-get|useradd|install|pip|venv|git)", calls, re.M), m.text + calls)
     check("... with every root command, the driver's own video libraries, and the missing DLL",
           "--no-remove" in m.text and "libnvidia-encode-595-server" in m.text and "useradd" in m.text and "lsfg-vk.dll" in m.text and "oken  " not in m.text, m.text)
+    rc = m.run("--dry-run", "--features", "+interp")
+    check("--features +interp on a new machine: the usual ones too, and the plan tells them apart",
+          rc == 0 and "asked for: interp; not asked for, the usual choice: tags, names, captions, upscale\n" in m.text, m.text)
     m = machine("nodriver", gpus="")
     check("no driver: says so, and stops", m.run("--yes") == 1 and "never installs drivers" in m.text and not os.listdir(m.dir + "/opt"), m.text)
     m = machine("noask")
@@ -425,6 +468,11 @@ try:
     check("a failed self-test on an update switches nothing and restarts nothing", rc == 1 and "nothing was switched" in m.text and "restart" not in m.get("calls")
           and same == {k: v for k, v in now.items() if "/.install/" not in k}, m.text)
     check("... and the running worker is not left paused", '"paused": false' in m.get("worker_calls"))
+    m.put("broken", "genre-unreported")
+    check("a feature that works but that the worker reports as missing is said, and holds nothing up",
+          m.run("--yes", "--features", "+stereo3d", port=False) == 0 and re.search(r"genre +ok, but the worker reports it as missing", m.text)
+          and "asked for: interp, stereo3d; not asked for, here already: tags" in m.text, m.text)
+    m.run("--rollback", port=False)
     os.remove(m.dir + "/broken")
     check("the same update without the fault goes in", m.run("--yes", port=False) == 0 and "# newer" in m.get("opt/worker/grain.py"), m.text)
     check("--rollback brings the old code back, and keeps the settings", m.run("--rollback", port=False) == 0 and "# newer" not in m.get("opt/worker/grain.py") and m.config() == cfg, m.text)

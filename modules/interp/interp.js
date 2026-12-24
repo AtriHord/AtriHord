@@ -1,10 +1,10 @@
-// Smooth motion (frame interpolation) in the preview player, and the player's
-// settings menu where it and the bandwidth cap are chosen.
+// Smooth motion (frame interpolation) in the preview player, and its part of
+// the player's settings menu: on or off, the screen's rate, the bandwidth cap.
 //
 // With Smooth motion on, a video is not played from its file: the vision worker
 // generates in-between frames with Lossless Scaling frame generation, encodes
-// them on the GPU and keeps them as 2-second segments on disk (server.py, "Frame
-// interpolation in the video player"). The player plays those segments through
+// them on the GPU and keeps them as 2-second segments on disk (this module's
+// server/__init__.py). The player plays those segments through
 // Media Source Extensions, so anything already made - the loop, a seek back,
 // the next visit - plays at once. Where that cannot work (no MSE, codec not
 // supported) the older live stream from /api/media/interp/stream is the
@@ -25,7 +25,8 @@
 // playbackPosition) and a seek asks for a new stream from there.
 //
 // Needs player.js (startPlayback, setPreviewEnhancement, playbackPosition,
-// infoRequestUrl).
+// infoRequestUrl) and js/player-video.js, which calls applySmoothMotion and
+// renderSmoothSettings when they are there.
 
 const interpRoutes = { config: '/api/media/interp/config', stream: '/api/media/interp/stream',
   seg: '/api/media/interp/seg', complete: '/api/media/interp/complete',
@@ -44,14 +45,6 @@ function loadInterpConfig() {
     .catch(() => interpConfig);
 }
 
-// localStorage throws in some private modes; the defaults are fine there.
-function storedSetting(key) {
-  try { return localStorage.getItem(key); } catch (e) { return null; }
-}
-function storeSetting(key, value) {
-  try { localStorage.setItem(key, value); } catch (e) { /* not remembered, still applied */ }
-}
-
 function smoothMotionWanted() {
   return storedSetting(SMOOTH_MOTION_KEY) === '1';
 }
@@ -68,113 +61,6 @@ function bandwidthLabel(mbps) {
   return mbps ? `${mbps} Mbit/s` : 'Max (no cap)';
 }
 
-function formatFps(fps) {
-  return String(Math.round(fps * 100) / 100);
-}
-
-// The screen's refresh rate: the spacing of this window's animation frames,
-// measured over a rolling window while a video plays, NOT once per page. It is
-// the rate the window really renders at, on whichever monitor it sits - a
-// window on a 240 Hz screen beside a 120 Hz main screen, or a monitor whose
-// rate was just changed, is followed within seconds (user, 2026-09-20: a video
-// delivered at 240 fps was shown at 120). Phones with adaptive refresh run the
-// browser at 60 Hz while a page is idle and only speed up for motion (a 144 Hz
-// phone measured 60, user 2026-09-18) - hence measuring WHILE PLAYING, and the
-// viewer can still set the rate per device. A set rate is never overridden,
-// only shown beside the measured one.
-const DISPLAY_HZ_KEY = 'playerDisplayHz';            // 'auto' or a number
-const DISPLAY_HZ_CHOICES = [60, 90, 100, 120, 144, 165, 240];
-const HZ_GAPS = 150;                                 // frame gaps kept (about 1 s at 144 Hz)
-
-function displayHzSetting() {
-  const v = Number(storedSetting(DISPLAY_HZ_KEY));
-  return DISPLAY_HZ_CHOICES.includes(v) ? v : 'auto';
-}
-
-const hzGaps = [];
-let hzTicking = false;
-let hzLast = null;
-let hzUntil = 0;
-
-// Measuring costs one callback per frame, so it runs while a video plays -
-// which is also when an adaptive screen runs at its full rate - and for a
-// moment whenever someone asks (opening the menu, planning a stream). Any
-// playing video Smooth motion looks after counts - the library preview's and
-// the music page's song video, which the rate was never measured for.
-function hzWanted() {
-  if (performance.now() < hzUntil) return true;
-  if (document.visibilityState !== 'visible') return false;
-  for (const v of document.querySelectorAll('video')) {
-    if (!v.paused && (v._smooth || v.closest('#mediaPreviewBody'))) return true;
-  }
-  return false;
-}
-
-function hzTick(now) {
-  if (hzLast !== null) {
-    const gap = now - hzLast;
-    if (gap > 0.4 && gap < 250) {                    // a tab coming back skips a long gap
-      hzGaps.push(gap);
-      if (hzGaps.length > HZ_GAPS) hzGaps.shift();
-    }
-  }
-  hzLast = now;
-  if (!hzWanted()) { hzTicking = false; hzLast = null; return; }
-  requestAnimationFrame(hzTick);
-}
-
-function measureFor(seconds) {
-  hzUntil = Math.max(hzUntil, performance.now() + seconds * 1000);
-  if (hzTicking) return;
-  hzTicking = true;
-  hzLast = null;
-  requestAnimationFrame(hzTick);
-}
-
-// Playback starting, or the tab coming back while something plays, is when
-// measuring should run again: the ticker stops itself whenever nothing plays.
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') measureFor(0); });
-document.addEventListener('play', () => measureFor(0), true);
-
-// Rates screens run at. The output rate IS the measured rate, so it snaps to
-// the nearest of these only when that is within 5% (59.94 -> 60, 101.3 -> 100)
-// and is otherwise taken as it is: a 100 Hz TV read as 90 or 120 would judder.
-const KNOWN_HZ = [48, 50, 60, 72, 75, 85, 90, 100, 110, 120, 144, 155, 160, 165, 170, 175, 180,
-  200, 240, 280, 300, 360];
-const snapHz = (hz) => {
-  const near = KNOWN_HZ.reduce((best, c) => (Math.abs(c - hz) < Math.abs(best - hz) ? c : best), 60);
-  return Math.abs(near - hz) <= hz * 0.05 ? near : Math.round(hz);
-};
-
-// The fastest typical spacing (the 20th percentile, so a few quick frames
-// count but a single odd one does not), snapped as above. null until enough
-// frames have been seen to tell.
-function measuredHz(least = 40) {
-  if (hzGaps.length < least) return null;
-  const gaps = [...hzGaps].sort((a, b) => a - b);
-  return snapHz(1000 / gaps[Math.floor(gaps.length * 0.2)]);
-}
-
-const forgetHz = () => { hzGaps.length = 0; };
-
-// What is measured now, or a fresh measurement if nothing is (the first video
-// of a page). A hidden tab gets no animation frames: 60 after the timeout.
-function measureDisplayHz(least = 40) {
-  const have = measuredHz(least);
-  if (have) return Promise.resolve(have);
-  measureFor(2);
-  return new Promise((resolve) => {
-    const started = performance.now();
-    const wait = () => {
-      const hz = measuredHz(least);
-      if (hz) { resolve(hz); return; }
-      if (performance.now() - started > 2500) { resolve(measuredHz(8) || 60); return; }
-      setTimeout(wait, 100);
-    };
-    wait();
-  });
-}
-
 // {hz: what to plan with, measured: whether that is the measured rate,
 //  now: what this window renders at right now, null until it is known}.
 async function displayHz() {
@@ -188,8 +74,8 @@ async function displayHz() {
 // second) or {reason}. The output is the screen's rate, or an even fraction of
 // it when the server's ceiling (or 16x the video) is lower - a 360 Hz screen
 // gets 180 fps, each frame shown twice - so every frame stays equally long.
-const SMOOTH_MIN_RATIO = 1.1;     // server.py INTERP_MIN_RATIO: less barely moves
-const SMOOTH_MAX_RATIO = 16;      // server.py INTERP_MAX_RATIO
+const SMOOTH_MIN_RATIO = 1.1;     // server/__init__.py INTERP_MIN_RATIO: less barely moves
+const SMOOTH_MAX_RATIO = 16;      // server/__init__.py INTERP_MAX_RATIO
 
 const formatRatio = (r) => `${Math.round(r * 100) / 100}×`;
 
@@ -252,36 +138,11 @@ function watchScreenRate(video) {
   }, HZ_WATCH_MS);
 }
 
-function stopSegments(st) {
-  if (st.run) {
-    st.run.stopped = true;
-    st.run.abort.abort();
-    st.run = null;
-  }
-}
-
-function playOriginal(video, at) {
-  const st = video._smooth;
-  stopSegments(st);
-  // Already playing the file (Smooth motion was asked for but declined): keep
-  // it running rather than reloading it from the same spot.
-  if (!st.active && (video.getAttribute('src') || '').split('#')[0] === st.f.url) return;
-  st.active = false;
-  st.mode = 'original';
-  video._timeline = null;
-  video.loop = video._smooth.loop !== false;
-  // A media fragment, not currentTime at loadedmetadata: that early, Chrome
-  // cannot seek a WebM yet and snaps a seek to 60 s back to 0 (measured).
-  video.src = at > 0 ? `${st.f.url}#t=${at.toFixed(2)}` : st.f.url;
-  startPlayback(video);
-}
-
 // ------------------------------------------------------------ segment playback --
-// The server keeps interpolated video as 2-second segments on disk (server.py,
-// /api/media/interp/seg), so what was made once plays at once: looping, seeking
+// The server keeps interpolated video as 2-second segments on disk
+// (/api/media/interp/seg), so what was made once plays at once: looping, seeking
 // back, the next visit. The segments carry the file's own timeline, so the
 // element's currentTime is the file's time and seeking and looping are native.
-const SEG_AHEAD_S = 8;           // keep this much buffered ahead of the playhead
 const SEG_KEEP_BEHIND_S = 10;    // on a full buffer, drop what lies further behind
 
 function segUrl(st, mbps, name, extra = '') {
@@ -514,6 +375,44 @@ async function offerSmoothDownload(video, entry) {
   }
 }
 
+// ---- the library page's context menu (js/media.js calls these; its helpers draw the rows) ----
+
+// "video.mp4" playing Smooth motion at 119.88 fps -> "video.smooth-119.88fps.mp4":
+// the name /api/media/interp/download gives the attachment too.
+function smoothMotionFileName(name, fps) {
+  const dot = name.lastIndexOf('.');
+  return `${dot > 0 ? name.slice(0, dot) : name}.smooth-${formatFps(fps)}fps.mp4`;
+}
+
+// Same o (output fps) and mbps (bandwidth cap) the preview is playing with
+// (segUrl), so the download reuses whatever is already cached
+// on the vision worker instead of making a different variant.
+function smoothMotionDownloadUrl(item, st) {
+  const q = new URLSearchParams({ root: item.root || '', path: item.path,
+    o: String(st.out), mbps: String(bandwidthCap(interpConfig)) });
+  return `/api/media/interp/download?${q}`;
+}
+
+function addSmoothMotionMenuItem(menu, item, fps, url, name) {
+  return addContextMenuItem(menu, `Download smooth motion (${formatFps(fps)} fps)`,
+    () => downloadFile(url, name));
+}
+
+// Smooth motion not playing: the same entry, but only once the server says the
+// whole video already exists that way (cachedSmoothDownload). The
+// menu is open by then; `shown` tells this opening from a later one.
+async function addCachedSmoothMenuItem(menu, after, item) {
+  const shown = menu.firstChild;
+  const found = await cachedSmoothDownload(item);
+  if (!found || menu.firstChild !== shown || !after.isConnected || !contextMenuIsOpen()) return;
+  after.textContent = 'Download original';
+  after.after(addSmoothMotionMenuItem(menu, item, found.fps, found.url, found.name));
+  const rect = menu.getBoundingClientRect();           // one row taller: stay on screen
+  if (rect.bottom > window.innerHeight - 8) {
+    menu.style.top = Math.max(4, window.innerHeight - rect.height - 8) + 'px';
+  }
+}
+
 // Segments where the browser can play them, else the live stream. A run that
 // was stopped on purpose (switched off, another cap, the next file) falls back
 // to nothing.
@@ -591,290 +490,12 @@ async function applySmoothMotion(video, at) {
   watchScreenRate(video);
 }
 
-// media.js calls this instead of setting src: plays `f` in `video`, smoothed
-// when the viewer has Smooth motion on. opts (the watch site, js/watch.js):
-// at = start there (resume), loop: false = play once, so 'ended' fires.
-function playPreviewVideo(video, f, opts = {}) {
-  const at = Math.max(0, Number(opts.at) || 0);
-  video._smooth = { f, info: null, hz: 0, out: 0, active: false, reason: '', generation: 0, loop: opts.loop };
-  video.addEventListener('ended', () => {
-    // Only the live stream ends; segments loop natively (video.loop).
-    if (video._smooth.loop !== false && video._smooth.active && video._smooth.mode === 'stream') startSmoothStream(video, 0);
-  });
-  video.addEventListener('error', () => {
-    const st = video._smooth;
-    // Not in the page: the error is the teardown's (clearPreviewBody), not a failure.
-    if (!st.active || !video.isConnected) return;
-    // The stream failed (worker busy with another viewer, worker down, ...):
-    // carry on with the original from the same place rather than a dead player.
-    const at = playbackPosition(video);
-    st.reason = 'the stream failed to start - the GPU may be busy with another stream';
-    setPreviewEnhancement('interpolation', { note: `Smooth motion: off - ${st.reason}` });
-    playOriginal(video, at);
-  });
-  if (smoothMotionWanted()) {
-    applySmoothMotion(video, at);
-  } else {
-    playOriginal(video, at);
-  }
-  // Stats for nerds stay open from one video to the next. The player wrap is
-  // added by the caller right after this returns.
-  if (videoStatsWanted) setTimeout(() => showVideoStats(video), 0);
-}
-
-// ------------------------------------------------------------ stats for nerds --
-// A live panel in the player's top left, like YouTube's "Stats for nerds":
-// frames shown and dropped, what is playing (the file, Smooth motion segments
-// or the live stream), buffer, network. Toggled from the video's right-click
-// menu (media.js); once open it stays open for the next video until closed.
-
-let videoStatsWanted = false;
-const STATS_HISTORY = 60;              // samples in the graphs (at 2 per second: 30 s)
-
-function formatBytes(n) {
-  if (n >= 1e9) return `${(n / 1e9).toFixed(2)} GB`;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(1)} MB`;
-  if (n >= 1e3) return `${(n / 1e3).toFixed(0)} kB`;
-  return `${n} B`;
-}
-
-function formatMbps(bitsPerSecond) {
-  return bitsPerSecond >= 1e6 ? `${(bitsPerSecond / 1e6).toFixed(1)} Mbit/s`
-    : `${(bitsPerSecond / 1e3).toFixed(0)} kbit/s`;
-}
-
-function videoStatsOpen(video) {
-  return !!(video && video._stats);
-}
-
-function toggleVideoStats(video) {
-  videoStatsWanted = !videoStatsOpen(video);
-  if (videoStatsWanted) showVideoStats(video);
-  else hideVideoStats(video);
-}
-
-function hideVideoStats(video) {
-  const s = video && video._stats;
-  if (!s) return;
-  s.closed = true;
-  clearInterval(s.timer);
-  s.panel.remove();
-  video._stats = null;
-}
-
-// Seconds of video buffered ahead of the playhead.
-function bufferedAhead(video) {
-  const b = video.buffered;
-  const t = video.currentTime;
-  for (let i = 0; i < b.length; i++) {
-    if (b.start(i) <= t + 0.05 && b.end(i) > t) return b.end(i) - t;
-  }
-  return 0;
-}
-
-function drawSparkline(canvas, values, max, color) {
-  const ctx = canvas.getContext('2d');
-  const w = canvas.width;
-  const h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
-  if (values.length < 2 || !(max > 0)) return;
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  values.forEach((v, i) => {
-    const x = (i / (STATS_HISTORY - 1)) * w;
-    const y = h - 1 - Math.min(1, v / max) * (h - 2);
-    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-  });
-  ctx.stroke();
-}
-
-function showVideoStats(video) {
-  if (!video || video._stats || !video.isConnected) return;
-  const wrap = video.closest('.media-player-wrap');
-  if (!wrap) return;
-  const panel = document.createElement('div');
-  panel.className = 'video-stats';
-  // Its own clicks must not reach the player (play/pause, fullscreen).
-  for (const ev of ['click', 'dblclick', 'contextmenu']) panel.addEventListener(ev, (e) => e.stopPropagation());
-  const head = document.createElement('div');
-  head.className = 'video-stats-head';
-  head.textContent = 'Stats for nerds';
-  const close = document.createElement('button');
-  close.type = 'button';
-  close.className = 'video-stats-close';
-  close.textContent = '×';
-  close.title = 'Close';
-  close.addEventListener('click', () => { videoStatsWanted = false; hideVideoStats(video); });
-  head.appendChild(close);
-  const list = document.createElement('dl');
-  panel.append(head, list);
-  const graph = (label) => {
-    const row = document.createElement('div');
-    row.className = 'video-stats-graph';
-    const text = document.createElement('span');
-    text.textContent = label;
-    const canvas = document.createElement('canvas');
-    canvas.width = 140;
-    canvas.height = 22;
-    row.append(text, canvas);
-    panel.appendChild(row);
-    return canvas;
-  };
-  const netCanvas = graph('Network');
-  const bufCanvas = graph('Buffer');
-  wrap.appendChild(panel);
-
-  const s = { panel, closed: false, netHistory: [], bufHistory: [], samples: [], presented: 0 };
-  video._stats = s;
-  // Frames that actually reached the screen, as the compositor counts them.
-  if (typeof video.requestVideoFrameCallback === 'function') {
-    const onFrame = (now, meta) => {
-      if (s.closed) return;
-      s.presented = meta.presentedFrames;
-      s.frameSize = `${meta.width} × ${meta.height}`;
-      video.requestVideoFrameCallback(onFrame);
-    };
-    video.requestVideoFrameCallback(onFrame);
-  }
-  const st = video._smooth || {};
-  if (!st.info && st.f) {
-    fetch(infoRequestUrl(st.f)).then((r) => (r.ok ? r.json() : null)).then((info) => {
-      if (info && !st.info) st.info = info;
-    }).catch(() => {});
-  }
-
-  // The screen this window renders on, as it is right now - it can change
-  // while the panel is open (another monitor, another refresh rate).
-  const screenNow = () => {
-    const set = displayHzSetting();
-    const live = measuredHz();
-    if (set === 'auto') return live ? ` on a ${live} Hz screen (measured)` : '';
-    return ` on a ${set} Hz screen (set)` + (live && live !== set ? `, measuring ${live} Hz now` : '');
-  };
-
-  const update = () => {
-    if (!video.isConnected) { hideVideoStats(video); return; }
-    const now = performance.now();
-    const q = video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality() : {};
-    const total = q.totalVideoFrames || 0;
-    const dropped = q.droppedVideoFrames || 0;
-    s.samples.push({ t: now, total, dropped, presented: s.presented });
-    while (s.samples.length > 1 && now - s.samples[0].t > 5000) s.samples.shift();
-    const first = s.samples[0];
-    const span = (now - first.t) / 1000;
-    const shownFps = span > 0.9 ? (s.presented - first.presented) / span : null;
-    const droppedRecent = dropped - first.dropped;
-    const decodedRecent = total - first.total;
-
-    const info = st.info || {};
-    const mode = st.mode === 'segments' && st.active ? 'segments'
-      : st.mode === 'stream' && st.active ? 'stream' : 'original';
-    const meta = st.meta || {};
-    const outFps = mode === 'original' ? Number(info.fps) || null : st.madeFps || st.out || null;
-    const ahead = bufferedAhead(video);
-
-    // Network: what the segment loader fetched in the last 3 s. The file and
-    // the live stream are fetched by the browser itself, which does not say.
-    let netRate = null;
-    let last = null;
-    if (mode === 'segments' && st.net) {
-      const recent = st.net.filter((n) => now - n.t < 3000);
-      netRate = (recent.reduce((a, n) => a + n.bytes, 0) * 8) / 3;
-      last = st.net[st.net.length - 1] || null;
-    }
-    s.netHistory.push(netRate || 0);
-    s.bufHistory.push(ahead);
-    if (s.netHistory.length > STATS_HISTORY) s.netHistory.shift();
-    if (s.bufHistory.length > STATS_HISTORY) s.bufHistory.shift();
-    const conn = navigator.connection;
-
-    const rows = [
-      ['Playing', mode === 'segments' ? 'Smooth motion - segments from the server cache'
-        : mode === 'stream' ? 'Smooth motion - live stream' : 'original file'],
-      ['Frame rate', outFps ? `${formatFps(outFps)} fps${mode !== 'original' && Number(info.fps)
-        ? ` (${formatFps(Number(info.fps))} × ${Math.round((outFps / Number(info.fps)) * 100) / 100})` : ''}` : null],
-      ['Shown', shownFps === null ? '…' : `${shownFps.toFixed(1)} fps${screenNow()}`],
-      // Which screen this window is on: its position tells it apart from the
-      // others in chrome://gpu's display list, where each display's own
-      // refresh rate is listed (two screens of the same size are otherwise
-      // impossible to tell apart from in here).
-      ['Window', `at ${Math.round(window.screenX)}, ${Math.round(window.screenY)} on a `
-        + `${window.screen.width} × ${window.screen.height} screen`
-        + (window.devicePixelRatio !== 1 ? ` at ${window.devicePixelRatio}×` : '')],
-      ['Frames', `${total.toLocaleString()} decoded / ${dropped.toLocaleString()} dropped`
-        + (total ? ` (${((dropped / total) * 100).toFixed(2)}%)` : '')],
-      ['Last 5 s', `${decodedRecent} decoded, ${droppedRecent} dropped`],
-      ['Resolution', `${video.videoWidth} × ${video.videoHeight}`
-        + (currentPreviewEl === video && displayedMediaSize() ? ` → ${displayedMediaSize()} on screen` : '')],
-      ['Codecs', mode === 'segments' && meta.video_codec
-        ? `${meta.video_codec}${meta.audio_codec ? ` + ${meta.audio_codec}` : ''}`
-        : [info.video_codec, info.audio_codec].filter(Boolean).join(' + ') || null],
-      ['Buffer', `${ahead.toFixed(1)} s ahead`],
-      ['Network', netRate === null ? 'fetched by the browser (not measurable here)'
-        : `${formatMbps(netRate)} now, ${formatBytes(st.net.reduce((a, n) => a + n.bytes, 0))} `
-          + `in ${st.net.length} segment${st.net.length === 1 ? '' : 's'}`],
-      ['Last segment', last ? `#${last.index}, ${formatBytes(last.bytes)}, ${Math.round(last.ms)} ms`
-        + (last.ms < 200 ? ' (from disk)' : ' (made while waiting)') : null],
-      ['Bandwidth cap', mode !== 'original' ? bandwidthLabel(bandwidthCap(interpConfig)) : null],
-      ['File bitrate', info.bit_rate ? formatMbps(info.bit_rate) : null],
-      ['Connection', conn && conn.downlink ? `~${conn.downlink} Mbit/s (${conn.effectiveType || '?'}), browser estimate` : null],
-      ['Position', `${formatPlaybackTime(playbackPosition(video))} / ${formatPlaybackTime(playbackDuration(video))}`],
-    ].filter(([, v]) => v !== null && v !== undefined && v !== '');
-    list.replaceChildren(...rows.flatMap(([k, v]) => {
-      const dt = document.createElement('dt');
-      dt.textContent = k;
-      const dd = document.createElement('dd');
-      dd.textContent = v;
-      return [dt, dd];
-    }));
-    drawSparkline(netCanvas, s.netHistory, Math.max(...s.netHistory, 1e6), '#6ee7b7');
-    drawSparkline(bufCanvas, s.bufHistory, Math.max(...s.bufHistory, SEG_AHEAD_S), '#93c5fd');
-  };
-  update();
-  s.timer = setInterval(update, 500);
-}
-
 // ------------------------------------------------------------ settings menu --
-
-function segmentedChoice(options, current, onPick) {
-  const group = document.createElement('div');
-  group.className = 'player-settings-choice';
-  for (const [label, value] of options) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.textContent = label;
-    b.setAttribute('aria-pressed', String(value === current));
-    if (value === current) b.classList.add('selected');
-    b.addEventListener('click', () => onPick(value));
-    group.appendChild(b);
-  }
-  return group;
-}
-
-async function renderPlayerSettings(menu, video) {
-  const cfg = (await loadInterpConfig()) || { bitrates_mbps: [0], default_mbps: 0, available: false,
+// This feature's part of the gear menu (player-video.js renderPlayerSettings).
+function renderSmoothSettings(menu, video, config, heading, note, rerender) {
+  const cfg = config || { bitrates_mbps: [0], default_mbps: 0, available: false,
     reason: 'the server did not answer' };
   const st = video._smooth;
-  menu.innerHTML = '';
-
-  const heading = (text) => {
-    const h = document.createElement('div');
-    h.className = 'player-settings-label';
-    h.textContent = text;
-    menu.appendChild(h);
-  };
-  const note = (text) => {
-    const p = document.createElement('div');
-    p.className = 'player-settings-note';
-    p.textContent = text;
-    menu.appendChild(p);
-  };
-  const rerender = () => renderPlayerSettings(menu, video);
-
-  // How far a video filmed sideways is turned (js/rotate.js). First, because
-  // the turn chip in the preview header opens this menu to change it.
-  if (typeof renderTurnSettings === 'function') renderTurnSettings(menu, video, heading, note, rerender);
 
   heading('Smooth motion');
   menu.appendChild(segmentedChoice([['Off', false], ['On', true]], smoothMotionWanted(), (on) => {
@@ -940,34 +561,4 @@ async function renderPlayerSettings(menu, video) {
     rerender();
   }));
   note('Limits Smooth motion streams. Without Smooth motion the file is sent as it is stored.');
-}
-
-// The gear in the control bar (wrapWithCustomControls extras).
-function playerSettingsButton(video) {
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'custom-controls-btn player-settings-btn';
-  btn.title = 'Video settings';
-  btn.setAttribute('aria-label', 'Video settings');
-  btn.textContent = '⚙';
-  btn.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    const wrap = btn.closest('.media-player-wrap');
-    const open = wrap.querySelector('.player-settings-menu');
-    if (open) { open.remove(); return; }
-    const menu = document.createElement('div');
-    menu.className = 'player-settings-menu';
-    menu.addEventListener('click', (e) => e.stopPropagation());
-    menu.addEventListener('dblclick', (e) => e.stopPropagation());
-    wrap.appendChild(menu);
-    renderPlayerSettings(menu, video);
-    const close = (e) => {
-      if (!menu.isConnected) { document.removeEventListener('pointerdown', close, true); return; }
-      if (menu.contains(e.target) || btn.contains(e.target)) return;
-      menu.remove();
-      document.removeEventListener('pointerdown', close, true);
-    };
-    document.addEventListener('pointerdown', close, true);
-  });
-  return btn;
 }

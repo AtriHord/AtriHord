@@ -662,7 +662,7 @@
     });
     video.addEventListener('pause', () => saveProgress());
     // The media library's own player, as media.js builds it: the file or a
-    // Smooth motion stream (js/interp.js) with its settings menu (⚙: Smooth
+    // Smooth motion stream (js/player-video.js, modules/interp) with its settings menu (⚙: Smooth
     // motion, bandwidth, display rate, speed, stats), then the audio and
     // subtitle menus (js/tracks.js). Played once (no loop), from where the
     // viewer left off.
@@ -674,7 +674,7 @@
       video.src = startAt ? `${f.url}#t=${startAt.toFixed(2)}` : f.url;
     }
     video.loop = false;
-    const extras = smooth && typeof playerSettingsButton === 'function' ? [playerSettingsButton(video)] : [];
+    const extras = smooth && typeof playerSettingsExtras === 'function' ? playerSettingsExtras(video) : [];
     // Right click: Stats for nerds, as on the media page.
     if (typeof toggleVideoStats === 'function') {
       video.addEventListener('contextmenu', (e) => { e.preventDefault(); toggleVideoStats(video); });

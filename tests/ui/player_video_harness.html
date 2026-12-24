@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>Video player harness</title></head>
+<body>
+<p>Driven by tests/ui/player_video_ui_check.py - not a page for people.</p>
+<script>
+"use strict";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const stub = (name, body) => fetch("/__stub/" + name, { method: "POST", body: JSON.stringify(body || {}) }).then((r) => r.json());
+const check = (name, ok, detail) => stub("result", { name, ok: !!ok, detail: ok ? "" : JSON.stringify(detail === undefined ? "" : detail) });
+async function waitFor(fn, ms = 8000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) {
+    try { const v = await fn(); if (v) return v; } catch (e) { /* not there yet */ }
+  }
+  return null;
+}
+const asked = async (part) => (await stub("log")).filter((p) => p.includes(part));
+
+let frame = null;
+async function open(url) {
+  if (frame) frame.remove();
+  frame = document.createElement("iframe");
+  frame.style.cssText = "width:1250px;height:850px;border:0";
+  document.body.appendChild(frame);
+  await new Promise((resolve) => { frame.onload = resolve; frame.src = url; });
+  return frame.contentWindow;
+}
+
+// Each page: how its video is opened, where the gear and its menu are, and whether it turns videos (js/rotate.js).
+const PAGES = {
+  library: { url: "/media.html", turns: true, api: "/api/media/interp/",
+    start: async (d) => (await waitFor(() => d.querySelector('#mediaGrid .media-tile[data-path="clip.mp4"]'))).click(),
+    video: "#mediaPreviewBody video", gear: ".player-settings-btn", menu: ".player-settings-menu" },
+  watch: { url: "/watch.html", api: "/api/media/interp/",
+    start: async (d, w) => { w.location.hash = "#/play/" + Object.keys((await (await fetch("/api/watch/library")).json()).items)[0]; },
+    video: "video.wa-video", gear: ".player-settings-btn", menu: ".player-settings-menu" },
+  share: { url: "/share/tok", api: "/api/public/share/tok/interp/",
+    start: async (d) => (await waitFor(() => d.querySelector("#shareGrid .media-tile"))).click(),
+    video: "#mediaPreviewBody video", gear: ".player-settings-btn", menu: ".player-settings-menu" },
+  music: { url: "/music.html", api: "/api/media/interp/",
+    start: async (d) => { (await waitFor(() => d.querySelector(".mu-track-play, .mu-card-play, [data-song] button, [data-song]"))).click();
+      await waitFor(() => !d.getElementById("muStageModes").hidden);
+      d.getElementById("muModeVideo").click(); },
+    video: "#muStageVideo", gear: "#muStageSettings", menu: "#muSettingsMenu" },
+};
+const shown = (el) => !!el && !el.hidden;
+
+async function run(name, page, without) {
+  const at = `${name}, ${without ? "without" : "with"} the module: `;
+  const say = (text, ok, detail) => check(at + text, ok, detail);
+  localStorage.clear();
+  localStorage.setItem("playerDisplayHz", "120");
+  await stub("config", { without });
+  const w = await open(page.url), d = w.document;
+  const lines = (sel) => Array.from(d.querySelectorAll(`${page.menu} ${sel}`)).map((e) => e.textContent);
+  await page.start(d, w);
+  const video = await waitFor(() => { const v = d.querySelector(page.video); return v && v.currentTime > 0.2 && v; });
+  await say("the video plays its own file", video && /\/file\?|\/api\/media\/file/.test(video.currentSrc), video && video.currentSrc);
+  if (!video) return;
+  const gear = d.querySelector(page.gear);
+  if (without && !page.turns) {
+    await say("no gear, its menu would be empty", !shown(gear));
+  } else {
+    await say("there is a gear", shown(gear));
+    gear.click();
+    await waitFor(() => lines(".player-settings-label").length);
+    const want = [...(page.turns ? ["Turn the picture"] : []), ...(without ? [] : ["Smooth motion", "Screen refresh", "Bandwidth cap (Mbit/s)"])];
+    await say("the menu's parts, in this order", JSON.stringify(lines(".player-settings-label")) === JSON.stringify(want), lines(".player-settings-label"));
+    if (!without) {
+      const group = (n) => d.querySelectorAll(`${page.menu} .player-settings-choice`)[n + (page.turns ? 1 : 0)];
+      const picked = (n) => Array.from(group(n).querySelectorAll(".selected")).map((b) => b.textContent).join();
+      await say("off, 120 Hz and the server's cap are picked", picked(0) === "Off" && /120/.test(picked(1)) && /20/.test(picked(2)), [picked(0), picked(1), picked(2)]);
+      Array.from(group(0).children).find((b) => b.textContent === "On").click();
+      const smooth = await waitFor(() => video._smooth.active && video._smooth.mode === "segments" && video.src.startsWith("blob:") && video.readyState > 2 && video);
+      await say("switched on: plays the interpolated segments", smooth, { smooth: { ...video._smooth, f: 0, run: 0 }, src: video.src });
+      const segs = await asked(page.api + "seg");
+      await say("asked for this screen's rate and the cap", segs.length > 2 && segs.every((p) => /o=120&/.test(p) && /mbps=20&/.test(p)), segs.slice(0, 3));
+      await say("goes on from there", await waitFor(() => !video.paused && video.currentTime > 0.6), [video.paused, video.currentTime]);
+      await waitFor(() => picked(0) === "On");
+      await say("the menu says On", picked(0) === "On" && localStorage.getItem("playerSmoothMotion") === "1", picked(0));
+      Array.from(group(2).children).find((b) => /^5/.test(b.textContent)).click();
+      await say("another cap asks for other segments", await waitFor(async () => (await asked(page.api + "seg")).some((p) => /mbps=5&/.test(p))));
+      await waitFor(() => video._smooth.mode === "segments" && video._smooth.active && video.readyState > 2);
+    }
+  }
+  if (typeof w.eval("typeof toggleVideoStats") === "string" && name !== "music") {
+    w.toggleVideoStats(video);
+    const rows = await waitFor(() => { const t = Array.from(d.querySelectorAll(".video-stats dt")).map((e) => e.textContent); return t.length > 3 && t; });
+    await say("Stats for nerds", rows && rows.includes("Position") && rows.includes("Bandwidth cap") === !without, rows);
+  }
+  if (name === "library") {
+    d.querySelector('#mediaGrid .media-tile[data-path="clip.mp4"]').dispatchEvent(new w.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 90, clientY: 90 }));
+    await sleep(500);
+    const rows = Array.from(d.querySelectorAll("#mediaContextMenu .context-menu-item")).map((e) => e.textContent).filter((t) => /Download/.test(t));
+    await say("the downloads in its context menu", JSON.stringify(rows) === JSON.stringify(without ? ["Download"] : ["Download original", "Download smooth motion (120 fps)"]), rows);
+  }
+  if (!without) {
+    const group = () => d.querySelectorAll(`${page.menu} .player-settings-choice`)[page.turns ? 1 : 0];
+    if (!group()) gear.click();
+    (await waitFor(() => group() && Array.from(group().children).find((b) => b.textContent === "Off"))).click();
+    await say("switched off: the file again", await waitFor(() => /\/file\?|\/api\/media\/file/.test(video.src) && video._smooth.mode === "original"), [video.src, video._smooth.mode]);
+  } else {
+    await say("nothing asked of the module", !(await asked("/interp/")).length, await asked("/interp/"));
+  }
+  await say("no script errors", !w.__errors.length, w.__errors);
+
+  // On from the start: the setting of this device, also when the module has gone since.
+  localStorage.setItem("playerSmoothMotion", "1");
+  const w2 = await open(page.url);
+  await page.start(w2.document, w2);
+  const v2 = await waitFor(() => { const v = w2.document.querySelector(page.video); return v && v.currentTime > 0.1 && v; });
+  await say(without ? "Smooth motion still on for this device: plays the file" : "on for this device: smooth from the start",
+    v2 && (without ? /\/file\?/.test(v2.currentSrc) : v2.src.startsWith("blob:")), v2 && v2.currentSrc);
+  await say("... without script errors", !w2.__errors.length, w2.__errors);
+}
+
+async function main() {
+  for (const without of [false, true]) {
+    for (const [name, page] of Object.entries(PAGES)) {
+      try { await run(name, page, without); } catch (e) { await check(`${name}, ${without ? "without" : "with"} the module: the harness`, false, String(e.stack || e)); }
+    }
+  }
+  for (const without of [false, true]) {
+    await stub("config", { without });
+    const s = await open("/media.html#settings/" + (without ? "gpu" : "smooth-motion"));
+    const names = await waitFor(() => { const t = Array.from(s.document.querySelectorAll(".settings-nav a, .settings-nav button")).map((a) => a.textContent); return t.length > 5 && t; });
+    const at = (names || []).findIndex((t) => t.startsWith("Smooth motion"));
+    const what = `settings, ${without ? "without" : "with"} the module: `;
+    await check(what + (without ? "no Smooth motion section" : "the section follows Live upscaling"), names && (without ? at < 0 : at > 0 && names[at - 1].startsWith("Live upscaling") && names[at + 1].startsWith("Character blacklist")), names);
+    if (!without) await check(what + "its form is drawn", await waitFor(() => /Offer Smooth motion in the video player/.test(s.document.body.textContent)));
+    await check(what + "no script errors", !s.__errors.length, s.__errors);
+  }
+
+  // A worker that is away, and one whose segments cannot be had.
+  localStorage.clear();
+  localStorage.setItem("playerSmoothMotion", "1");
+  await stub("config", { without: false, available: false, reason: "the GPU is switched off" });
+  const w = await open("/media.html");
+  await PAGES.library.start(w.document, w);
+  const v = await waitFor(() => { const x = w.document.querySelector("#mediaPreviewBody video"); return x && x.currentTime > 0.1 && x; });
+  await check("not available: the file plays, and the reason is kept", v && /\/file\?/.test(v.currentSrc) && v._smooth.reason === "the GPU is switched off", v && [v.currentSrc, v._smooth.reason]);
+  await stub("done");
+}
+main();
+</script>
+</body>
+</html>

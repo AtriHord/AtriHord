@@ -1290,7 +1290,7 @@ body.music-app {
   color: var(--ink);
   overflow-wrap: anywhere;
 }
-/* js/interp.js builds its settings menu out of these classes; the library
+/* js/player-video.js builds its settings menu out of these classes; the library
    gets them from css/main.css, which this page does not load. Same shape,
    this page's tokens. */
 .player-settings-menu {

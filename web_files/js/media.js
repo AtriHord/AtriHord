@@ -122,42 +122,6 @@ function upscaledFileName(name, upscaled) {
   return `${dot > 0 ? name.slice(0, dot) : name}${upscaled.cover ? '.cover' : ''}.upscaled-${scale}x${upscaled.ext || '.webp'}`;
 }
 
-// "video.mp4" playing Smooth motion at 119.88 fps -> "video.smooth-119.88fps.mp4":
-// the name /api/media/interp/download gives the attachment too.
-function smoothMotionFileName(name, fps) {
-  const dot = name.lastIndexOf('.');
-  return `${dot > 0 ? name.slice(0, dot) : name}.smooth-${formatFps(fps)}fps.mp4`;
-}
-
-// Same o (output fps) and mbps (bandwidth cap) the preview is playing with
-// (js/interp.js's segUrl), so the download reuses whatever is already cached
-// on the vision worker instead of making a different variant.
-function smoothMotionDownloadUrl(item, st) {
-  const q = new URLSearchParams({ root: item.root || '', path: item.path,
-    o: String(st.out), mbps: String(bandwidthCap(interpConfig)) });
-  return `/api/media/interp/download?${q}`;
-}
-
-function addSmoothMotionMenuItem(menu, item, fps, url, name) {
-  return addContextMenuItem(menu, `Download smooth motion (${formatFps(fps)} fps)`,
-    () => downloadFile(url, name));
-}
-
-// Smooth motion not playing: the same entry, but only once the server says the
-// whole video already exists that way (js/interp.js cachedSmoothDownload). The
-// menu is open by then; `shown` tells this opening from a later one.
-async function addCachedSmoothMenuItem(menu, after, item) {
-  const shown = menu.firstChild;
-  const found = await cachedSmoothDownload(item);
-  if (!found || menu.firstChild !== shown || !after.isConnected || !contextMenuIsOpen()) return;
-  after.textContent = 'Download original';
-  after.after(addSmoothMotionMenuItem(menu, item, found.fps, found.url, found.name));
-  const rect = menu.getBoundingClientRect();           // one row taller: stay on screen
-  if (rect.bottom > window.innerHeight - 8) {
-    menu.style.top = Math.max(4, window.innerHeight - rect.height - 8) + 'px';
-  }
-}
-
 // `item` is either a file entry (has url/type/name/path) from the folder
 // grid, recent strip, search results, or open preview - or a plain
 // {path, name, isFolder: true} for a folder tile, which only gets the
@@ -183,13 +147,13 @@ function showContextMenu(x, y, item) {
     });
 
     // The video playing in the open preview, if any (also used below for
-    // Smooth motion download and stats-for-nerds - js/interp.js).
+    // Smooth motion download and stats-for-nerds - js/player-video.js).
     const previewVideo = typeof toggleVideoStats === 'function' && item.type === 'video'
       && currentPreviewKey === previewKeyFor(item)
       ? document.querySelector('#mediaPreviewBody video') : null;
     // While it plays Smooth motion, both versions - same idea as the upscaled
     // picture below, one flight up: the picture is enhanced by upscale.js, the
-    // video by interp.js, and a file is never both.
+    // video by the module interp, and a file is never both.
     const smooth = previewVideo && previewVideo._smooth && previewVideo._smooth.active
       ? previewVideo._smooth : null;
     // While the open preview shows this file's upscaled copy, both versions.
@@ -247,7 +211,7 @@ function showContextMenu(x, y, item) {
     // 2D -> 3D (window.Stereo3d of the stereo3d module): admins only, videos and pictures only.
     if (viewerIsAdmin && window.Stereo3d && Stereo3d.canConvert(item)) addConvert3dMenuItems(menu, item);
 
-    // YouTube-style stats for the video above (js/interp.js).
+    // YouTube-style stats for the video above (js/player-video.js).
     if (previewVideo) {
       addContextMenuItem(menu, videoStatsOpen(previewVideo) ? 'Hide stats for nerds' : 'Stats for nerds', () => {
         hideContextMenu();
@@ -5374,8 +5338,8 @@ function openMediaPreview(f, previewList = currentFilesList, { push = true, rest
       applyMediaSizing(video, video.videoWidth, video.videoHeight);
       video.style.opacity = '1';
     });
-    // js/interp.js plays the file or a Smooth motion stream. Checked, not assumed:
-    // a browser holding an older cached media.html has no interp.js at all.
+    // js/player-video.js plays the file or a Smooth motion stream. Checked, not assumed:
+    // a browser holding an older cached media.html does not load it.
     const smooth = !room && typeof playPreviewVideo === 'function';
     if (smooth) {
       playPreviewVideo(video, f);
@@ -5386,7 +5350,7 @@ function openMediaPreview(f, previewList = currentFilesList, { push = true, rest
     attachContextMenu(video, () => f);
     if (!hidden) trackPreviewListening(video, f);
     if (room) PartyGallery.element(video);
-    body.appendChild(wrapWithCustomControls(video, { extras: smooth ? [playerSettingsButton(video)] : [] }));
+    body.appendChild(wrapWithCustomControls(video, { extras: smooth && typeof playerSettingsExtras === 'function' ? playerSettingsExtras(video) : [] }));
     if (!hidden && typeof startPreviewTurn === 'function') startPreviewTurn(video, f);
     // Audio track and subtitle menus (js/tracks.js), once the control bar is in the page.
     if (!hidden && typeof attachPreviewTracks === 'function') attachPreviewTracks(video, f);

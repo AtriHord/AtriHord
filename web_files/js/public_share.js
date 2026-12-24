@@ -341,9 +341,12 @@ upscaleRoutes.ask = `/api/public/share/${token}/upscale`;
 upscaleRoutes.quietWhenOff = true;
 upscaleRoutes.setModel = null;           // a visitor does not re-decide the library's models
 loadUpscaleConfig();
-interpRoutes.config = `/api/public/share/${token}/interp/config`;
-interpRoutes.seg = `/api/public/share/${token}/interp/seg`;
-interpRoutes.cacheOnly = true;
+// Smooth motion (modules/interp), where the server has it: only what is cached already.
+if (typeof interpRoutes === 'object') {
+  interpRoutes.config = `/api/public/share/${token}/interp/config`;
+  interpRoutes.seg = `/api/public/share/${token}/interp/seg`;
+  interpRoutes.cacheOnly = true;
+}
 // What the preview shows now, for upscale.js.
 let currentPreviewKey = '';
 
@@ -400,7 +403,7 @@ function openPreview(f, previewList = activePreviewList, { push = true } = {}) {
       video.style.opacity = '1';
     });
     playPreviewVideo(video, f);
-    body.appendChild(wrapWithCustomControls(video, { extras: [playerSettingsButton(video)] }));
+    body.appendChild(wrapWithCustomControls(video, { extras: playerSettingsExtras(video) }));
   } else if (f.type === 'audio') {
     // Same video-with-poster trick as the Media Library: a track with a
     // cover plays through <video> so it gets the same dark controls bar

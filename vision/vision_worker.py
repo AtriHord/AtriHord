@@ -59,6 +59,7 @@ import numpy as np
 from flask import Flask, jsonify, request
 from PIL import Image
 
+import features                 # which features are installed here
 import gpus                     # which GPU does which job; before anything that loads CUDA
 import genre                    # Discogs-EffNet music styles, next to this file
 import names                    # character names from a second tagger
@@ -866,7 +867,7 @@ def status():
             "images": STATE["images"],
             "loaded": [k for k in ("florence", "tagger", "namer", "faces", "genre") if k in MODELS]
                       + ["upscale:" + n for n in upscaler.loaded()],
-            "upscale_models": sorted(upscaler.MODEL_SPECS),
+            "upscale_models": sorted(upscaler.MODEL_SPECS),     # known, not: installed. That is /v1/features
             "upscales": STATE["upscales"], "upscale_waiting": STATE["upscale_waiting"],
             "upscale_max_output_px": int(cfg.get("upscale_max_output_px") or 0),
             "upscale_max_work_px": int(cfg.get("upscale_max_work_px") or 0),
@@ -889,6 +890,29 @@ def status():
         body["vram_allocated_mb"] = round(sum(t.cuda.memory_allocated(i) for i in cards) / 2**20)
         body["vram_peak_mb"] = round(sum(t.cuda.max_memory_allocated(i) for i in cards) / 2**20)
     return jsonify(body)
+
+
+def feature_paths():
+    """Where this worker loads each feature from, for features.report()."""
+    cfg, icfg, scfg = config(), interp_config(), stereo_config()
+    namer = {**DEFAULT_NAMER, **(cfg.get("namer") or {})}
+    return {"tagger": tagger_config()["dir"],
+            "namer": None if cfg.get("namer") is False else os.path.join(BASE_DIR, namer["dir"]),
+            "florence": os.path.join(features.hub_dir(), "models--" + FLORENCE.replace("/", "--"), "snapshots", FLORENCE_REVISION),
+            "faces": os.path.join(face_model_root(), "models", FACE_MODEL),
+            "genre": cfg["genre_model_dir"], "genre_model": genre.MODEL_NAME,
+            "upscale": cfg["upscale_model_dir"], "upscalers": {k: v["file"] for k, v in upscaler.MODEL_SPECS.items()},
+            "interp_missing": interp_available(icfg)[1], "stereo_missing": stereo_available(scfg)[1],
+            "nunif": os.path.join(scfg["home"], "nunif")}
+
+
+@app.route("/v1/features")
+def feature_status():
+    """What is installed here: {"features": {id: {"ok", "missing", "models"?}}}, ids from features.json. The
+    server compares it with what its modules need. Not part of /v1/status, which answers without the token."""
+    if not authorised(request):
+        return jsonify({"error": "unauthorised"}), 401
+    return jsonify({"features": features.report(feature_paths())})
 
 
 @app.route("/v1/pause", methods=["POST"])

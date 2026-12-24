@@ -25,7 +25,6 @@ const SECTIONS = [
   { id: 'vision-worker', title: 'Vision worker', group: 'AI and GPU', about: 'Address, state' },
   { id: 'image-processing', title: 'Image processing', group: 'AI and GPU', about: 'Indexer passes, review rules' },
   { id: 'live-upscaling', title: 'Live upscaling', group: 'AI and GPU', about: 'Models, sizes, cache' },
-  { id: 'smooth-motion', title: 'Smooth motion', group: 'AI and GPU', about: 'Frame rates, bandwidth' },
   { id: 'character-blacklist', title: 'Character blacklist', group: 'AI and GPU', about: 'Characters kept out' },
   { id: 'modules', title: 'Modules', group: 'Server', about: 'Optional features' },
   { id: 'environment', title: 'Server start', group: 'Server', about: 'Addresses and folders set outside' },
@@ -347,10 +346,6 @@ function schemaForm(schemaId) {
 
 function renderGeneral(view) {
   view.append(schemaForm('general'));
-}
-
-function renderSmoothMotion(view) {
-  view.append(schemaForm('interpolation'));
 }
 
 async function renderAppearance(view) {
@@ -1802,7 +1797,6 @@ const RENDERERS = {
   downloads: renderDownloads,
   'image-processing': renderImageProcessing,
   'live-upscaling': renderLiveUpscaling,
-  'smooth-motion': renderSmoothMotion,
   'song-covers': renderSongCovers,
   'video-trim': renderVideoTrim,
   'character-blacklist': renderCharacterBlacklist,

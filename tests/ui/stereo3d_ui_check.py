@@ -6,7 +6,8 @@ select mode; settings page: the 2D to 3D card) against a STUBBED API.
     python tests/ui/stereo3d_ui_check.py --serve 8766 --media-dir DIR [--overlay DIR]   # by hand, see below
 
 A small stub server serves the real web_files/ pages with the VR module
-(modules/vr) and the 2D to 3D module (modules/stereo3d, its API stubbed)
+(modules/vr), the 2D to 3D module (modules/stereo3d, its API stubbed) and the
+Smooth motion module (modules/interp; player_video_ui_check.py is about that one)
 installed beside them (module slots filled, /js/modules/<id>/, /vr.html; a
 last pass goes without the 2D to 3D module; external stylesheet and script tags are dropped, a console/error hook
 is injected) and answers /api/* from a scripted configuration, logging every
@@ -117,9 +118,9 @@ HOOK = ("<script>window.__errors=[];(function(){var ce=console.error;console.err
         "})();</script>")
 
 # server.py GUEST_ALLOWED_FILES as deployed before P8 (P4/P5), copied so the harness can replay the redirect
-GUEST_ALLOWED_FILES = {"media.html", "js/media.js", "js/gallery.js", "js/player.js",
+GUEST_ALLOWED_FILES = {"media.html", "js/media.js", "js/gallery.js", "js/player.js", "js/player-video.js",
                        "js/overlay-dismiss.js", "js/user-profile.js", "js/upscale.js",
-                       "js/interp.js", "genres.html", "js/genres.js", "music.html", "js/music.js",
+                       "genres.html", "js/genres.js", "music.html", "js/music.js",
                        "js/listen_time.js"}
 
 
@@ -234,6 +235,9 @@ class Handler(BaseHTTPRequestHandler):
         if rel.startswith("js/modules/stereo3d/"):
             full = ""
             module_file = None if cfg.get("no3d") else module_pages.file("stereo3d", rel[len("js/modules/stereo3d/"):])
+        elif rel.startswith("js/modules/interp/"):
+            full = ""
+            module_file = module_pages.file("interp", rel[len("js/modules/interp/"):])
         elif rel.startswith("js/modules/vr/"):
             full = ""                              # only ever from the installed module, never from web_files
             module_file = module_pages.file("vr", rel[len("js/modules/vr/"):]) if vr else None
@@ -492,7 +496,7 @@ def main():
         OVERLAY = os.path.normpath(os.path.abspath(args.overlay))
     if args.media_dir:
         MEDIA_DIR = os.path.normpath(os.path.abspath(args.media_dir))
-    module_pages.install("vr", stubbed=("stereo3d",))
+    module_pages.install("vr", stubbed=("interp", "stereo3d"))
     if args.serve:
         return serve_by_hand(args.serve)
     chrome = find_chrome(args.chrome)

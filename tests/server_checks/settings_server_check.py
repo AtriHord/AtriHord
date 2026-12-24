@@ -109,18 +109,35 @@ def check(label, cond, detail=""):
 
 #        without its module a feature has no section, no field and no way to save one
 status, data = call("get_settings", "/api/settings")
+ns["CONFIG"].setdefault("interpolation", {})["default_mbps"] = 40       # what somebody saved while the module was there
+check("without the Smooth motion module: no section, no value", status == 200 and "interpolation" not in [s["id"] for s in data["schema"]]
+      and not [k for k in data["values"] if k.startswith("interpolation.")])
+status, out = call("put_settings", "/api/settings", "PUT", {"values": {"interpolation.enabled": False}})
+check("... and its settings are refused", status == 400 and "interpolation.enabled" in out["errors"], out)
+status, out = call("put_settings", "/api/settings", "PUT", {"values": {"trash_purge_days": 11}})
+check("... saving others keeps what was set for it", status == 200
+      and json.load(open(os.path.join(tmp, "config.json"), encoding="utf-8"))["interpolation"]["default_mbps"] == 40, out)
 check("without the 2D to 3D module: no section, no value", status == 200 and "stereo3d" not in [s["id"] for s in data["schema"]]
       and not [k for k in data["values"] if k.startswith("stereo3d.")])
 status, out = call("put_settings", "/api/settings", "PUT", {"values": {"stereo3d.enabled": False}})
 check("... and its settings are refused", status == 400 and "stereo3d.enabled" in out["errors"], out)
-module_part.load(SERVER, "stereo3d", server_name, base_dir=tmp, app=app, config=ns["CONFIG"], schema=ns["SETTINGS_SCHEMA"],
-                 defaults=ns["DEFAULT_CONFIG"], readers=ns["SETTINGS_READERS"], checks=ns["SETTINGS_CHECKS"])
+for module in ("interp", "stereo3d"):
+    module_part.load(SERVER, module, server_name, base_dir=tmp, app=app, config=ns["CONFIG"], schema=ns["SETTINGS_SCHEMA"],
+                     defaults=ns["DEFAULT_CONFIG"], readers=ns["SETTINGS_READERS"], checks=ns["SETTINGS_CHECKS"])
 status, data = call("get_settings", "/api/settings")
 ids = [s["id"] for s in data["schema"]]
 #        vr_share is in the repo's server.py only until it is deployed; stereo3d (2D to 3D) is last
 check("GET schema sections", status == 200 and [i for i in ids if i != "vr_share"] ==
       ["general", "shares", "downloads", "image_processing", "vision_worker", "interpolation", "character_blacklist",
        "video_trim", "song_covers", "live_upscale", "stereo3d"], ids)
+check("Smooth motion's saved cap is used again, its other defaults are filled in", data["values"]["interpolation.default_mbps"] == 40
+      and data["values"]["interpolation.max_output_fps"] == 240, {k: v for k, v in data["values"].items() if k.startswith("interp")})
+for values, good in (({"interpolation.default_mbps": 7}, False), ({"interpolation.bitrates_mbps": [5, 10]}, False),
+                     ({"interpolation.bitrates_mbps": [7, 40], "interpolation.default_mbps": 7}, True),
+                     ({"interpolation.bitrates_mbps": [5, 10, 20, 40, 80, 0], "interpolation.default_mbps": 20}, True)):
+    status, out = call("put_settings", "/api/settings", "PUT", {"values": values})
+    check("the cap to start with must be one on offer: %s" % json.dumps(values), status == (200 if good else 400) and (
+        good or out["errors"] == {"interpolation.default_mbps": "must be one of the caps above"}), out)
 #        a setting nobody can reach is a setting that was lost: everything in config.json has a field, but for
 #        the GPU setting (its own section and routes) and what only a restart can change (Server start)
 def leaves(node, prefix=""):

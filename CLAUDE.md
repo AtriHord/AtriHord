@@ -60,7 +60,9 @@ running modules name for that page in `module.json` `"pages"` (`MODULES.page_htm
 `modules/party/` (check: `party_check.py`), the VR viewer `modules/vr/` (browser-only; `/vr.html` is a root page of
 the module, "View in VR" on the pages is `window.AtriVr` from its `vr-launch.js`), 2D to 3D conversion
 `modules/stereo3d/` (engine `server/engine.py`; checks `stereo3d_check.py`, `favorites3d_check.py`; the file-name
-rule for files that are 3D by nature stays in core, `stereo_names.py`). What `server.py` asks of a module goes
+rule for files that are 3D by nature stays in core, `stereo_names.py`), Smooth motion `modules/interp/` (its redo
+after a cut is `server/redo.py`; check `interp_server_check.py`; plain playback, the gear menu and Stats for nerds
+are core, `web_files/js/player-video.js`, check `tests/ui/player_video_ui_check.py`). What `server.py` asks of a module goes
 through `module_running(id)`, `module_feature(name)` (what a module gave with `core.provide`, or None) and
 `modules_emit(event, ...)`; every background thread of `server.py` is started in one block after
 `MODULES.load_all()`, because that work calls into modules. What a module needs on the host is declared in

@@ -1,4 +1,4 @@
-# Server-side modules: design (owner's decisions 2026-12-24; phases S1 to S4 are built)
+# Server-side modules: design (owner's decisions 2026-12-24; phases S1 to S5 are built)
 
 Owner, 2026-12-24: the next optional modules are **3D upconversion, upscaling, interpolation, auto-removal of bulk
 downloaded media, Party and VR**, and modules may carry server code. This replaces "a module never runs code on the
@@ -201,7 +201,7 @@ both.
 | S3 **built** | VR: `modules/vr/` (the viewer, three.js, `vr.html`, the share page's VR, the watch VR entry), browser-only; `esm`, `root_pages`, public page slots; "View in VR" split out of `stereo3d.js` into `vr-launch.js` (`window.AtriVr`) | VR no longer needs the 3D script; `vr_share.py` (the Samba share for Skybox) is another feature and stays |
 | S4 **built** | 3D upconversion: `modules/stereo3d/` (`server/engine.py`, today's `stereo3d.py`; routes, settings, threads; `stereo3d.js`, `settings-3d.js`); core additions: settings of modules, GPU rows per module, events, `late_decorator`, threads after the modules | first GPU task and worker thread; `stereo_names.py` (which file names are 3D by nature) stays in the core |
 | Setup **built** | `module_setup.py`: `needs`, `setup/user.py`, `setup/root.sh`, `module_manager.py setup`; Settings → Modules shows what is missing | has to be there before the first `index2.json`; no module uses it yet |
-| S5 | Interpolation | share routes through `provide` |
+| S5 **built** | Smooth motion (interpolation): `modules/interp/` (`server/__init__.py`, `server/redo.py`, today's `interp_redo.py`; routes, share routes, settings, the redo after a cut; `interp.js`, `settings-interp.js`). First, on its own: `js/player-video.js` split out of `js/interp.js`: playing a video, the gear menu, "Stats for nerds" and the screen's rate belong to every video and stay in the core | first settings `check`; `_share_cached_source` stays in the core, the 3D module uses it too |
 | S6 | Upscaling | most entangled; depends on S4/S5 patterns |
 | S7 | Auto-removal: move the existing feature as it is | like the others |
 | S8 | Auto-removal: generalized rules and the rule designer | new work, own design, see below |
@@ -223,6 +223,15 @@ script at its new place; 1.0.0 shows everything in 2D on `/vr.html`). `stereo_na
 (`stereo3d_queue.json`), the cache and the `stereo3d` block of `config.json` stay where they are. Without the install:
 no 3D button, no 3D section, `/api/media/3d/*` is a 404 (a POST a 405), nothing is converted, and the "3D only" filter
 finds only the files that are 3D by nature.
+
+**Deploying S5.** Smooth motion is no longer part of `server.py`. On the host, before the safe restart that brings the
+new `server.py`: `venv/bin/python module_manager.py install interp`. `server.py`, `gpu_control.py` and `web_files/` go
+together (`js/player-video.js` is new and every page with a video needs it); the old `interp_redo.py` and
+`web_files/js/interp.js` are no longer used and are deleted. The redo queue (`interp_redo.json`), the `interpolation`
+block of `config.json` and the segments on the vision worker stay where they are. Without the install: videos play from
+their files, also for a viewer who had Smooth motion on; the gear is gone where its menu would be empty (watch, music
+and share pages) and holds only "Turn the picture" on the media page; no settings section, no GPU row,
+`/api/media/interp/*` is a 404, and a cut queues nothing for it.
 
 **Deploying the setup part.** `module_setup.py` is a new file next to `server.py`; `module_manager.py` and `module_host.py`
 import it at start, so the three go together.
@@ -277,10 +286,12 @@ Still open, with recommendations:
   temp folders, loaded by `module_host` with the server's names faked, the real `send_media_file`, security headers,
   CSRF guard and write counter from the staged file; plus what the guest pages and the three page slots need.
 - `tests/server_checks/module_part.py` loads one module for a harness as the server would, with what `server.py` exports
-  taken from the harness. `stereo3d_check.py` and `favorites3d_check.py` run the 3D module that way; `settings_server_check`,
-  `worker_status_check`, `gpu_setting_check` and `trim_redo_check` each also run without it.
+  taken from the harness. `stereo3d_check.py` and `favorites3d_check.py` run the 3D module that way, `interp_server_check.py` the Smooth motion
+  module; `settings_server_check`, `worker_status_check`, `gpu_setting_check` and `trim_redo_check` each also run without them.
 - `py -3 tests/ui/stereo3d_ui_check.py`: the real pages and the VR app in headless Chrome with the 3D module, and once
   without it (`--only without3d`; the other parts have names too and can run side by side).
+- `py -3 tests/ui/player_video_ui_check.py`: the video player on the media, music, watch and share pages in headless
+  Chrome, with the Smooth motion module (it really plays, from segments ffmpeg makes) and without it.
 - `py -3 tests/server_checks/module_manager_check.py`: now also the two lists, an online install of server code, a
   tampered server file, a `module.json` that disagrees with the signed index, and what `publish_modules.py` writes.
 - `python tests/server_checks/module_setup_check.py`: what a module needs on the host. The packages part needs a Python that
