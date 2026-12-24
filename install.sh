@@ -4,7 +4,7 @@
 #
 #   ./install.sh                         interactive: asks which optional modules to install
 #   ./install.sh --modules visualizer    unattended: exactly these (comma-separated), or "all" / "none" / "default"
-#   ./install.sh --no-apt                skip the apt packages (python3-venv, ffmpeg, git)
+#   ./install.sh --no-apt                skip the apt packages (python3-venv, ffmpeg, git; what modules need is only named)
 #
 # Modules can be added or removed later in Settings -> Server -> Modules, or with module_manager.py.
 set -euo pipefail
@@ -90,6 +90,11 @@ if [ ${#ROWS[@]} -gt 0 ]; then
   if [ ${#PICK[@]} -gt 0 ]; then
     say "Installing modules: ${PICK[*]}"
     "$PY" module_manager.py install "${PICK[@]}"
+    # What they need from root (module_setup.py): asks at a terminal; without one, or with --no-apt, it only says what
+    # to type. Something left to do is no reason to stop here: such a module waits.
+    SETUP=(setup)
+    if [ "$APT" = 0 ] || [ ! -t 0 ] || [ ! -t 1 ]; then SETUP+=(--print); fi
+    "$PY" module_manager.py "${SETUP[@]}" || true
   else
     say "No optional modules installed"
   fi

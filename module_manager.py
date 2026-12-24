@@ -21,6 +21,10 @@ server.py uses this module for Settings -> Modules; install.sh and people use th
     python3 module_manager.py install <id> [<id> ...] [--online]     # default source: this checkout
     python3 module_manager.py update <id> | --all                     # from the online repo
     python3 module_manager.py remove <id>
+    python3 module_manager.py setup [<id>] [--print] [--again]        # what modules need from root on this computer
+
+A module can declare programs and Python packages it needs and bring setup scripts: module_setup.py. While something
+is missing that only a person on the host can supply, the module waits; what it replaces goes on running.
 """
 import argparse
 import base64
@@ -28,14 +32,18 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
 
 import atri_ed25519
+import module_setup
+from module_setup import ModuleError
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SOURCE_DIR = os.path.join(BASE_DIR, "modules")
@@ -79,10 +87,6 @@ _lock = threading.Lock()
 _index_cache = {"at": 0.0, "index": None, "error": None}
 
 
-class ModuleError(Exception):
-    """Anything that stops an operation; the message is meant for the person who asked."""
-
-
 class MissingRequirement(ModuleError):
     """An install that needs other modules first; .lacks names them."""
 
@@ -115,6 +119,8 @@ def check_manifest(m, expect_id=None):
         if f.startswith(SERVER_PREFIX):
             if not f.endswith(".py"):
                 raise ModuleError("%s: %r is not a .py file (server/ holds Python only)" % (mid, f))
+        elif f.startswith(module_setup.SETUP_PREFIX):
+            pass                                                 # module_setup.check_manifest knows the two names
         elif not (f.endswith(BROWSER_TYPES) or f == "module.json"):
             raise ModuleError("%s: %r is not a file a module may carry (%s)" % (mid, f, ", ".join(BROWSER_TYPES)))
     if "module.json" not in files or "module.js" not in files:
@@ -126,7 +132,8 @@ def check_manifest(m, expect_id=None):
     req = m.get("requires", [])
     if not isinstance(req, list) or len(req) > 16 or any(not isinstance(r, str) or not ID_RE.match(r) or r == mid for r in req):
         raise ModuleError("%s: bad requires list" % mid)
-    browser = {f for f in files if not f.startswith(SERVER_PREFIX) and f != "module.json"}
+    module_setup.check_manifest(m, has_server(m))
+    browser = {f for f in files if not server_side(f) and f != "module.json"}
     pages = m.get("pages", {})
     if not isinstance(pages, dict) or len(pages) > 16:
         raise ModuleError("%s: bad pages" % mid)
@@ -158,6 +165,11 @@ def legacy_ok(m):
 def has_server(m):
     """Does this manifest carry server code (files under server/)?"""
     return any(isinstance(f, str) and f.startswith(SERVER_PREFIX) for f in (m or {}).get("files") or ())
+
+
+def server_side(rel):
+    """Does this file of a module go to server_modules/<id>/, which is never served? Everything else is."""
+    return rel.startswith((SERVER_PREFIX, module_setup.SETUP_PREFIX))
 
 
 def read_manifest(folder, expect_id=None):
@@ -200,7 +212,7 @@ def server_fingerprint(mid):
     try:
         m = read_manifest(folder, mid)
         h = hashlib.sha256()
-        for rel in sorted(f for f in m["files"] if f.startswith(SERVER_PREFIX) or f == "module.json"):
+        for rel in sorted(f for f in m["files"] if server_side(f) or f == "module.json"):
             with open(os.path.join(folder, *rel.split("/")), "rb") as f:
                 h.update(rel.encode() + b"\0" + f.read() + b"\0")
         return h.hexdigest()
@@ -284,12 +296,12 @@ def _stage(mid, blobs, server=False):
 
 
 def _place(mid, blobs):
-    """Put a module's files in place now: the server/ part (with a copy of module.json) under SERVER_INSTALL_DIR, the
+    """Put a module's files in place now: server/ and setup/ (with a copy of module.json) under SERVER_INSTALL_DIR, the
     rest under INSTALL_DIR; a version without server files takes an older version's server part away. Both halves
     are written out before either is swapped in, and when the second swap fails the first is undone: a failure
     leaves the module as it was."""
-    client = {k: v for k, v in blobs.items() if not k.startswith(SERVER_PREFIX)}
-    server = {k: v for k, v in blobs.items() if k.startswith(SERVER_PREFIX)}
+    client = {k: v for k, v in blobs.items() if not server_side(k)}
+    server = {k: v for k, v in blobs.items() if server_side(k)}
     root, previous, removed_root = _dirs(server=True)
     dest, prev, gone = (os.path.join(d, mid) for d in (root, previous, removed_root))
     staged = []
@@ -329,7 +341,8 @@ def _pending_dir(mid=None):
 
 def pending():
     """{id: {"action": "install" | "remove", "version", "server"}} of what waits for the next server start
-    ("server": the waiting version has a server part). An entry that cannot be read has action "broken"."""
+    ("server": the waiting version has a server part; "setup_error": its setup failed, and it is not tried again
+    before somebody asks for it, see retry_setup). An entry that cannot be read has action "broken"."""
     out = {}
     root = _pending_dir()
     try:
@@ -345,6 +358,8 @@ def pending():
             if p.get("action") not in ("install", "remove"):
                 raise ValueError("unknown action")
             out[name] = {"action": p["action"], "version": p.get("version"), "server": bool(p.get("server"))}
+            if p.get("setup_error"):
+                out[name]["setup_error"] = str(p["setup_error"])
         except (OSError, ValueError, AttributeError) as e:
             out[name] = {"action": "broken", "version": None, "server": False, "error": str(e)}
     return out
@@ -358,9 +373,10 @@ def _pending_manifest(mid):
         return None
 
 
-def _write_pending(mid, info, blobs=None):
+def _write_pending(mid, info, blobs=None, wheels=None):
     """Make this what waits for <id> (replacing what waited before): pending.json and, for an install, the module's
-    files under files/. Written to the side and renamed, so a half-written entry is never read."""
+    files under files/ and the folder of Python packages fetched for it as wheels/. Written to the side and renamed,
+    so a half-written entry is never read."""
     root = _pending_dir()
     staged = os.path.join(root, ".staging-%s-%d" % (mid, os.getpid()))
     if os.path.isdir(staged):
@@ -373,6 +389,8 @@ def _write_pending(mid, info, blobs=None):
             f.write(data)
     with open(os.path.join(staged, "pending.json"), "w", encoding="utf-8") as f:
         json.dump(info, f)
+    if wheels:
+        os.replace(wheels, os.path.join(staged, "wheels"))
     dest = _pending_dir(mid)
     if os.path.isdir(dest):
         shutil.rmtree(dest)
@@ -387,19 +405,91 @@ def _clear_pending(mid):
     return True
 
 
+def _set_setup_error(mid, text):
+    """Write (or with None: take away) the reason why a waiting install is not tried at the next start."""
+    path = os.path.join(_pending_dir(mid), "pending.json")
+    with open(path, encoding="utf-8") as f:
+        info = json.load(f)
+    info.pop("setup_error", None)
+    if text:
+        info["setup_error"] = text
+    with open(path + ".new", "w", encoding="utf-8") as f:
+        json.dump(info, f)
+    os.replace(path + ".new", path)
+
+
+def retry_setup(mid):
+    """Try the failed setup of a waiting install again, at the next server start."""
+    with _lock:
+        if not pending().get(mid, {}).get("setup_error"):
+            raise ModuleError("%s has no failed setup" % mid)
+        try:
+            _set_setup_error(mid, None)
+        except (OSError, ValueError) as e:
+            raise ModuleError("%s could not be marked for the next start (%s)" % (mid, e))
+
+
+def held_back(mid, waits=None):
+    """Why the next server start will not put this waiting install in place (None: it will): something is missing on
+    the host, or its setup failed."""
+    w = (pending() if waits is None else waits).get(mid)
+    if not w or w["action"] != "install":
+        return None
+    if w.get("setup_error"):
+        return "its setup failed: " + w["setup_error"]
+    m = _pending_manifest(mid)
+    return _host_problem(m, os.path.join(_pending_dir(mid), "files")) if m else None
+
+
+def _host_problem(m, folder):
+    state = module_setup.host_state(m, folder, SERVER_INSTALL_DIR, BASE_DIR)
+    return module_setup.host_problem(m, state) if module_setup.blocks(state) else None
+
+
+def unmet(mid, m):
+    """Why an installed server part must not be loaded: something it needs is gone from this computer. None: fine."""
+    lacks = module_setup.packages_lacking(m, BASE_DIR)
+    return (_host_problem(m, os.path.join(SERVER_INSTALL_DIR, mid))
+            or ("Python packages are missing (%s): install the module again" % ", ".join(lacks) if lacks else None))
+
+
+def _others(mid):
+    """The manifests of the other modules, installed or waiting; for an update that waits, both versions count."""
+    found = [m for m in list(server_installed().values()) if "error" not in m] + list(_manifests().values())
+    return [m for m in found if m["id"] != mid]
+
+
 def apply_pending():
     """Put in place what waits (see above). For server.py's start-up only (module_host.Host.load_all), before any
     server part is imported; never while a server is running. Returns {id: None | error text}. An entry that cannot
-    be applied is dropped with its error, and that module stays as it was."""
+    be applied is dropped with its error, and that module stays as it was. One that lacks something on the host, or
+    whose setup failed, goes on waiting: the version it would replace stays in place and runs."""
     done = {}
+    deadline = time.monotonic() + module_setup.START_BUDGET_S
     with _lock:
         for mid, p in pending().items():
             try:
                 if p["action"] == "remove":
                     _move_aside(mid, server=True)
+                    module_setup.forget(mid, SERVER_INSTALL_DIR)
                 elif p["action"] == "install":
                     files = os.path.join(_pending_dir(mid), "files")
                     m = read_manifest(files, mid)
+                    held = held_back(mid, {mid: p})
+                    if held:
+                        done[mid] = "it goes on waiting: " + held
+                        continue
+                    if m.get("needs") or m.get("setup"):
+                        try:
+                            # Written first: a setup that takes the server down with it is not started over and over.
+                            _set_setup_error(mid, "it was interrupted")
+                            module_setup.prepare(m, _others(mid), files, os.path.join(_pending_dir(mid), "wheels"),
+                                                 SERVER_INSTALL_DIR, BASE_DIR, deadline)
+                        except Exception as e:           # whatever it is, the server has to start
+                            later = isinstance(e, module_setup.NoTimeLeft)
+                            _set_setup_error(mid, None if later else str(e))
+                            done[mid] = "it goes on waiting: %s%s" % ("" if later else "its setup failed: ", e)
+                            continue
                     blobs = {}
                     for rel in m["files"]:
                         with open(os.path.join(files, *rel.split("/")), "rb") as f:
@@ -443,6 +533,35 @@ def _install_blobs(mid, blobs, manifest):
     lacks = sorted(set(manifest.get("requires", [])) - set(_manifests()))
     if lacks:
         raise MissingRequirement(mid, lacks)
+    module_setup.check_files(manifest, blobs)
+    wheels = _fetch_packages(mid, manifest)
+    try:
+        return _store_or_place(mid, blobs, manifest, wheels)
+    finally:
+        if wheels:
+            shutil.rmtree(wheels, ignore_errors=True)            # moved away unless something failed
+
+
+def _fetch_packages(mid, manifest):
+    """The Python packages the module needs, downloaded into a folder beside what waits; None when it needs none. A
+    conflict with what the server or another module uses stops the install here, with nothing changed."""
+    if not module_setup.pins_of(manifest):
+        return None
+    try:
+        os.makedirs(_pending_dir(), exist_ok=True)
+        folder = tempfile.mkdtemp(prefix=".wheels-%s-" % mid, dir=_pending_dir())
+    except OSError as e:
+        raise ModuleError("%s could not be stored for the next start (%s)" % (mid, e))
+    fetched = False
+    try:
+        fetched = module_setup.fetch_packages(manifest, _others(mid), SERVER_INSTALL_DIR, BASE_DIR, folder)
+    finally:
+        if not fetched:
+            shutil.rmtree(folder, ignore_errors=True)
+    return folder if fetched else None
+
+
+def _store_or_place(mid, blobs, manifest, wheels):
     with _lock:
         if not has_server(manifest) and not os.path.isdir(os.path.join(SERVER_INSTALL_DIR, mid)):
             _clear_pending(mid)
@@ -451,7 +570,7 @@ def _install_blobs(mid, blobs, manifest):
         try:
             os.makedirs(_pending_dir(), exist_ok=True)
             _write_pending(mid, {"action": "install", "version": manifest["version"],
-                                 "server": has_server(manifest)}, blobs)
+                                 "server": has_server(manifest)}, blobs, wheels)
         except OSError as e:
             raise ModuleError("%s could not be stored for the next start (%s)" % (mid, e))
         return False
@@ -500,6 +619,8 @@ def remove(mid):
             if has_server_part:
                 os.makedirs(_pending_dir(), exist_ok=True)
                 _write_pending(mid, {"action": "remove", "version": None, "server": True})
+            else:
+                module_setup.forget(mid, SERVER_INSTALL_DIR)
         except OSError as e:
             raise ModuleError("%s could not be removed (%s)" % (mid, e))
 
@@ -546,6 +667,8 @@ def check_index(raw, sig_text, pubkey_hex=None):
         for f in m["files"]:
             if not re.fullmatch(r"[0-9a-f]{64}", str(hashes[f])) or not isinstance(sizes[f], int) or not 0 <= sizes[f] <= MAX_MODULE_BYTES:
                 raise ModuleError("%s: bad hash or size for %s" % (mid, f))
+            if f.startswith(module_setup.SETUP_PREFIX) and sizes[f] > module_setup.MAX_SCRIPT_BYTES:
+                raise ModuleError("%s: %s is larger than %d KB" % (mid, f, module_setup.MAX_SCRIPT_BYTES // 1024))
         if sum(sizes.values()) > MAX_MODULE_BYTES:
             raise ModuleError("%s: larger than %d MB" % (mid, MAX_MODULE_BYTES // 2 ** 20))
     return idx
@@ -616,6 +739,66 @@ def install_online(mid, index=None):
     return {k: m[k] for k in ("id", "name", "version", "description", "files")}
 
 
+# ---- setup --------------------------------------------------------------------------------------------------------
+def _setup_of(mid, waits):
+    """(manifest, folder with its setup/) of the version that waits, else of the one in place; None without either."""
+    if waits.get(mid, {}).get("action") == "install":
+        m, folder = _pending_manifest(mid), os.path.join(_pending_dir(mid), "files")
+    else:
+        m, folder = server_installed().get(mid), os.path.join(SERVER_INSTALL_DIR, mid)
+    return (m, folder) if m and "error" not in m else None
+
+
+def _needs_row(mid, waits, offered):
+    """overview(): what the version that waits, runs or is offered needs on this computer (module_setup.summary)."""
+    m, folder = _setup_of(mid, waits) or (offered, None)
+    row = module_setup.summary(m, folder, SERVER_INSTALL_DIR, BASE_DIR) if m else None
+    error = waits.get(mid, {}).get("setup_error")
+    if row is None and not error:
+        return None
+    return dict(row or {}, error=error, log=module_setup.log_tail(mid, SERVER_INSTALL_DIR) if error else "")
+
+
+def stays_after_removal(mid):
+    """What removing this module leaves on the computer, for the person who removes it."""
+    found = _setup_of(mid, pending())
+    try:
+        return module_setup.stays(found[0], _others(mid), found[1], SERVER_INSTALL_DIR, BASE_DIR) if found else ""
+    except (ModuleError, OSError):                   # never in the way of removing it
+        return ""
+
+
+def _published(m, digest):
+    """What the signed index says about the root script a person is about to run."""
+    try:
+        e = online_index()["modules"].get(m["id"]) or {}
+    except ModuleError as err:
+        return "Not compared with the signed list online: %s" % err
+    if e.get("version") != m["version"]:
+        return "The signed list online has %s of this module: not compared." % (
+            "version %s" % e["version"] if e else "no version")
+    if e["sha256"].get(module_setup.ROOT_SCRIPT) == digest:
+        return "It is the script of version %s in the signed list online." % m["version"]
+    return "WARNING: IT IS NOT the script of version %s in the signed list online." % m["version"]
+
+
+def setup(ids=(), print_only=False, again=False):
+    """`module_manager.py setup`: what only root can supply, for these modules or for all. The exit code."""
+    try:
+        os.listdir(SERVER_INSTALL_DIR)
+    except FileNotFoundError:
+        pass                                     # no module with server code yet
+    except OSError as e:                         # else it would look as if nothing were needed
+        raise ModuleError("your account cannot read what is installed (%s). As the server's user, with --print, this "
+                          "shows the commands to type" % e)
+    waits = pending()
+    for mid in ids:
+        if not ID_RE.match(mid) or not _setup_of(mid, waits):
+            raise ModuleError("%s is not installed (or has no server code): install it first" % mid)
+    found = [_setup_of(mid, waits) for mid in (ids or sorted(set(waits) | set(server_installed())))]
+    return module_setup.run_setup([f for f in found if f], SERVER_INSTALL_DIR, BASE_DIR, print_only, again, _published)
+
+
 def overview(online=True):
     """What Settings -> Modules shows: every module that is installed in some form, waits for the next server start,
     or is available, merged by id."""
@@ -657,12 +840,21 @@ def overview(online=True):
             "adds_server": bool(good and not sv and not (w and w["server"]) and not has_server(i) and has_server(target)),
             "server_installed": (sv or {}).get("version") if sv else None,   # the server part that is in place
             "pending": {"action": w["action"], "version": w["version"]} if w else None,   # waits for the next start
+            # what it needs on this computer, and whether that keeps it from starting (module_setup.summary)
+            "needs": _needs_row(mid, waits, target),
+            "stays": stays_after_removal(mid),
         })
     return {"modules": rows, "online_error": error, "repo": REPO, "branch": BRANCH}
 
 
 # ---- CLI --------------------------------------------------------------------------------------------------------
 WAITS = "%s %s: it has server code and is put in place when the server starts next (restart it)"
+
+
+def _say_held_back(mid):
+    held = held_back(mid)
+    if held:
+        print("  %s\n  see: python3 module_manager.py setup %s" % (held, mid))
 
 
 def _lacks_from(mid, others, args):
@@ -673,6 +865,16 @@ def _lacks_from(mid, others, args):
         return []
     have = _manifests()
     return [r for r in (m or {}).get("requires", []) if r in others and r not in have]
+
+
+def _wrong_user(argv):
+    """The command to use instead when somebody else than the owner of AtriHord's folder would write in it: files with
+    another owner are files the server cannot replace at its next update. None: go on. (--as-me: a container in which
+    the server runs as root on a folder that belongs to somebody else.)"""
+    if not hasattr(os, "geteuid") or os.stat(BASE_DIR).st_uid == os.geteuid():
+        return None
+    return "cd %s && sudo -u %s %s" % (shlex.quote(BASE_DIR), shlex.quote(module_setup.owner_of(BASE_DIR)[0]),
+                                       shlex.join([module_setup.python(BASE_DIR), "module_manager.py"] + list(argv)))
 
 
 def _main(argv):
@@ -690,8 +892,22 @@ def _main(argv):
     p.add_argument("--all", action="store_true")
     p = sub.add_parser("remove", help="uninstall (kept in web_files/js/modules/.removed/)")
     p.add_argument("ids", nargs="+")
+    for cmd in ("install", "update", "remove"):
+        sub.choices[cmd].add_argument("--as-me", action="store_true",
+                                      help="the server runs as this account, although the folder is not its own")
+    p = sub.add_parser("setup", help="supply what modules need from root on this computer (asks, and uses sudo)")
+    p.add_argument("ids", nargs="*")
+    p.add_argument("--print", dest="print_only", action="store_true", help="only show what is missing and the commands")
+    p.add_argument("--again", action="store_true", help="also offer root scripts that have run already")
     a = ap.parse_args(argv)
     try:
+        if a.cmd in ("install", "update", "remove"):
+            instead = None if a.as_me else _wrong_user(argv)
+            if instead:
+                raise ModuleError("AtriHord's folder belongs to another account, and so must what is installed there. "
+                                  "Use this instead:\n    " + instead)
+        if a.cmd == "setup":
+            return setup(a.ids, a.print_only, a.again)
         if a.cmd == "list":
             if a.json:
                 local = local_sources()
@@ -708,6 +924,11 @@ def _main(argv):
                 if r.get("pending"):
                     state += (", removal" if r["pending"]["action"] == "remove" else ", %s" % r["pending"]["version"]) \
                         + " waits for the next server start"
+                needs = r.get("needs") or {}
+                if needs.get("error"):
+                    state += ", its setup failed: " + needs["error"]
+                elif needs.get("blocked") and (r["installed"] or r.get("pending")):
+                    state += ", needs setup on the host (module_manager.py setup %s)" % r["id"]
                 if r.get("broken"):
                     state = "BROKEN: " + r["broken"]
                 extra = " (online: %s%s)" % (r["available"], ", update available" if r["update"] else "") if r.get("available") else ""
@@ -722,6 +943,7 @@ def _main(argv):
                 todo.remove(mid)
                 m = install_online(mid) if a.online else install_local(mid, a.source)
                 print((WAITS if mid in pending() else "installed %s %s") % (mid, m["version"]))
+                _say_held_back(mid)
             return 0
         if a.cmd == "update":
             ids = [r["id"] for r in overview()["modules"] if r["update"]] if a.all else a.ids
@@ -730,12 +952,16 @@ def _main(argv):
             for mid in ids:
                 m = install_online(mid)
                 print((WAITS if mid in pending() else "updated %s to %s") % (mid, m["version"]))
+                _say_held_back(mid)
             return 0
         if a.cmd == "remove":
             for mid in a.ids:
+                stays = stays_after_removal(mid)
                 remove(mid)
                 print("removed %s%s" % (mid, ": its server part stops when the server starts next (restart it)"
                                         if mid in pending() else ""))
+                if stays:
+                    print("  " + stays)
             return 0
     except ModuleError as e:
         print("error: %s" % e, file=sys.stderr)

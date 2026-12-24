@@ -1,0 +1,35 @@
+# AtriHord's GPU worker. Written by vision/install.sh, which overwrites it on an update:
+# put changes of your own into "systemctl edit atrihord-vision".
+[Unit]
+Description=AtriHord GPU worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+#system User=@USER@
+#system SupplementaryGroups=@GROUPS@
+WorkingDirectory=@PREFIX@
+# /dev/nvidia-uvm does not exist after a cold start until something with root rights asks for it.
+#system ExecStartPre=+-/usr/bin/nvidia-modprobe -c 0 -u
+ExecStart=@PREFIX@/.venv/bin/python -u @PREFIX@/vision_worker.py
+Environment=MEDIA_VISION_PORT=@PORT@
+Environment=MEDIA_VISION_CONFIG=@PREFIX@/vision_config.json
+# onnxruntime finds CUDA only this way when it is loaded before PyTorch.
+Environment=LD_LIBRARY_PATH=@LD@
+Environment=HF_HOME=@PREFIX@/hf
+Environment=INSIGHTFACE_HOME=@PREFIX@/insightface
+# The models are here already: nothing is fetched or replaced behind your back.
+Environment=HF_HUB_OFFLINE=1
+# Always, not on-failure: the worker exits by itself to give memory back (rss_restart_mb).
+Restart=always
+RestartSec=5
+# What it writes (uploads, results, settings) is for its own user only.
+UMask=0077
+NoNewPrivileges=yes
+#system ProtectSystem=strict
+#system ReadWritePaths=@PREFIX@
+#system ProtectHome=yes
+#system PrivateTmp=yes
+
+[Install]
+WantedBy=@TARGET@

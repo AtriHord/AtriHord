@@ -58,7 +58,15 @@ load modules through `web_files/js/modules.js`, or get their files as plain tags
 running modules name for that page in `module.json` `"pages"` (`MODULES.page_html`). A feature that moved out of
 `server.py` is a module like any other and is gone from a server that does not have it installed: watch together is
 `modules/party/` (check: `party_check.py`), the VR viewer `modules/vr/` (browser-only; `/vr.html` is a root page of
-the module, "View in VR" on the pages is `window.AtriVr` from its `vr-launch.js`). The signed online list is `modules/index2.json`; `modules/index.json`
+the module, "View in VR" on the pages is `window.AtriVr` from its `vr-launch.js`), 2D to 3D conversion
+`modules/stereo3d/` (engine `server/engine.py`; checks `stereo3d_check.py`, `favorites3d_check.py`; the file-name
+rule for files that are 3D by nature stays in core, `stereo_names.py`). What `server.py` asks of a module goes
+through `module_running(id)`, `module_feature(name)` (what a module gave with `core.provide`, or None) and
+`modules_emit(event, ...)`; every background thread of `server.py` is started in one block after
+`MODULES.load_all()`, because that work calls into modules. What a module needs on the host is declared in
+`module.json` (`needs`, `setup`) and handled by `module_setup.py`. The server never runs sudo and must never get a
+sudoers rule; only `module_manager.py setup`, run by a person at a terminal, does. A module with something missing
+waits and its old version keeps running (check: `module_setup_check.py`). The signed online list is `modules/index2.json`; `modules/index.json`
 is the same without modules that have server code, for older installs (`tools/publish_modules.py` writes both).
 Design and phases: `SERVER_MODULES_PLAN.md`. Checks: `module_host_check.py`, `modules_server_check.py`,
 `module_manager_check.py`.
@@ -68,7 +76,11 @@ Design and phases: `SERVER_MODULES_PLAN.md`. Checks: `module_host_check.py`, `mo
 The settings page is a destination of `media.html` (`#settings/<section>`,
 `web_files/js/next-settings.js`); `settings.html` only redirects there. Forms
 are drawn from `SETTINGS_SCHEMA` in `server.py`; a new `config.json` key needs a
-field there (`settings_server_check.py` fails without one).
+field there (`settings_server_check.py` fails without one). A module adds its
+own section or fields with `core.settings(...)` (and draws anything special
+through `window.AtriSettingsSections`); its defaults are not in
+`DEFAULT_CONFIG` in the file, and a key in `load_config`'s merge list must have
+defaults there (`modules_server_check.py` fails otherwise).
 
 All GPU work runs on the vision worker (`vision/`). Whether it may use a GPU,
 and which one per task, is `config.json` "gpu" (`gpu_control.py`):
@@ -79,7 +91,9 @@ and which one per task, is `config.json` "gpu" (`gpu_control.py`):
   minute and on every change. The worker keeps it in `gpu_policy.json` and
   enforces it itself (`vision/gpus.py`), a running 3D job included.
 - New GPU work needs a task id in both `gpu_control.TASKS` and `gpus.TASKS`, and
-  has to go through `gpus.gpu_for()` on the worker.
+  has to go through `gpus.gpu_for()` on the worker. A row of `gpu_control.TASKS`
+  that names a `"module"` is shown only while that module runs; the worker
+  still gets the whole list.
 - A task without its GPU waits or is unavailable. Nothing falls back to another
   GPU or to the CPU.
 

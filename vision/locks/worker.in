@@ -1,0 +1,27 @@
+# The worker's packages (torch and torchvision get +cu128 or +cu126, see update.sh).
+torch==2.11.0
+torchvision==0.26.0
+# 1.26 is the last onnxruntime-gpu built for CUDA 12, which this torch brings; 1.23 the last for Python 3.10.
+onnxruntime-gpu==1.23.2 ; python_version < "3.11"
+onnxruntime-gpu==1.26.0 ; python_version >= "3.11"
+# Florence-2's own code (vision_worker.FLORENCE_REVISION) is reported to break with later releases.
+transformers==4.51.3
+einops
+timm
+huggingface_hub
+safetensors
+spandrel
+# Faces. 1.x is the first with a ready wheel; its onnxruntime (CPU) would overwrite onnxruntime-gpu: excludes.txt
+insightface==1.0.1
+opencv-python-headless<5
+# export_timm_tagger.py
+onnx<1.21
+flask
+waitress
+pillow<13
+numpy==2.2.6 ; python_version < "3.11"
+numpy==2.3.5 ; python_version >= "3.11"
+scipy==1.15.3 ; python_version < "3.11"
+scipy==1.16.3 ; python_version >= "3.11"
+protobuf<7
+setuptools<81

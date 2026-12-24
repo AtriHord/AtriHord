@@ -83,6 +83,10 @@ UPLOAD_MAX_BYTES = 64 * 1024 ** 3
 UPLOAD_SPOOL_DIR = os.path.join(BASE_DIR, "upload-spool")
 
 FLORENCE = "microsoft/Florence-2-large"
+# The repository brings its own Python code, which runs here (trust_remote_code): only this commit
+# of it, code and weights, so a later change there does not reach this machine by itself. The
+# installer fetches the same one (vision/models.json).
+FLORENCE_REVISION = "21a599d414c4d928c9032694c424fb94458e3594"
 # The tagger is CONFIG, not code: config()["tagger"] names it. Switching to a
 # new one is a model directory plus a config edit - the runbook is
 # vision/tagger/TAGGER_UPGRADE.md. Its "id" is what /v1/status reports and what
@@ -179,7 +183,6 @@ STATE = {"paused": False, "batches": 0, "images": 0, "seconds": 0.0,
 def config() -> dict:
     defaults = {
         "token": "", "batch_size": 8, "reserve_mb": 2048,
-        "allow_cidrs": ["127.0.0.0/8"],
         # Give the card back when nobody is using it. The models are ~2.5 GB
         # and cost 5s to reload; holding them all day so that a trickle of new
         # downloads never waits is the wrong trade when a game server and
@@ -485,9 +488,9 @@ def load_florence():
 
     MODELS["torch"] = torch
     MODELS["florence"] = AutoModelForCausalLM.from_pretrained(
-        FLORENCE, torch_dtype=torch.float16, trust_remote_code=True).cuda().eval()
+        FLORENCE, revision=FLORENCE_REVISION, torch_dtype=torch.float16, trust_remote_code=True).cuda().eval()
     MODELS["processor"] = AutoProcessor.from_pretrained(
-        FLORENCE, trust_remote_code=True)
+        FLORENCE, revision=FLORENCE_REVISION, trust_remote_code=True)
     print("[vision] florence loaded; %.0f MiB budget of %.0f MiB"
           % (budget, total_mb), flush=True)
     log_rss("after florence load")
@@ -542,11 +545,20 @@ def load_namer():
     log_rss("after names model load")
 
 
+def face_model_root():
+    """The folder whose models/<FACE_MODEL>/ holds the face models: INSIGHTFACE_HOME (default
+    insightface/ next to this file). insightface itself knows no such variable and keeps them in
+    ~/.insightface; a copy an earlier run left there is used while the folder has none."""
+    root = os.environ.get("INSIGHTFACE_HOME") or os.path.join(BASE_DIR, "insightface")
+    old = os.path.expanduser("~/.insightface")
+    have = [r for r in (root, old) if os.path.isdir(os.path.join(r, "models", FACE_MODEL))]
+    return have[0] if have else root
+
+
 def load_faces():
     cfg = config()
-    os.environ.setdefault("INSIGHTFACE_HOME", os.path.join(BASE_DIR, "insightface"))
     from insightface.app import FaceAnalysis
-    app = FaceAnalysis(name=FACE_MODEL,
+    app = FaceAnalysis(name=FACE_MODEL, root=face_model_root(),
                        providers=[("CUDAExecutionProvider", {
                            "device_id": _device["ordinal"],
                            "gpu_mem_limit": cfg["tagger_vram_mb"] * 1024 * 1024,
@@ -2182,6 +2194,9 @@ def stereo_start(job, cfg):
     env = {k: v for k, v in os.environ.items() if k not in STEREO_SCRUB_ENV}
     if len(gpus.listing()[0]) > 1:
         env["CUDA_VISIBLE_DEVICES"] = card["uuid"]
+    # Where this worker's parts are, for an install that is not in the driver's standard place.
+    icfg = interp_config()
+    env.update(ATRI_STEREO_HOME=cfg["home"], ATRI_VIDINTERP=icfg["bin"], ATRI_LSFG_DLL=icfg["dll"])
     try:
         proc = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, cwd=wd,
                                 env=env, start_new_session=True)

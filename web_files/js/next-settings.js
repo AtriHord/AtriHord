@@ -1663,6 +1663,22 @@ async function renderEnvironment(view) {
       h('dd', {}, it.value ? h('span', { class: 'settings-env-value' }, it.value) : h('span', { class: 'settings-help' }, `Not set: ${it.unset}`))]))));
 }
 
+// What a module needs on the host: before it is installed what it will ask for, afterwards what is still missing.
+function moduleNeeds(m, n, there) {
+  const said = there && m.server_state && m.server_state.error;       // the sentence above names it already
+  const lines = [
+    n.error ? h('div', { class: 'settings-error' }, `Setup failed: ${n.error}`) : null,
+    n.error && n.log ? h('pre', { class: 'settings-help', style: 'white-space: pre-wrap; max-height: 12rem; overflow: auto' }, n.log) : null,
+    n.missing && n.missing.length && !said ? h('div', { class: 'settings-help' }, `Missing on this computer: ${n.missing.join(', ')}`) : null,
+    n.root && !said ? h('div', { class: 'settings-help' }, `A script of the module has to run as root: ${n.root}`) : null,
+    n.commands && n.commands.length ? h('div', { class: 'settings-help' }, 'Type this on the host, in a terminal:',
+      n.commands.map((c) => h('div', {}, h('code', { style: 'user-select: all; overflow-wrap: anywhere; color: var(--ink)' }, c)))) : null,
+    n.optional && n.optional.length ? h('div', { class: 'settings-help' }, `Optional, not found on this computer: ${n.optional.join('; ')}`) : null,
+    !there && n.pip && n.pip.length ? h('div', { class: 'settings-help' }, `Adds Python packages to the server: ${n.pip.join(', ')}`) : null,
+  ].filter(Boolean);
+  return lines.length ? lines : null;
+}
+
 async function renderModules(view) {
   const box = card('Modules', h('p', { class: 'settings-help' }, 'Loading…'));
   view.append(box);
@@ -1676,6 +1692,10 @@ async function renderModules(view) {
       toast(`Not done: ${err.message}`, 'error');
       button.disabled = false;
     }
+  };
+  const reload = (button, url) => async () => {
+    button.disabled = true;
+    try { draw(await api('GET', url)); } catch (err) { toast(`Not done: ${err.message}`, 'error'); button.disabled = false; }
   };
   const draw = (ov) => {
     const rows = (ov.modules || []).map((m) => {
@@ -1703,13 +1723,30 @@ async function renderModules(view) {
         b.addEventListener('click', () => {
           if (!window.confirm(`Remove the module "${m.name}"? Its feature disappears for everyone; it can be installed again.`
             + (m.leaves ? `\n${m.leaves}` : '')
+            + (m.stays ? `\n${m.stays}` : '')
             + (m.server_installed ? '\nIts server part keeps running until the next restart.' : ''))) return;
           act(b, 'DELETE', `/api/modules/${m.id}`, null, () => `${m.name} removed`);
         });
         buttons.push(b);
       }
+      // What the module needs on this computer (module_setup.py). The server never runs anything as root: it only names
+      // the commands for a person to type on the host.
+      const n = m.needs || {};
+      const there = m.installed || m.server_installed || waitsIn;
+      const held = waitsIn && (n.error || n.blocked);
+      if (waitsIn && n.error) {
+        const b = h('button', { type: 'button', class: 'btn', text: 'Try again' });
+        b.addEventListener('click', () => act(b, 'POST', `/api/modules/${m.id}/setup`, {}, () => `${m.name}: tried again with the next restart`));
+        buttons.unshift(b);
+      }
+      if (there && n.blocked) {
+        const b = h('button', { type: 'button', class: 'btn', text: 'Check again' });
+        b.addEventListener('click', reload(b, '/api/modules'));
+        buttons.unshift(b);
+      }
       const upd = m.update ? ' (update available)' : '';
       const state = m.broken ? 'broken'
+        : held ? `${p.version} ${n.error ? 'waits: its setup failed' : 'needs setup on the host'}${m.installed ? `; ${m.installed} stays until then` : ''}${upd}`
         : waitsIn ? `${m.installed ? `installed ${m.installed}, ` : ''}${p.version} waits for the next restart${upd}`
         : p && p.action === 'remove' ? 'removed; its server part stops with the next restart'
         : m.installed ? `installed ${m.installed}${upd}`
@@ -1717,25 +1754,24 @@ async function renderModules(view) {
       // A module with a server part (SERVER_MODULES_PLAN.md): said before it is installed - also when it is an
       // update that brings the first server code - and what the server is doing with it now.
       const ss = m.server_state;
-      const serverNote = ss && ss.error ? `Server part not running: ${ss.error}`
-        : ss && ss.note ? `Server part: ${ss.note}`
+      const serverNote = ss && ss.error && ss.restart === 'load' ? 'What it needed is there now: it starts with the next restart'
+        : ss && ss.error ? `Server part not running: ${ss.error}`
+        : ss && ss.note && !(n.error || n.blocked) ? `Server part: ${ss.note}`
         : m.adds_server ? `Version ${ver} adds code that runs on the server; it starts with the restart after updating`
         : ss && ss.running ? `Server part running (${ss.version})`
-        : m.server ? (m.installed && !p ? 'Runs code on the server'
+        : m.server ? (held || (m.installed && !p) ? 'Runs code on the server'
           : 'Runs code on the server: it starts with the restart after installing') : null;
       return h('tr', { class: m.installed ? null : 'is-muted' },
         h('td', { style: 'white-space: normal; min-width: 14rem' }, h('strong', {}, m.name),
           h('div', { class: m.broken ? 'settings-error' : 'settings-help' }, m.broken || m.description),
-          serverNote ? h('div', { class: ss && ss.error ? 'settings-error' : 'settings-help' }, serverNote) : null),
+          serverNote ? h('div', { class: ss && ss.error && ss.restart !== 'load' ? 'settings-error' : 'settings-help' }, serverNote) : null,
+          moduleNeeds(m, n, there)),
         h('td', { style: 'white-space: normal' }, state),
         h('td', {}, m.size ? fmtBytes(m.size) : '-'),
         h('td', {}, h('div', { class: 'settings-row-actions' }, buttons)));
     });
     const refresh = h('button', { type: 'button', class: 'btn', text: 'Check the online repo again' });
-    refresh.addEventListener('click', async () => {
-      refresh.disabled = true;
-      try { draw(await api('GET', '/api/modules?refresh=1')); } catch (err) { toast(`Not done: ${err.message}`, 'error'); refresh.disabled = false; }
-    });
+    refresh.addEventListener('click', reload(refresh, '/api/modules?refresh=1'));
     fill(box, h('h3', {}, 'Modules'),
       h('p', { class: 'settings-help' },
         'Optional features. Most run in the browser only; one marked as server code also runs on this server, ',

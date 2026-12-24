@@ -12726,6 +12726,18 @@ def modules_install(mid):
                     "overview": modules_overview_now()})
 
 
+# What a module needs from root is never supplied from here: the overview's "needs" names the commands, and a person
+# types them on the host (module_setup.py). This only lets the next start try a failed setup/user.py or pip again.
+@app.route("/api/modules/<mid>/setup", methods=["POST"])
+@require_admin
+def modules_retry_setup(mid):
+    try:
+        module_manager.retry_setup(mid)
+    except module_manager.ModuleError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"retry": mid, "overview": modules_overview_now()})
+
+
 @app.route("/api/modules/<mid>", methods=["DELETE"])
 @require_admin
 def modules_remove(mid):

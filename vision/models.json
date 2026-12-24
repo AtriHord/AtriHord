@@ -1,0 +1,331 @@
+{
+ "_": "What install.sh fetches: fixed addresses, checked by size and SHA-256. Paths are inside the install folder. A changed model needs the matching change in the code that loads it (tests/vision/install_check.py compares the two).",
+ "models": [
+  {
+   "id": "wd-eva02-2026-canary",
+   "feature": "tags",
+   "name": "WD EVA02 tagger, 2026 canary",
+   "licence": "Apache-2.0",
+   "page": "https://huggingface.co/ashen-sensored/wd-eva02-tagger-2026-canary",
+   "done": [
+    "models/wd-eva02-2026-canary/model.onnx",
+    "models/wd-eva02-2026-canary/selected_tags.csv"
+   ],
+   "export": {
+    "from": "models/.source/wd-eva02-2026-canary",
+    "to": "models/wd-eva02-2026-canary"
+   },
+   "files": [
+    {
+     "url": "https://huggingface.co/ashen-sensored/wd-eva02-tagger-2026-canary/resolve/c45a59a3f17c0ca6066072b1c213e0c12a90e242/model.safetensors",
+     "to": "models/.source/wd-eva02-2026-canary/model.safetensors",
+     "size": 1283805204,
+     "sha256": "85b3e260415826ecee98b1619cccf37560937b431633791361ebc28fad02d351"
+    },
+    {
+     "url": "https://huggingface.co/ashen-sensored/wd-eva02-tagger-2026-canary/resolve/c45a59a3f17c0ca6066072b1c213e0c12a90e242/selected_tags.csv",
+     "to": "models/.source/wd-eva02-2026-canary/selected_tags.csv",
+     "size": 467782,
+     "sha256": "3f78c28ee0d50779edb320733f76aeaf4184694cbd09c631deef6889865f9178"
+    }
+   ]
+  },
+  {
+   "id": "haruka-tagger",
+   "feature": "names",
+   "name": "haruka tagger",
+   "licence": "Apache-2.0",
+   "page": "https://huggingface.co/KaraKaraWitch/haruka-tagger",
+   "files": [
+    {
+     "url": "https://huggingface.co/KaraKaraWitch/haruka-tagger/resolve/a65f3de8a32da3a40eec6b41bd45b47ad1a1e7be/haruka-tagger.onnx",
+     "to": "models/haruka-tagger/model.onnx",
+     "size": 822251226,
+     "sha256": "b28b2297e3b17609ee4f1bb211f4f84906cfa9b35fad7f51a99bd492c774d2f5"
+    },
+    {
+     "url": "https://huggingface.co/KaraKaraWitch/haruka-tagger/resolve/a65f3de8a32da3a40eec6b41bd45b47ad1a1e7be/haruka-tagger_metadata.json",
+     "to": "models/haruka-tagger/metadata.json",
+     "size": 12733242,
+     "sha256": "2cf9d93efb84c6c2fe253e444ae6b6b47caf5c4e426eb38aa1b7ac24d5f1b3fe"
+    }
+   ]
+  },
+  {
+   "id": "florence-2-large",
+   "feature": "captions",
+   "name": "Florence-2-large",
+   "licence": "MIT",
+   "page": "https://huggingface.co/microsoft/Florence-2-large",
+   "files": [
+    {
+     "url": "https://huggingface.co/microsoft/Florence-2-large/resolve/21a599d414c4d928c9032694c424fb94458e3594/config.json",
+     "to": "hf/hub/models--microsoft--Florence-2-large/snapshots/21a599d414c4d928c9032694c424fb94458e3594/config.json",
+     "size": 2445,
+     "sha256": "6f8a8f92a74ce18b5c1e5646b4a8222477dd1ac49f31b953e75d6fc3e0f8583a"
+    },
+    {
+     "url": "https://huggingface.co/microsoft/Florence-2-large/resolve/21a599d414c4d928c9032694c424fb94458e3594/configuration_florence2.py",
+     "to": "hf/hub/models--microsoft--Florence-2-large/snapshots/21a599d414c4d928c9032694c424fb94458e3594/configuration_florence2.py",
+     "size": 15119,
+     "sha256": "de2e45a975b3582de05d2f4d963a3e9f9a3d20dccf78d28e0052932a0be93bdf"
+    },
+    {
+     "url": "https://huggingface.co/microsoft/Florence-2-large/resolve/21a599d414c4d928c9032694c424fb94458e3594/generation_config.json",
+     "to": "hf/hub/models--microsoft--Florence-2-large/snapshots/21a599d414c4d928c9032694c424fb94458e3594/generation_config.json",
+     "size": 51,
+     "sha256": "30e9865458ecc8ee931eeeb43f44f1d169c5ab95be39e0072142a7a6b8f31990"
+    },
+    {
+     "url": "https://huggingface.co/microsoft/Florence-2-large/resolve/21a599d414c4d928c9032694c424fb94458e3594/modeling_florence2.py",
+     "to": "hf/hub/models--microsoft--Florence-2-large/snapshots/21a599d414c4d928c9032694c424fb94458e3594/modeling_florence2.py",
+     "size": 127455,
+     "sha256": "5162bf465e61b6e29cc113a467630ec3cb56ed8e4d46eb6207157f10fb9b8a24"
+    },
+    {
+     "url": "https://huggingface.co/microsoft/Florence-2-large/resolve/21a599d414c4d928c9032694c424fb94458e3594/preprocessor_config.json",
+     "to": "hf/hub/models--microsoft--Florence-2-large/snapshots/21a599d414c4d928c9032694c424fb94458e3594/preprocessor_config.json",
+     "size": 806,
+     "sha256": "2f5921bbc53c7cc04251e1027b45b1cec726276be6db23d1bb40641bfbe2cf29"
+    },
+    {
+     "url": "https://huggingface.co/microsoft/Florence-2-large/resolve/21a599d414c4d928c9032694c424fb94458e3594/processing_florence2.py",
+     "to": "hf/hub/models--microsoft--Florence-2-large/snapshots/21a599d414c4d928c9032694c424fb94458e3594/processing_florence2.py",
+     "size": 48674,
+     "sha256": "c655782a9e4347965c735ea54cbc4e98fdbc02155ffd1ce2ecd61f42c45eda28"
+    },
+    {
+     "url": "https://huggingface.co/microsoft/Florence-2-large/resolve/21a599d414c4d928c9032694c424fb94458e3594/tokenizer.json",
+     "to": "hf/hub/models--microsoft--Florence-2-large/snapshots/21a599d414c4d928c9032694c424fb94458e3594/tokenizer.json",
+     "size": 1355863,
+     "sha256": "847bbeab6174d66a88898f729d52fa8d355fafe1bea101cf960dd404581df70e"
+    },
+    {
+     "url": "https://huggingface.co/microsoft/Florence-2-large/resolve/21a599d414c4d928c9032694c424fb94458e3594/tokenizer_config.json",
+     "to": "hf/hub/models--microsoft--Florence-2-large/snapshots/21a599d414c4d928c9032694c424fb94458e3594/tokenizer_config.json",
+     "size": 34,
+     "sha256": "79ffcf43af8ebda99d165f61d243180da2e2639952e41e71e11611c18770489c"
+    },
+    {
+     "url": "https://huggingface.co/microsoft/Florence-2-large/resolve/21a599d414c4d928c9032694c424fb94458e3594/vocab.json",
+     "to": "hf/hub/models--microsoft--Florence-2-large/snapshots/21a599d414c4d928c9032694c424fb94458e3594/vocab.json",
+     "size": 1099884,
+     "sha256": "394fdc63c71aabe0a9b97117f5d62fb5fcc4d59b2b3ea929a3929e6a53217b3c"
+    },
+    {
+     "url": "https://huggingface.co/microsoft/Florence-2-large/resolve/21a599d414c4d928c9032694c424fb94458e3594/model.safetensors",
+     "to": "hf/hub/models--microsoft--Florence-2-large/snapshots/21a599d414c4d928c9032694c424fb94458e3594/model.safetensors",
+     "size": 1553563458,
+     "sha256": "4f38ce741c6b71188fe2b3419a55e11917a8a7b321ae2e63c61da0191b0ebad7"
+    }
+   ]
+  },
+  {
+   "id": "buffalo_l",
+   "feature": "faces",
+   "name": "InsightFace buffalo_l",
+   "licence": "non-commercial research only",
+   "noncommercial": true,
+   "page": "https://github.com/deepinsight/insightface/tree/master/model_zoo",
+   "done": [
+    "insightface/models/buffalo_l/det_10g.onnx",
+    "insightface/models/buffalo_l/w600k_r50.onnx"
+   ],
+   "unzip": {
+    "file": "insightface/models/buffalo_l.zip",
+    "to": "insightface/models/buffalo_l"
+   },
+   "files": [
+    {
+     "url": "https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip",
+     "to": "insightface/models/buffalo_l.zip",
+     "size": 288621354,
+     "sha256": "80ffe37d8a5940d59a7384c201a2a38d4741f2f3c51eef46ebb28218a7b0ca2f"
+    }
+   ]
+  },
+  {
+   "id": "discogs-effnet",
+   "feature": "genre",
+   "name": "Discogs-EffNet (Essentia)",
+   "licence": "CC BY-NC-SA 4.0",
+   "noncommercial": true,
+   "page": "https://essentia.upf.edu/models.html",
+   "files": [
+    {
+     "url": "https://essentia.upf.edu/models/feature-extractors/discogs-effnet/discogs-effnet-bsdynamic-1.onnx",
+     "to": "models/audio/discogs-effnet-bsdynamic-1.onnx",
+     "size": 18027718,
+     "sha256": "a280825b334797cf677939db8cd5762c0392aedd0ca6415dbc1cd083f045e43c"
+    },
+    {
+     "url": "https://essentia.upf.edu/models/feature-extractors/discogs-effnet/discogs-effnet-bsdynamic-1.json",
+     "to": "models/audio/discogs-effnet-bsdynamic-1.json",
+     "size": 14986,
+     "sha256": "a2e85b2e7372d5f8e0f35bdd6aeae1139f101087d183d0b2fb60b0ea0f01a0ff"
+    }
+   ]
+  },
+  {
+   "id": "anime",
+   "feature": "upscale",
+   "name": "Real-ESRGAN x4plus anime",
+   "licence": "BSD-3-Clause",
+   "page": "https://github.com/xinntao/Real-ESRGAN",
+   "files": [
+    {
+     "url": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth",
+     "to": "models/RealESRGAN_x4plus_anime_6B.pth",
+     "size": 17938799,
+     "sha256": "f872d837d3c90ed2e05227bed711af5671a6fd1c9f7d7e91c911a61f155e99da"
+    }
+   ]
+  },
+  {
+   "id": "general",
+   "feature": "upscale",
+   "name": "Real-ESRGAN x2plus",
+   "licence": "BSD-3-Clause",
+   "page": "https://github.com/xinntao/Real-ESRGAN",
+   "files": [
+    {
+     "url": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth",
+     "to": "models/RealESRGAN_x2plus.pth",
+     "size": 67061725,
+     "sha256": "49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb"
+    }
+   ]
+  },
+  {
+   "id": "nomoswebphoto-realplksr",
+   "feature": "upscale",
+   "name": "4xNomosWebPhoto RealPLKSR",
+   "licence": "CC BY 4.0",
+   "page": "https://github.com/Phhofm/models",
+   "files": [
+    {
+     "url": "https://github.com/Phhofm/models/releases/download/4xNomosWebPhoto_RealPLKSR/4xNomosWebPhoto_RealPLKSR.pth",
+     "to": "models/4xNomosWebPhoto_RealPLKSR.pth",
+     "size": 29683482,
+     "sha256": "a9db66c9b674c6a5025b6ef3bee71a57c33b8605d8a2de0980470f89002efbbe"
+    }
+   ]
+  },
+  {
+   "id": "nomos2-otf-esrgan",
+   "feature": "upscale",
+   "name": "4xNomos2 otf ESRGAN",
+   "licence": "CC BY 4.0",
+   "page": "https://github.com/Phhofm/models",
+   "files": [
+    {
+     "url": "https://github.com/Phhofm/models/releases/download/4xNomos2_otf_esrgan/4xNomos2_otf_esrgan.safetensors",
+     "to": "models/4xNomos2_otf_esrgan.safetensors",
+     "size": 33467822,
+     "sha256": "12db878907ed3a52ee97de552dfc0ce7ffd38559ca9760a7803cb2d06a737055"
+    }
+   ]
+  },
+  {
+   "id": "nmkd-siax",
+   "feature": "upscale",
+   "name": "4x NMKD Siax",
+   "licence": "WTFPL",
+   "page": "https://openmodeldb.info/models/4x-NMKD-Siax-CX",
+   "files": [
+    {
+     "url": "https://huggingface.co/gemasai/4x_NMKD-Siax_200k/resolve/6a21e0d6db5fe699873c9d1a6ae05c7dfe038171/4x_NMKD-Siax_200k.pth",
+     "to": "models/4x_NMKD-Siax_200k.pth",
+     "size": 66957746,
+     "sha256": "560424d9f68625713fc47e9e7289a98aabe1d744e1cd6a9ae5a35e9957fd127e"
+    }
+   ]
+  },
+  {
+   "id": "ultrasharp",
+   "feature": "ultrasharp",
+   "name": "4x-UltraSharp",
+   "licence": "CC BY-NC-SA 4.0",
+   "noncommercial": true,
+   "page": "https://huggingface.co/Kim2091/UltraSharp",
+   "files": [
+    {
+     "url": "https://huggingface.co/Kim2091/UltraSharp/resolve/920fe218c211f831b43cb30327f203e2b59f5dab/4x-UltraSharp.pth",
+     "to": "models/4x-UltraSharp.pth",
+     "size": 66961958,
+     "sha256": "a5812231fc936b42af08a5edba784195495d303d5b3248c24489ef0c4021fe01"
+    }
+   ]
+  },
+  {
+   "id": "depth-anything-v2-small",
+   "feature": "stereo3d",
+   "name": "Depth-Anything-V2-Small",
+   "licence": "Apache-2.0",
+   "page": "https://huggingface.co/depth-anything/Depth-Anything-V2-Small",
+   "files": [
+    {
+     "url": "https://huggingface.co/depth-anything/Depth-Anything-V2-Small/resolve/03876f8651c73a60fe4c2c48294e09fcb6838fcf/depth_anything_v2_vits.pth",
+     "to": "stereo/nunif/iw3/pretrained_models/hub/checkpoints/depth_anything_v2_vits.pth",
+     "size": 99218434,
+     "sha256": "715fade13be8f229f8a70cc02066f656f2423a59effd0579197bbf57860e1378"
+    }
+   ]
+  },
+  {
+   "id": "iw3-weights",
+   "feature": "stereo3d",
+   "name": "iw3 row_flow_v3 and depth_aa",
+   "licence": "MIT",
+   "page": "https://github.com/nagadomi/nunif",
+   "files": [
+    {
+     "url": "https://github.com/nagadomi/nunif/releases/download/0.0.0/iw3_row_flow_v3_20250627.pth",
+     "to": "stereo/nunif/iw3/pretrained_models/hub/checkpoints/iw3_row_flow_v3_20250627.pth",
+     "size": 485179,
+     "sha256": "2e4daa14a72a5f751ffff489c1809ce2c4c6aea6191d47f67f2f72afe4ef612a"
+    },
+    {
+     "url": "https://github.com/nagadomi/nunif/releases/download/0.0.0/iw3_depth_aa_20250530.pth",
+     "to": "stereo/nunif/iw3/pretrained_models/hub/checkpoints/iw3_depth_aa_20250530.pth",
+     "size": 297693,
+     "sha256": "5a36c8ebfdde78b60784535b9cd77016cd617faab42228dfa9ae17b657ab9c18"
+    }
+   ]
+  },
+  {
+   "id": "distill-any-depth-large",
+   "feature": "stereo3d-pictures",
+   "name": "Distill-Any-Depth large",
+   "licence": "Apache-2.0 as published, but trained from non-commercial (CC BY-NC 4.0) weights",
+   "noncommercial": true,
+   "page": "https://huggingface.co/xingyang1/Distill-Any-Depth",
+   "files": [
+    {
+     "url": "https://huggingface.co/xingyang1/Distill-Any-Depth/resolve/38095a41cca1e28a28e8bb6372c68df721455a2d/large/model.safetensors",
+     "to": "stereo/nunif/iw3/pretrained_models/hub/checkpoints/distill_any_depth_vitl.safetensors",
+     "size": 1341306476,
+     "sha256": "c7d46f6f0048bc13e40691713294d0e8c6099231bf3130457123ce48aab425eb"
+    }
+   ]
+  }
+ ],
+ "repos": [
+  {
+   "id": "nunif",
+   "feature": "stereo3d",
+   "url": "https://github.com/nagadomi/nunif.git",
+   "commit": "d23721f1b5f0a4c92c3ee1be013180bf298730c5",
+   "to": "stereo/nunif",
+   "licence": "MIT"
+  },
+  {
+   "id": "Depth-Anything_iw3",
+   "feature": "stereo3d",
+   "url": "https://github.com/nagadomi/Depth-Anything_iw3.git",
+   "commit": "77edeb13b20a08b74ca914f2c691ae0b2cd24f6c",
+   "to": "stereo/nunif/iw3/pretrained_models/hub/nagadomi_Depth-Anything_iw3_main",
+   "licence": "Apache-2.0"
+  }
+ ]
+}
