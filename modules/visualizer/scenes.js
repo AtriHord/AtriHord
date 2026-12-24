@@ -5682,7 +5682,11 @@ shader_body {
   }
 
   // the scenes the playlists use: all but the shelved ones
-  const scenes = (D) => allScenes(D).filter((sc) => !sc.shelved);
+  // Scenes of other files (scenes-2.js): VisPresets.add(build, modified) hands in a function that builds its scenes
+  // for a design, like allScenes, and the dates they last changed. They follow the scenes of this file.
+  const MORE = [], MORE_MODIFIED = {};
+  const everyScene = (D) => allScenes(D).concat(...MORE.map((build) => build(D)));
+  const scenes = (D) => everyScene(D).filter((sc) => !sc.shelved);
 
   // when each scene last changed ('YYYY-MM-DD HH:MM', by name without the prefix): the scene explorer sorts by it
   // MODIFIED:BEGIN (written by tools/vis_scene_dates.js - do not edit)
@@ -5810,8 +5814,12 @@ shader_body {
   // MODIFIED:END
   window.VisPresets = Object.assign(window.VisPresets || {}, {
     set: scenes,
-    all: allScenes,                      // with the shelved ones (the scene explorer)
-    modified: (name) => MODIFIED[String(name).replace(/^AtriHord - /, '')] || '',
+    all: everyScene,                     // with the shelved ones (the scene explorer)
+    modified: (name) => { const n = String(name).replace(/^AtriHord - /, ''); return MODIFIED[n] || MORE_MODIFIED[n] || ''; },
+    add(build, modified) { MORE.push(build); Object.assign(MORE_MODIFIED, modified || {}); },
+    // what a scene is built from, for the scene files that follow this one
+    kit: { fn, TAU, list, preset, wave, shape, mainShape, pos, sf, tail, hash, scr, scrPoint, frameWave, warpShader, recedeWarp,
+      WARPS, RECEDE, SHORT, BLUR, BAND3, BAND_LVL, BAND_CNT, STARS, SEG, HASH1, HASH2, CLEAR_WARP: AURORA_WARP },
     rings: (D) => scenes(D)[0].preset,   // the first scene on its own (older callers)
   });
 })();
