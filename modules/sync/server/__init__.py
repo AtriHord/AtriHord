@@ -19,6 +19,7 @@ from flask import jsonify
 
 import module_host
 
+from . import settings
 from .runner import Runner
 
 # What this module uses of server.py (the exports where MODULES is made).
@@ -29,14 +30,13 @@ require_admin = module_host.late_decorator(globals(), "require_admin")
 DEFAULTS = {"follow": False, "backfill": False, "tags": False}
 FIELDS = [
     {"key": "pixiv_sync.follow", "type": "bool", "label": "Download new works of the artists I follow",
-     "help": "Reads pixiv's page of new works once a day and checks one artist every 15 minutes. Leaves out artists who "
-             "still wait for their whole gallery (below), also while that is off. Stops when less than 150 GB are free."},
+     "help": "Reads pixiv's page of new works and checks the artists one after the other. Leaves out artists who still "
+             "wait for their whole gallery (below), also while that is off."},
     {"key": "pixiv_sync.backfill", "type": "bool", "label": "Download whole galleries of followed artists",
-     "help": "Of those with 10 or fewer files here, one after the other with long pauses. This takes months and a lot "
-             "of space; it stops when less than 500 GB are free."},
+     "help": "Of those with few files here, one after the other with long pauses. This takes months and a lot of space."},
     {"key": "pixiv_sync.tags", "type": "bool", "label": "Read the artists' tags for works in the library",
-     "help": "For the character search, where the tagger named no character. At most 150 requests a day, none at night."},
-]
+     "help": "For the character search, where the tagger named no character."},
+]                               # how often and how much: settings.py
 
 _runner = None                  # made by register()
 
@@ -45,6 +45,22 @@ def switch(name):
     """One of DEFAULTS as it is set now."""
     values = CONFIG.get("pixiv_sync")
     return isinstance(values, dict) and values.get(name) is True
+
+
+def page():
+    """What is set besides the switches; what was never saved is missing (settings.py)."""
+    values = CONFIG.get("pixiv_sync")
+    return {name: values[name] for name in settings.NAMES if name in values} if isinstance(values, dict) else {}
+
+
+def shown():
+    return settings.shown(page(), _runner.settings_file())
+
+
+def problems(new):
+    """What is wrong with values about to be saved, under the keys they came with."""
+    mine = {key.split(".", 1)[1]: value for key, value in new.items() if key.startswith("pixiv_sync.")}
+    return {"pixiv_sync." + name: text for name, text in settings.problems(mine, shown()).items()}
 
 
 @routes.route("/api/settings/pixiv-sync", methods=["GET"])
@@ -70,10 +86,12 @@ def media_index():
 def register(core):
     global _runner
     core.bind(globals(), NAMES)
-    core.settings({"id": "pixiv_sync", "title": "Pixiv sync"}, FIELDS, defaults={"pixiv_sync": DEFAULTS},
-                  after="downloads")
+    # Without a default in config.json: `read` says what holds.
+    core.settings({"id": "pixiv_sync", "title": "Pixiv sync"}, FIELDS + settings.FIELDS, defaults={"pixiv_sync": DEFAULTS},
+                  after="downloads", check=problems,
+                  read={"pixiv_sync." + name: lambda name=name: shown()[name] for name in settings.NAMES})
     _runner = Runner(core.base_dir, switch, core.get, core.hold_while_draining, media_index,
-                     log=lambda text: print(text, flush=True))
+                     log=lambda text: print(text, flush=True), page=page)
     core.on("settings.changed", lambda changed: any(k.startswith("pixiv_sync.") for k in changed) and _runner.changed())
     core.restart_probe("pixiv sync", _runner.busy)
     core.on_shutdown(_runner.stop)

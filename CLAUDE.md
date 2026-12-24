@@ -82,7 +82,8 @@ list one sign-in site per domain. `chromaprint.py` is shared by `song_merge.py` 
 `downloads.tasks` and `downloads.busy` to other modules and saves nothing until its queue file has loaded. The pixiv
 sync is `modules/sync/` (requires `downloads`): both jobs run as threads of the server, every request through one
 helper process on PixivUtil2's Python, each job off until switched on in Settings, schedules and limits in
-`server/limits.py`, the pace kept across restarts (checks `sync_module_check.py`, `pixiv_follow_check.py`,
+`server/limits.py` with the settable ones and their bounds in `server/settings.py` (enforced on the server, also for a
+hand-edited `config.json`), the pace and daily counts kept across restarts (checks `sync_module_check.py`, `pixiv_follow_check.py`,
 `pixiv_tag_sync_check.py`). The old systemd units are gone; "Deploying the sync" in `SERVER_MODULES_PLAN.md` has the
 one-time host steps. The music site is `modules/music/` (catalogue, playlists, radios, genre map, song covers and
 merges, Beat Saber; checks `music_site_check.py`, `music_check.py`; site addresses as for watch: `music_site.addresses`,

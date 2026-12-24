@@ -16,7 +16,7 @@ import threading
 import time
 import traceback
 
-from . import follow, limits, tags
+from . import follow, limits, settings, tags
 from .downloads import Queue
 from .pixiv import Helper, NotReady, Pixiv, Stopped
 
@@ -259,7 +259,7 @@ class FollowJob(Job):
             self.state_file, runner.path("pixiv_follow_sync.settings.json"), runner.path("pixiv_follow_sync.pause"),
             pixiv=Pixiv(runner.helper, self.name, self.turn, self.sleep), server=runner.queue,
             library=runner.library(pixiv_dir, runner.path("PixivUtil2", "db.sqlite")), clock=self.clock.now,
-            sleep=self.sleep, switches=self.switches, hold=self.hold, step=self.step, log=self.log)
+            sleep=self.sleep, switches=self.switches, hold=self.hold, step=self.step, log=self.log, page=runner.page)
         inflight = self.sync.state["inflight"]
         self.log("started" + (f"; resuming task {inflight['task']}" if inflight else ""))
         while True:
@@ -280,8 +280,11 @@ class FollowJob(Job):
             self.say("waiting", paused or st["blocked"])
         else:
             self.say("working")
-        self.facts = {"lines": sync.summary(recent=False).split("\n"),
+        self.facts = {"lines": sync.summary(recent=False).split("\n"), "in_turn": sync.in_turn(),
                       "events": [{"at": at, "text": text} for at, text in reversed(st["events"][-15:])]}
+
+    def status(self):
+        return dict(super().status(), pace=settings.follow_pace(self.runner.follow_settings(), self.facts.get("in_turn")))
 
     def close(self):
         if self.sync is not None:
@@ -295,6 +298,13 @@ class TagsJob(Job):
 
     def on(self):
         return self.runner.switch("tags")
+
+    def status(self):
+        now = settings.for_tags(self.runner.page())         # not as of the last wait: it may have been changed since
+        st = dict(super().status(), pace=settings.tags_pace(now))
+        if "requests_limit" in st:
+            st["requests_limit"] = now.get("daily_cap", limits.TAGS_DAILY_CAP)
+        return st
 
     @contextlib.contextmanager
     def whole(self):
@@ -321,7 +331,7 @@ class TagsJob(Job):
             def report(counts):
                 self.facts = dict(self.facts, counts=counts)
 
-            pacer = tags.Pacer(conn, tell=tell)
+            pacer = tags.Pacer(conn, tell=tell, page=runner.page)
             tags.run(Pixiv(runner.helper, self.name, contextlib.nullcontext, self.sleep), runner.queue,
                      tags.Library(runner.media_index()), conn, sleep=self.sleep, now=self.clock.now, pacer=pacer,
                      priority_file=runner.path("pixiv_tag_priority.json"),
@@ -332,11 +342,13 @@ class TagsJob(Job):
 
 
 class Runner:
-    """switch(name) says whether a switch is on; get is core.get; media_index() is where the media index lies."""
+    """switch(name) says whether a switch is on; get is core.get; media_index() is where the media index lies; page() is
+    what the settings page has set besides the switches."""
 
-    def __init__(self, base_dir, switch, get, hold_while_draining, media_index, log=print, clock=Clock, helper=None):
+    def __init__(self, base_dir, switch, get, hold_while_draining, media_index, log=print, clock=Clock, helper=None,
+                 page=dict):
         self.base_dir, self.switch, self.hold_while_draining = base_dir, switch, hold_while_draining
-        self.media_index, self.log, self.clock = media_index, log, clock
+        self.media_index, self.log, self.clock, self.page = media_index, log, clock, page
         self.queue = Queue(get)
         self.library = follow.Library
         self.helper = helper or Helper(base_dir, log)
@@ -346,6 +358,12 @@ class Runner:
 
     def path(self, *names):
         return os.path.join(self.base_dir, *names)
+
+    def settings_file(self):
+        return follow.settings_file(self.path("pixiv_follow_sync.settings.json"), log=lambda text: None)
+
+    def follow_settings(self):
+        return settings.for_follow(self.page(), self.settings_file())
 
     def check_old_programs(self):
         """The old programs and the jobs together would be twice the requests on one account."""
@@ -360,7 +378,7 @@ class Runner:
             job.thread.start()
 
     def changed(self):
-        """A switch was set: look now, not when the wait is over."""
+        """Something was set on the page: look now whether the job is still wanted, not when the wait is over."""
         for job in self.jobs:
             job.wake.set()
 

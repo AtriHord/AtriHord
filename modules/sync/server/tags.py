@@ -47,7 +47,7 @@ import re
 import sqlite3
 import time
 
-from . import limits
+from . import limits, settings
 from .downloads import QueueError
 from .pixiv import AJAX, PixivError
 
@@ -256,19 +256,24 @@ def counts(tags_conn, library, skip=()):
 
 class Pacer:
     """Decides when the next request may go out. All numbers are the owner's 'do not look like a bot' rule: they are
-    limits.TAGS_*, read at each use; a check may fix one by its name (`gap=(0, 0)`).
+    limits.TAGS_*, read at each use; page() is what the settings page changes of them (settings.py), and a check may fix
+    one by its name (`gap=(0, 0)`).
 
     pause() waits, open() says whether a request may go out now, count() counts it and draws the pause that follows it.
     That pause is in the database before the request goes out, so a restart waits out what is left of it."""
 
-    def __init__(self, conn, rng=random, tell=lambda text: None, **fixed):
+    def __init__(self, conn, rng=random, tell=lambda text: None, page=dict, **fixed):
+        self.page = page
         self.conn, self.rng, self.tell, self.fixed = conn, rng, tell, fixed
         self.after = None           # the pause this process drew and has not begun to wait out yet
         left = self._saved("left")
         self.left = self._session() if left is None else int(left)
 
     def limit(self, name):
-        return self.fixed[name] if name in self.fixed else getattr(limits, "TAGS_" + name.upper())
+        if name in self.fixed:
+            return self.fixed[name]
+        page = settings.for_tags(self.page())
+        return page[name] if name in page else getattr(limits, "TAGS_" + name.upper())
 
     def _session(self):
         return int(self.rng.uniform(*self.limit("session")))
@@ -290,8 +295,7 @@ class Pacer:
         return row[0] if row else 0
 
     def quiet(self, now):
-        hours = self.limit("quiet_hours")
-        return bool(hours) and hours[0] <= time.localtime(now()).tm_hour < hours[1]
+        return settings.within(self.limit("quiet_hours"), now())
 
     def open(self, now):
         return not self.quiet(now) and self.used_today(now) < self.limit("daily_cap")
@@ -299,7 +303,7 @@ class Pacer:
     def _wait_open(self, sleep, now):
         while not self.open(now):
             if self.quiet(now):
-                self.tell("quiet hours, no request before %d:00" % self.limit("quiet_hours")[1])
+                self.tell("quiet hours, no request before %s" % settings.clock(self.limit("quiet_hours")[1]))
                 sleep(limits.TAGS_QUIET_LOOK_S)
             else:
                 self.tell("the requests of today are used up")

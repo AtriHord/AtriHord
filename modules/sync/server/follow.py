@@ -23,8 +23,8 @@ only while no download of its own is running.
 
 Everything it knows is in pixiv_follow_sync.json, written atomically after
 every step, so a reboot or a restart continues where it stopped - including a
-download that was in flight. Settings: pixiv_follow_sync.settings.json
-(optional, overrides limits.FOLLOW key by key). A file named
+download that was in flight, and the day's counts. Settings: settings.py (the
+settings page, then pixiv_follow_sync.settings.json, then limits.FOLLOW). A file named
 pixiv_follow_sync.pause next to it pauses everything, including new submissions
 (a running download finishes).
 
@@ -40,7 +40,7 @@ import sqlite3
 import tempfile
 import time
 
-from . import limits
+from . import limits, settings
 from .limits import DAY, HOUR
 from .pixiv import NotReady, PixivError
 from .downloads import QueueError
@@ -49,25 +49,26 @@ from .downloads import QueueError
 SIDECAR_EXT = {".js", ".json", ".txt", ".html", ".htm", ".ini", ".part"}
 FOLDER_ID = re.compile(r"\((\d+)\)\s*$")
 EVENTS_KEPT = 200
+DAYS_KEPT = 8
 
 
 class ChangedByAnother(NotReady):
     """Somebody else wrote the state file since this job read or wrote it last. It is left as it is."""
 
 
-def load_settings(path, log=print):
-    s = dict(limits.FOLLOW)
+def settings_file(path, log=print):
+    """What pixiv_follow_sync.settings.json says; {} without one."""
     try:
         with open(path, encoding="utf-8") as f:
             own = json.load(f)
         if not isinstance(own, dict):
             raise ValueError("not a JSON object")
-        s.update(own)
+        return own
     except FileNotFoundError:
         pass
     except (OSError, ValueError) as exc:
-        log(f"settings file unreadable, using defaults: {exc}")
-    return s
+        log(f"settings file unreadable, not used: {exc}")
+    return {}
 
 
 def write_json_atomic(path, data):
@@ -172,6 +173,9 @@ def fresh_state():
         "blocked": None,        # why nothing is happening, for status
         "events": [],
         "reading_since": 0,     # a read of pixiv has begun and not ended
+        "daily": {},            # local day -> {"galleries", "files"}, the last DAYS_KEPT days
+        "late": {},             # what a limit or quiet hours stopped -> not before this time
+        "threshold": None,      # the backfill_threshold the artists were last divided by
     }
 
 
@@ -179,6 +183,7 @@ class Sync:
     """What to read and what to download next. tick() looks once; runner.py calls it every minute.
 
     switches()  (new works, backfill) as set on the settings page
+    page()      {name: value} of what else is set there (settings.py)
     hold()      returns when a new download may be started (not while a safe restart drains)
     step()      a context for "queue the download and note it" and for a write: the server does not stop in between.
                 One may be inside another
@@ -186,7 +191,7 @@ class Sync:
 
     def __init__(self, state_file, settings_file, pause_file, pixiv, server, library, clock=time.time,
                  sleep=time.sleep, switches=lambda: (True, True), hold=lambda: None, step=contextlib.nullcontext,
-                 log=print):
+                 log=print, page=dict):
         self.state_file = state_file
         self.settings_file = settings_file
         self.pause_file = pause_file
@@ -196,6 +201,7 @@ class Sync:
         self.hold = hold
         self.step = step
         self.log = log
+        self.page = page
         self.s = self.settings()
         self.pixiv = pixiv
         self.server = server
@@ -203,7 +209,7 @@ class Sync:
         self.state = self._load()
 
     def settings(self):
-        s = load_settings(self.settings_file, self.log)
+        s = settings.for_follow(self.page(), settings_file(self.settings_file, self.log))
         new_works, backfill = self.switches()
         s["switched_on"] = new_works or backfill
         # Switched on, on the settings page, and off in the file: said there, or nobody would know why.
@@ -269,8 +275,16 @@ class Sync:
         if not self.s["switched_on"]:       # it was only still running for the download that has now ended
             self.block("switched off")
             return self.save()
-        if self.state["blocked"] in ("paused", "switched off"):
+        hours, late = self.s["quiet_hours"], self.state["late"]
+        if settings.within(hours, now):
+            late["quiet"] = self.a_little_later(now)
+            self.block(f"quiet hours until {settings.clock(hours[1])}, or a little later")
+            return self.save()
+        if hours and self.not_yet("quiet", now):
+            return self.save()
+        if self.state["blocked"] in ("paused", "switched off") or (self.state["blocked"] or "").startswith("quiet hours"):
             self.block(None)
+        self.divide()
         try:
             if now >= self.state["pixiv_backoff_until"] and not self.cut_off(now):
                 # One pixiv read job per tick, and never during a download.
@@ -284,6 +298,64 @@ class Sync:
             return self.save()
         self.maybe_submit(now)
         self.save()
+
+    # --- quiet hours and the limits of a day
+    def a_little_later(self, now):
+        """Drawn anew at every look while something is stopped, so the last draw decides when it goes on: at another
+        minute every day."""
+        return now + limits.TICK_S + random.random() * limits.LATE_START_S
+
+    def not_yet(self, what, now):
+        return 0 < self.state["late"].get(what, 0) - now <= limits.TICK_S + limits.LATE_START_S
+
+    def used(self, now):
+        """{"galleries", "files"} of this local day. Counted whether there is a limit or not, so one that is set or
+        changed in the middle of a day finds what the day has already brought."""
+        return {"galleries": 0, "files": 0, **self.state["daily"].get(day(now), {})}
+
+    def count(self, now, **more):
+        days = self.state["daily"]
+        days[day(now)] = {what: n + more.get(what, 0) for what, n in self.used(now).items()}
+        for old in sorted(days)[:-DAYS_KEPT]:
+            del days[old]
+
+    def limit_reached(self, what, now):
+        """Why nothing more may begin today, or None."""
+        most, n = self.s[what + "_per_day"], self.used(now)[what]
+        name = "whole galleries" if what == "galleries" else "new files"
+        if most and n >= most:
+            self.state["late"][what] = self.a_little_later(now)
+            return f"the day's limit is reached: {n:,} of {most:,} {name}"
+        if most and self.not_yet(what, now):
+            return f"the day's limit of {name} was reached; it goes on within {limits.LATE_START_S // 60} min"
+        return None
+
+    def divide(self):
+        """backfill_threshold was changed: who was put on the wrong side of it by enroll() changes over. Decided by the
+        files that were here then; what has been fetched, given up or stopped by hand stays as it is."""
+        st, most = self.state, self.s["backfill_threshold"]
+        before = st["threshold"]
+        if before is None:              # a state from before this was noted: divided by what held without the page
+            before = settings.for_follow({}, settings_file(self.settings_file, self.log))["backfill_threshold"]
+        st["threshold"] = most
+        if before == most:
+            return
+        more = less = 0
+        for f in st["follows"].values():
+            files = f.get("files_at_enroll")
+            if files is None:
+                continue
+            if f["backfill"] == "skipped" and files <= most:
+                # mode and baseline stay: they are needed again if the threshold goes back.
+                f.update(backfill="pending", attempts=0, retry_at=0)
+                more += 1
+            elif f["backfill"] == "pending" and files > most:
+                f.update(backfill="skipped", attempts=0, retry_at=0)
+                if f["checked_at"] <= 0:        # never examined: the sweep does it, as after enroll()
+                    f["mode"] = None
+                less += 1
+        self.event(f"whole galleries now of artists with at most {most} files (before: {before}): "
+                   f"{more} artists more, {less} fewer")
 
     def cut_off(self, now):
         """A read began and its end was never saved: the server stopped in it. Not again at once, or a server that
@@ -469,6 +541,9 @@ class Sync:
         if s["sync_enabled"] and st["sync_queue"]:
             if free < s["free_floor_sync_gb"]:
                 return None, f"only {free:.0f} GB free (floor for new works: {s['free_floor_sync_gb']} GB)"
+            full = self.limit_reached("files", now)
+            if full:
+                return None, full
             for mid, ids in st["sync_queue"].items():
                 f = st["follows"].get(mid)
                 if not f or f.get("unfollowed_at") or not ids or f.get("retry_at", 0) > now:
@@ -483,6 +558,9 @@ class Sync:
                     continue
                 if free < s["free_floor_backfill_gb"]:
                     return None, f"only {free:.0f} GB free (backfill floor: {s['free_floor_backfill_gb']} GB)"
+                full = self.limit_reached("files", now) or self.limit_reached("galleries", now)
+                if full:
+                    return None, full
                 return ("backfill", mid, f"https://www.pixiv.net/users/{mid}", []), None
         return None, why
 
@@ -517,6 +595,7 @@ class Sync:
             self.block(None)
             if kind == "backfill":
                 st["follows"][mid]["backfill"] = "running"
+                self.count(now, galleries=1)
             st["inflight"] = {"task": task_id, "kind": kind, "member": mid, "url": url, "ids": ids,
                               "submitted_at": now, "files_before": files_before, "known_before": known_before}
             self.event(f"{kind} {self.label(mid)}: submitted {url} (task {task_id})")
@@ -550,6 +629,8 @@ class Sync:
         took = max(0, ended - started)
         files = self.library.files_on_disk(mid)
         known = self.library.known_ids(mid)
+        # Files that are gone again already (removed by a rule) still came: PixivUtil2 has a record of their works.
+        self.count(now, files=max(0, files - inf["files_before"], len(known) - inf.get("known_before", len(known))))
         ok = status == "Completed"
         if status == "gone":
             # Aged out of the task list while nobody looked: judge by
@@ -616,6 +697,11 @@ class Sync:
         return f"{name} ({mid})" if name else mid
 
     # --- status
+    def in_turn(self):
+        """How many artists the sweep goes round."""
+        follows = (self.state["follows"].get(m) for m in self.state["order"])
+        return sum(1 for f in follows if f and not f.get("unfollowed_at") and f["backfill"] not in ("pending", "running"))
+
     def why_paused(self):
         """The file that keeps the job from working although it is switched on, or None."""
         if os.path.exists(self.pause_file):
@@ -655,6 +741,10 @@ class Sync:
             lines.append(f"free space: {self.library.free_gb():.0f} GB")
         except OSError:
             pass
+        used = self.used(now)
+        lines.append(f"today: {used['galleries']:,} whole galleries begun, {used['files']:,} new files")
+        if self.s["file_notes"]:
+            lines.append(f"from {os.path.basename(self.settings_file)}: " + "; ".join(self.s["file_notes"]))
         for what in self.s["off_in_file"]:
             lines.append(f"{what}: switched off in {os.path.basename(self.settings_file)}")
         if not recent:
@@ -662,6 +752,10 @@ class Sync:
         lines.append("recent:")
         lines += [f"  {time.strftime('%m-%d %H:%M', time.localtime(t))}  {m}" for t, m in st["events"][-15:]]
         return "\n".join(lines)
+
+
+def day(now):
+    return time.strftime("%Y-%m-%d", time.localtime(now))
 
 
 def ago(now, t):

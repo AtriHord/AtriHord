@@ -108,8 +108,9 @@ The module `sync` downloads new works of the Pixiv artists your account follows,
 whom next to nothing is here, and reads the artists' tags for the character search. It needs the `downloads` module and
 PixivUtil2 in `PixivUtil2/`, signed in (the cookie in its `config.ini`), with a Python of its own in
 `PixivUtil2/pixiv_venv` that has `curl_cffi`. Install it with `python3 module_manager.py install sync`; all of it is off until
-you switch it on in Settings → Pixiv sync, where you also see what it is doing. The schedule is slow on purpose, for the
-sake of the account.
+you switch it on in Settings → Pixiv sync, where you also see what it is doing. How often it looks, how much it downloads
+a day (whole galleries, new files) and its quiet hours are set there too. The schedule is slow on purpose, for the sake of
+the account, and the server takes nothing much faster.
 
 ## Companion app: Spatial Bridge (optional, Windows)
 
