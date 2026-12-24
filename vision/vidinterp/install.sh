@@ -41,11 +41,16 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 # ---- pinned upstream versions (bump deliberately, together with the checksums)
 # FFmpeg 8.1, not master: master's NVENC needs API 13.1 = driver >= 610, the host has 595
 # (API 13.0). 8.1 has everything vidinterp-gpu uses (Vulkan decode, libplacebo, scdet_vulkan).
-FFMPEG_BASE=https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-09-18-13-22
-FFMPEG_STATIC=ffmpeg-n8.1.2-54-gc573a95381-linux64-gpl-8.1.tar.xz
-FFMPEG_STATIC_SHA256=ade3787b873684e1428ab39d29c5850c8b4bd349c79b47ad206eb51f479e3db4
-FFMPEG_SHARED=ffmpeg-n8.1.2-54-gc573a95381-linux64-gpl-shared-8.1.tar.xz
-FFMPEG_SHARED_SHA256=07fd8e8578b0e4119a252043399bd877c3068c21589fbc33ab2a5cceaf2706e5
+# Pin only the LAST build of a month: that project deletes the daily ones after about two weeks
+# (the 2026-09-18 build pinned here before is gone) and keeps the month-end ones.
+FFMPEG_BASE=https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-09-30-13-08
+FFMPEG_STATIC=ffmpeg-n8.1.3-9-g29e619e767-linux64-gpl-8.1.tar.xz
+FFMPEG_STATIC_SHA256=97ce978979194b5cf7e06a5e68020dbdaa7a4f3294c5452b6a1bc347100dbb79
+FFMPEG_SHARED=ffmpeg-n8.1.3-9-g29e619e767-linux64-gpl-shared-8.1.tar.xz
+FFMPEG_SHARED_SHA256=76649c19a7a4615b367251ba4a8adc643f65831278a00e7a0c38398f7f06484b
+# What an install from before that has. It stays: same FFmpeg 8.1, and it is known to work there.
+FFMPEG_STATIC_OLD=ade3787b873684e1428ab39d29c5850c8b4bd349c79b47ad206eb51f479e3db4
+FFMPEG_SHARED_OLD=07fd8e8578b0e4119a252043399bd877c3068c21589fbc33ab2a5cceaf2706e5
 LSFG_GIT=https://git.lsfg-vk.dev/lsfg-vk.git
 # WE PATCH lsfg-vk: every lsfg-vk-*.patch next to this script is applied to this commit
 # (step 3b; lsfg-vk-explicit-timestamp.patch = Context::acquireAt, which vidinterp-gpu
@@ -84,9 +89,10 @@ mkdir -p "$PREFIX"/{bin,src,build,dl}
 # ---- 2. FFmpeg: static build (command-line tools) and shared build (libraries + headers
 #         for vidinterp-gpu), both pinned by sha256
 step "ffmpeg"
-fetch_ffmpeg() {  # <tarball name> <sha256> <target dir>
-    local name=$1 sha=$2 dir=$3 tarball=$PREFIX/dl/$1
-    if [[ -z $FORCE && -f $dir/.sha256 && $(cat "$dir/.sha256") == "$sha" ]]; then return; fi
+fetch_ffmpeg() {  # <tarball name> <sha256> <target dir> <sha256 of the build before it>
+    local name=$1 sha=$2 dir=$3 old=$4 tarball=$PREFIX/dl/$1 have
+    have=$(cat "$dir/.sha256" 2>/dev/null || true)
+    if [[ -z $FORCE && ( $have == "$sha" || $have == "$old" ) ]]; then return; fi
     if [[ ! -f $tarball ]] || ! echo "$sha  $tarball" | sha256sum -c --quiet; then
         curl -fL --retry 3 -o "$tarball.part" "$FFMPEG_BASE/$name"
         mv "$tarball.part" "$tarball"
@@ -99,8 +105,8 @@ fetch_ffmpeg() {  # <tarball name> <sha256> <target dir>
     mv "$dir.new" "$dir"
     echo "$sha" > "$dir/.sha256"
 }
-fetch_ffmpeg "$FFMPEG_STATIC" "$FFMPEG_STATIC_SHA256" "$PREFIX/ffmpeg"
-fetch_ffmpeg "$FFMPEG_SHARED" "$FFMPEG_SHARED_SHA256" "$PREFIX/ffmpeg-dev"
+fetch_ffmpeg "$FFMPEG_STATIC" "$FFMPEG_STATIC_SHA256" "$PREFIX/ffmpeg" "$FFMPEG_STATIC_OLD"
+fetch_ffmpeg "$FFMPEG_SHARED" "$FFMPEG_SHARED_SHA256" "$PREFIX/ffmpeg-dev" "$FFMPEG_SHARED_OLD"
 for f in libplacebo scdet_vulkan hwupload; do
     "$PREFIX/ffmpeg/bin/ffmpeg" -hide_banner -filters 2>/dev/null | grep -c " $f " >/dev/null \
         || { echo "ffmpeg build lacks the $f filter" >&2; exit 1; }

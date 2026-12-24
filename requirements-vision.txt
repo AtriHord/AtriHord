@@ -1,12 +1,15 @@
 # Vision worker (vision/vision_worker.py): runs on the machine with the GPU. Python 3.10+.
-# Install torch first, from https://pytorch.org/get-started/locally/ (the build must match your GPU/CUDA),
-# then:  pip install -r requirements-vision.txt
+# vision/install.sh does all of this and more (models, service). It installs the exact versions in vision/locks/.
+# This list is only for an install by hand: put torch in first, the CUDA 12 build that fits your card
+# (https://pytorch.org/get-started/locally/), then:  pip install -r requirements-vision.txt
 flask
 waitress
 pillow
 numpy
-onnxruntime-gpu   # the tagger; use plain onnxruntime on a CPU-only machine (much slower)
-transformers
+onnxruntime-gpu   # tagger, names, faces, music styles. There is no CPU mode: without a GPU the worker refuses the work
+transformers<5    # captions run Florence-2's own code, written for 4.x
+timm              # captions
+einops            # captions
 huggingface_hub
 safetensors
 spandrel          # upscaler model loader

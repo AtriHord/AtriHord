@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Stub server for trying Settings -> Modules without the real server (which would start its downloaders):
 
-    py -3 tests/ui/modules_settings_stub.py [port]     # default 8792 -> http://127.0.0.1:8792/media.html#settings/modules
+    py -3 tests/ui/modules_settings_stub.py [port [modules folder]]
+    # default 8792 -> http://127.0.0.1:8792/media.html#settings/modules; the folder stands for the server's checkout
 
 Serves web_files/, answers /api/settings with an empty schema and the module endpoints the way server.py does,
 through module_manager. Installs go into a temp folder; the "online repo" is this checkout's modules/ folder
@@ -28,12 +29,12 @@ mm.PREVIOUS_DIR = os.path.join(mm.INSTALL_DIR, ".previous")
 mm.REMOVED_DIR = os.path.join(mm.INSTALL_DIR, ".removed")
 mm.SERVER_INSTALL_DIR = os.path.join(TMP, "server_modules")   # server parts, and what waits for a "restart"
 mm.BASE_URL = "http://127.0.0.1:%d/modules-src/" % PORT
-mm.SOURCE_DIR = os.path.join(TMP, "no-checkout")      # pretend the server has no local modules/ folder
+mm.SOURCE_DIR = sys.argv[2] if len(sys.argv) > 2 else os.path.join(TMP, "no-checkout")   # else: no local modules/
 
 
 def overview():
     ov = mm.overview(online=True)
-    ov["restart_needed"] = sorted(mm.pending())
+    ov["restart_needed"] = sorted(mid for mid in mm.pending() if not mm.held_back(mid))
     return ov
 
 
@@ -59,6 +60,8 @@ class H(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path == "/api/me":                       # the page opens Settings for an admin only
+            return self._json(200, {"username": "alice", "role": "admin"})
         if self.path == "/api/settings":
             return self._json(200, {"schema": {}, "values": {}, "server_time": "--"})
         if self.path.startswith("/api/modules"):
@@ -73,6 +76,13 @@ class H(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
+        retry = re.fullmatch(r"/api/modules/([^/]+)/setup", self.path)
+        if retry:
+            try:
+                mm.retry_setup(retry.group(1))
+            except mm.ModuleError as e:
+                return self._json(400, {"error": str(e)})
+            return self._json(200, {"retry": retry.group(1), "overview": overview()})
         m = re.fullmatch(r"/api/modules/([^/]+)/install", self.path)
         if not m:
             return self._json(404, {"error": "not found"})

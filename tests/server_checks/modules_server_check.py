@@ -183,8 +183,33 @@ try:
     check("a guest may not see the module list", c.get("/api/modules").status_code == 403)
     check("... nor install", c.post("/api/modules/echo/install", json={"source": "local"}).status_code == 403)
 
-    # ---- install while running: nothing is put in place or loaded, the overview says what waits -----------------
+    check("... nor try a setup again", c.post("/api/modules/echo/setup").status_code == 403)
+
+    # ---- a module whose setup fails: said with its output, tried again on request only (module_setup_check.py) -----
     USER["who"] = admin
+    write_module("1.0.0", MODULE)
+    folder = os.path.join(mm.SOURCE_DIR, "echo")
+    manifest = json.load(open(os.path.join(folder, "module.json")))
+    manifest["files"].append("setup/user.py")
+    manifest["setup"] = {"user": True}
+    json.dump(manifest, open(os.path.join(folder, "module.json"), "w"))
+    os.makedirs(os.path.join(folder, "setup"))
+    open(os.path.join(folder, "setup", "user.py"), "w").write("print('disk full')\nraise SystemExit(1)\n")
+    check("nothing to try again: 400", c.post("/api/modules/echo/setup").status_code == 400)
+    c.post("/api/modules/echo/install", json={"source": "local"})
+    c, ns = boot()
+    body = c.get("/api/modules").get_json()
+    row = next(m for m in body["modules"] if m["id"] == "echo")
+    check("the overview says that its setup failed, with the output", "exit code 1" in row["needs"]["error"]
+          and row["needs"]["log"] == "disk full" and body["restart_needed"] == [], (row, body["restart_needed"]))
+    r = c.post("/api/modules/echo/setup")
+    check("try again: the next restart does", r.status_code == 200 and r.get_json()["overview"]["restart_needed"] == ["echo"],
+          r.get_data(as_text=True))
+    c.delete("/api/modules/echo")
+    check("the waiting install can be dropped", mm.pending() == {})
+    c, ns = boot()
+
+    # ---- install while running: nothing is put in place or loaded, the overview says what waits -----------------
     write_module("1.0.0", MODULE)
     r = c.post("/api/modules/echo/install", json={"source": "local"})
     body = r.get_json()

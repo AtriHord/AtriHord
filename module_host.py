@@ -22,6 +22,8 @@ server.py and nothing in server.py imports a module:
     core.hold_while_draining()             call before starting a job: blocks while a safe restart drains
     core.data_path("rooms.json")           a file of the module's own, next to server.py: module_<id>_rooms.json
     core.web_path("party.html")            one of the module's installed browser files (a page its own route serves)
+    core.program("smbd")                   where a program of module.json's "needs" is, or None. A daemon is found in an
+                                           sbin folder, which is not on the server's PATH: call it by this path
     core.bind(globals(), NAMES)            a moved section keeps the names it was written against: each of NAMES
                                            becomes a global of the module file, taken from core.need()
     core.settings(section, fields, ...)    fields for the settings page: a section of the module's own, or more
@@ -72,6 +74,7 @@ import time
 import traceback
 
 import module_manager
+import module_setup
 
 PACKAGE_PREFIX = "atri_module_"
 BLUEPRINT_NAME_RE = re.compile(r"^[a-z0-9]{1,24}$")
@@ -245,9 +248,14 @@ class Core:
         folder = os.path.join(module_manager.INSTALL_DIR, self.id)
         if not name:
             return folder
-        if name not in self.manifest["files"] or name.startswith(module_manager.SERVER_PREFIX):
+        if name not in self.manifest["files"] or module_manager.server_side(name):
             raise ModuleHostError("%r is not a browser file of this module" % (name,))
         return os.path.join(folder, *name.split("/"))
+
+    def program(self, name):
+        if name not in ((self.manifest.get("needs") or {}).get("programs") or {}):
+            raise ModuleHostError("%r is not among the programs in this module's needs" % (name,))
+        return module_setup.find_program(name, module_setup.search_path(module_manager.SERVER_INSTALL_DIR, self.base_dir))
 
     def bind(self, module_globals, names):
         for name in names:
@@ -343,6 +351,11 @@ class Host:
     # ---- loading ------------------------------------------------------------------------------------------------
     def load_all(self):
         """Put in place what waited, then import and register every server part, dependencies first. Never raises."""
+        module_setup.IN_SERVER = True
+        try:
+            module_setup.remember_path(module_manager.SERVER_INSTALL_DIR)
+        except OSError as exc:                     # only `module_manager.py setup` misses it
+            self.log("[Warning] modules: the server's PATH could not be stored (%s)" % exc)
         try:
             for mid, error in module_manager.apply_pending().items():
                 if error:
@@ -389,6 +402,14 @@ class Host:
         folder = os.path.join(module_manager.SERVER_INSTALL_DIR, mid, "server")
         name = package_name(mid)
         core = Core(self, manifest)
+        try:
+            unmet = module_manager.unmet(mid, manifest)
+        except (module_manager.ModuleError, OSError) as exc:
+            unmet = "what it needs could not be looked up (%s)" % exc
+        if unmet:
+            self._failed(mid, manifest, unmet)
+            self.loaded[mid]["unmet"] = True
+            return
         try:
             spec = importlib.util.spec_from_file_location(name, os.path.join(folder, "__init__.py"),
                                                           submodule_search_locations=[folder])
@@ -470,7 +491,7 @@ class Host:
     def state(self):
         """{id: {"version", "running", "error", "restart", "note"}} for every module with a server part: loaded, in
         place, or waiting. "restart" is what the next start will do with the server part: "load" it for the first
-        time, "update" it, "unload" it, or None."""
+        time, "update" it, "unload" it, or None (also while a waiting install lacks something a restart does not bring)."""
         try:
             on_disk = module_manager.server_installed()
             waits = module_manager.pending()
@@ -481,7 +502,9 @@ class Host:
         for mid in sorted(ids):
             entry, w = self.loaded.get(mid), waits.get(mid)
             here = entry is not None or mid in on_disk
-            if w and (w["action"] == "remove" or not w["server"]):
+            if w and module_manager.held_back(mid, waits):
+                restart = None                   # it needs something else first; see the row's "needs"
+            elif w and (w["action"] == "remove" or not w["server"]):
                 restart = "unload" if here else None
             elif w:
                 restart = "update" if here else "load"
@@ -489,11 +512,20 @@ class Host:
                 restart = "load"                 # in place but not loaded: put there by hand since the start
             elif mid not in on_disk or module_manager.server_fingerprint(mid) != entry["fingerprint"]:
                 restart = "update" if mid in on_disk else "unload"      # changed by hand since the start
+            elif entry.get("unmet") and not self._unmet_now(mid, on_disk[mid]):
+                restart = "load"                 # what it needed is there now
             else:
                 restart = None
             out[mid] = {"version": (entry or {}).get("version"), "running": self.running(mid),
                         "error": (entry or {}).get("error"), "restart": restart, "note": self.notes.get(mid)}
         return out
+
+    @staticmethod
+    def _unmet_now(mid, manifest):
+        try:
+            return "error" in manifest or module_manager.unmet(mid, manifest)
+        except (module_manager.ModuleError, OSError):
+            return True
 
     def enabled(self):
         """{id: version} of the server parts that are running: what any signed-in page may know."""

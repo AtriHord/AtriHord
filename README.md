@@ -30,7 +30,9 @@ MEDIA_SINGLE_USER=me venv/bin/python server.py
 `venv/bin/pip install -r requirements.txt`) and then offers the **optional modules** (for now the music
 visualizer). Unattended: `./install.sh --modules visualizer` (or `all` / `none`). Modules can be added, updated
 or removed later in Settings → Server → Modules, from the signed list in the online repo, or with
-`python3 module_manager.py list|install|update|remove` (see `modules/README.md`).
+`python3 module_manager.py list|install|update|remove` (see `modules/README.md`). A module that needs something from
+root says so there; `python3 module_manager.py setup` shows it and asks before it uses `sudo`. The server itself never
+does: do not give its account a sudo rule, because the code of every installed module runs as that account.
 
 Open <http://127.0.0.1:8000/>. The server binds to localhost only unless you set `MEDIA_BIND`.
 Downloaded files go to `web_files/downloads/`; more libraries can be added as "roots" in the settings page.
@@ -63,18 +65,34 @@ server on `127.0.0.1` (or a private network) and list only the proxy.
 
 ## Vision worker (GPU)
 
+On the machine with the NVIDIA card (Ubuntu or Debian, the driver already installed; WSL2 works too, without smooth
+motion and 3D), from a checkout of this repository:
+
 ```bash
-python3 -m venv vision-venv
-vision-venv/bin/pip install torch            # pick the build for your GPU: https://pytorch.org
-vision-venv/bin/pip install -r requirements-vision.txt
-vision-venv/bin/python vision/vision_worker.py
+bash vision/install.sh --dry-run    # looks at the machine and shows the plan; changes nothing
+bash vision/install.sh              # asks what you want, then installs it
 ```
 
-It listens on 127.0.0.1:8410. To serve another machine set `MEDIA_VISION_HOST=0.0.0.0` **and** a `token` in its config (the same token in the server's settings); the worker refuses to start exposed without one. Tell the server where it is (`MEDIA_VISION_WORKER=http://gpu-host:8410` or Settings >
-Vision worker). Settings > GPU switches GPU use on or off for everything, lists the GPUs the worker sees and picks one
-per task; without its GPU a task waits or is unavailable, it never moves to the CPU. Models download on first use (WD EVA02 tagger, Florence-2, Real-ESRGAN). The face pass needs `insightface`
-and is **non-commercial**. Work runs in a configurable night-time window; `urgent` requests get through anyway.
-Smooth motion: `vision/vidinterp/install.sh` and the DLL recipe in `THIRD_PARTY.md`.
+It picks the packages for your card, downloads and checks the models (the worker never downloads any itself), tries
+every feature once, and sets up the service `atrihord-vision`. Run it as yourself: `sudo` asks for your password for
+the few commands that need root, and all of them are in the plan. At the end it shows the address and the token for
+Settings > Vision worker on the server. Run it again to update, to add a feature (`--features +interp`) or to repair
+it; `--rollback` brings the code of before back, `--help` lists the rest. An install made by hand in
+`/opt/atrihord-vision` is updated in place and keeps its service, settings and packages.
+
+The worker listens where you say (this machine, or one address in your network or VPN), never on every network, and
+refuses to start exposed without a token. The traffic is not encrypted: keep it inside a network you trust.
+
+Tags, captions and faces are asked for by `media_indexer.py`, which has to run on the server as well. Work runs in
+the hours you choose; `urgent` requests get through anyway. Settings > GPU switches GPU use on or off for everything,
+lists the GPUs the worker sees and picks one per task; without its GPU a task waits or is unavailable, it never moves
+to the CPU.
+
+Some models are **non-commercial** (faces, music styles, 4x-UltraSharp, 3D for pictures): the installer leaves them
+out unless you say yes to each. Smooth motion, and 3D conversion with it, also needs a file from the paid app Lossless Scaling: see
+`THIRD_PARTY.md`, then pass it with `--dll`.
+
+To set it up by hand instead, `requirements-vision.txt` names the packages and `vision/models.json` the model files.
 
 ## Companion app: Spatial Bridge (optional, Windows)
 

@@ -1,0 +1,3 @@
+# never installed: they would replace onnxruntime-gpu and opencv-python-headless
+onnxruntime
+opencv-python

@@ -33,6 +33,7 @@ out of a staged `server.py` by marker or AST, so every move also moves its harne
       module.js, *.js, *.css, *.html, *.webp, *.txt    browser part (.txt: the licence of a vendored library)
       server/__init__.py def register(core): ...
       server/rooms.py    (today's party.py)
+      setup/user.py, setup/root.sh     optional: see "What a module needs on the host"
 
 Files under `server/` must be `.py` and `server/__init__.py` must be among them. `module_manager.py` installs the two
 halves apart: browser files to `web_files/js/modules/<id>/` as before, the `server/` folder (with a copy of
@@ -100,6 +101,49 @@ names the module (`"module": "stereo3d"`) and the GPU settings leave it out whil
 `"<id>.leaves"`, a function that returns a sentence naming it, its size and its folder; Settings → Modules shows it in
 the question before removing.
 
+**What a module needs on the host** (`module_setup.py`). A module with server code can declare it in `module.json`:
+
+    "needs": {"programs": {"smbd": {"apt": "samba"},
+                           "deno": {"hint": "deno 2.3 or newer, https://deno.com",
+                                    "optional": "all YouTube formats (without it only some)"}},
+              "pip": ["name==1.2.3"]}
+    "setup": {"user": true, "root": {"does": "Creates ...", "undo": "Delete ..."}}
+
+| | Who supplies it | When |
+|---|---|---|
+| `needs.pip`: exact versions, wheels only | the server's own user | resolved and downloaded at install, where a conflict refuses the install; installed at the next start without the network |
+| `setup/user.py`: anything else that needs no root | the server's own user | at the next start, before the module is put in place; once per version of the script; 120 s at most |
+| `needs.programs` | a person: Settings and `setup` name the `apt-get` command | before the module starts; `optional` ones never hold it back |
+| `setup/root.sh`: what a package cannot say (a systemd unit, a share) | a person: `module_manager.py setup <id>` | before the module starts; again when the script changes |
+
+- **The server never runs sudo, and must never get a sudoers rule.** A click in a web page must not be able to become
+  root, and neither must whoever holds the signing key, without a person at a terminal who agrees.
+- **While something is missing, an install or update goes on waiting** (`module_manager.held_back`); the version in place
+  keeps running. A failed `user.py` or pip is not tried again by itself: "Try again" in Settings
+  (`POST /api/modules/<id>/setup`) marks it for the next start. An installed module whose program or package is gone is
+  not loaded, with the reason.
+- pip gets every installed package as a constraint, so a module can add packages but not change one that the server or
+  another module uses. It may change what only it brought (`server_modules/.setup/pip.json`).
+- `setup` asks for the password each time (`sudo -k`). It reads `root.sh` once; that text is hashed, shown and, when the
+  person types the module's id, run. The arguments are the server's user and AtriHord's folder. When the script ends
+  with 0, root writes its hash to `/var/lib/atrihord-setup/`: that is how the server knows that it ran on this computer.
+- **What this cannot prevent:** server parts of modules may write AtriHord's own files, `module_setup.py` too. A malicious
+  one could make `setup` show one script and run another. A root script is trusted like anything run with sudo; the
+  text above the question says so. A plain `apt-get` command has no such weakness, so prefer `needs`.
+- **Finding a program.** A terminal's `PATH` is not the server's (deno sits in `~/.deno/bin`). Each start writes the server's
+  `PATH` to `server_modules/.setup/server.json`, and `setup` looks there; before the first start it uses the one in
+  `deploy/atrihord.service`. Both also look in the `sbin` folders, which the service's `PATH` lacks: a module calls such a
+  program by the path `core.program("smbd")` gives.
+- `user.py` gets the prefix of the module's data files and AtriHord's folder as arguments and a small environment. It must be
+  safe to run twice, and the old version must work after it. A large download belongs into a thread of the module: the
+  site is down while `user.py` runs, and all setup of one start shares 150 s.
+- A removal undoes nothing of this. It says what stays and shows the script's `undo` text.
+- `install`, `update` and `remove` in a terminal stop for anyone but the owner of AtriHord's folder and print the command to use
+  (`--as-me` for a container where the server is root on somebody else's folder).
+
+A manager from before this refuses the **whole** online list when one module has a `setup/` file, so `module_setup.py` has to
+be on the servers before the first `modules/index2.json` is published.
+
 **What the pages get of a module.** Features like watch together are wired into pages with plain `<script>` tags, in
 an order the page scripts rely on. That stays: a page marks where modules may add files with `<!--modules:head-->`
 (styles), `<!--modules:before-->` and `<!--modules:after-->` (scripts before and after the page's own), and the
@@ -156,6 +200,7 @@ both.
 | S2 **built** | Party: `modules/party/` (server part, `rooms.py`, the client, both guest pages); page slots, `public`, `Routes`, `bind`, `web_path` | 4 outside mentions; proves blueprint, guest pages, restart hook, page slots |
 | S3 **built** | VR: `modules/vr/` (the viewer, three.js, `vr.html`, the share page's VR, the watch VR entry), browser-only; `esm`, `root_pages`, public page slots; "View in VR" split out of `stereo3d.js` into `vr-launch.js` (`window.AtriVr`) | VR no longer needs the 3D script; `vr_share.py` (the Samba share for Skybox) is another feature and stays |
 | S4 **built** | 3D upconversion: `modules/stereo3d/` (`server/engine.py`, today's `stereo3d.py`; routes, settings, threads; `stereo3d.js`, `settings-3d.js`); core additions: settings of modules, GPU rows per module, events, `late_decorator`, threads after the modules | first GPU task and worker thread; `stereo_names.py` (which file names are 3D by nature) stays in the core |
+| Setup **built** | `module_setup.py`: `needs`, `setup/user.py`, `setup/root.sh`, `module_manager.py setup`; Settings → Modules shows what is missing | has to be there before the first `index2.json`; no module uses it yet |
 | S5 | Interpolation | share routes through `provide` |
 | S6 | Upscaling | most entangled; depends on S4/S5 patterns |
 | S7 | Auto-removal: move the existing feature as it is | like the others |
@@ -178,6 +223,9 @@ script at its new place; 1.0.0 shows everything in 2D on `/vr.html`). `stereo_na
 (`stereo3d_queue.json`), the cache and the `stereo3d` block of `config.json` stay where they are. Without the install:
 no 3D button, no 3D section, `/api/media/3d/*` is a 404 (a POST a 405), nothing is converted, and the "3D only" filter
 finds only the files that are 3D by nature.
+
+**Deploying the setup part.** `module_setup.py` is a new file next to `server.py`; `module_manager.py` and `module_host.py`
+import it at start, so the three go together.
 
 Every phase changes `server.py` and is a **gated deploy**. S1 needs `module_host.py` deployed together with
 `server.py` and `module_manager.py`: `server.py` imports it at start. Before the first module with server code is
@@ -235,7 +283,10 @@ Still open, with recommendations:
   without it (`--only without3d`; the other parts have names too and can run side by side).
 - `py -3 tests/server_checks/module_manager_check.py`: now also the two lists, an online install of server code, a
   tampered server file, a `module.json` that disagrees with the signed index, and what `publish_modules.py` writes.
-- All three run under `run_all.sh` (the first two print its `PASS` / `ALL PASS` lines).
+- `python tests/server_checks/module_setup_check.py`: what a module needs on the host. The packages part needs a Python that
+  can make a venv (real pip, wheels written by the check), the `setup` command needs Linux and an account that is not
+  root (sudo, apt-get and apt-cache are stand-ins); a part that cannot run prints `SKIP`. Real sudo and apt: by hand.
+- All of these run under `run_all.sh` (the first two print its `PASS` / `ALL PASS` lines).
 - By hand, in a browser: the loader against fake modules (load order, not installed, a server part that runs, one
   that is off, a signed-out page), and Settings → Modules through `tests/ui/modules_settings_stub.py` with a test
   module that has server code (install waits, `/stub/restart`, remove). There is no automated check for these two.
