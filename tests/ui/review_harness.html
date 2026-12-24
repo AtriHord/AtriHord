@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>Review queue harness</title></head>
+<body>
+<p>Driven by tests/ui/review_ui_check.py - not a page for people.</p>
+<script>
+"use strict";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const stub = (name, body) => fetch("/__stub/" + name, { method: "POST", body: JSON.stringify(body || {}) }).then((r) => r.json());
+let part = "";
+const check = (name, ok, detail) => stub("result", { name: `${part}: ${name}`, ok: !!ok, detail: ok ? "" : JSON.stringify(detail === undefined ? "" : detail) });
+const same = (name, got, want) => check(name, JSON.stringify(got) === JSON.stringify(want), got);
+async function waitFor(fn, ms = 6000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(30)) {
+    try { const v = await fn(); if (v) return v; } catch (e) { /* not there yet */ }
+  }
+  return null;
+}
+
+let frame = null, w = null, d = null, wantLooks = false;
+async function open(url, { narrow = false } = {}) {
+  if (frame) frame.remove();
+  frame = document.createElement("iframe");
+  frame.style.cssText = `width:${narrow ? 400 : 1250}px;height:${narrow ? 760 : 850}px;border:0`;
+  document.body.appendChild(frame);
+  await new Promise((resolve) => { frame.onload = resolve; frame.src = url; });
+  w = frame.contentWindow; d = w.document;
+  // The page has loaded its folder and bound its buttons (initBrowseViews comes after the first folder).
+  await waitFor(() => d.querySelector("#mediaGrid .media-tile"));
+  await sleep(150);
+}
+async function start(name, config, url, options) {
+  part = name;
+  localStorage.clear();
+  await stub("config", config);
+  await open(url, options);
+}
+const $ = (id) => d.getElementById(id);
+const shown = (el) => !!el && el.getClientRects().length > 0;
+const texts = (sel) => [...d.querySelectorAll(sel)].map((e) => e.textContent.trim());
+const tiles = (grid) => [...d.querySelectorAll(`#${grid} .review-tile:not(.deck-end)`)];
+const ids = (grid) => tiles(grid).map((t) => Number(t.dataset.id));
+const press = (grid, id, label) => [...tiles(grid).find((t) => t.dataset.id === String(id)).querySelectorAll(".review-acts button")].find((b) => b.textContent === label).click();
+const requests = async (method, piece) => (await stub("log")).filter((r) => r.method === method && r.path.includes(piece));
+const lastBody = async (piece) => ((await requests("POST", piece)).pop() || {}).body;
+const dest = () => d.body.dataset.dest;
+const lit = () => [...d.querySelectorAll('#nxNav [aria-current="page"]')].map((e) => e.dataset.nav);
+const folderShown = () => shown($("mediaGrid"));
+const noErrors = () => same("no script errors", w.__errors, []);
+const view = () => new URLSearchParams(w.location.search).get("view");
+
+// What an element and all below it look like. Only what differs from the parent's style is written for inherited values.
+async function look(name, root) {
+  if (!wantLooks) return;
+  await sleep(300);                               // animations and pictures
+  const lines = [];
+  const walk = (el, depth) => {
+    const r = el.getBoundingClientRect(), style = w.getComputedStyle(el);
+    const attrs = [...el.attributes].map((a) => `${a.name}=${a.value}`).join(" ");
+    const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data.replace(/\s+/g, " ").trim()).join("|");
+    const css = [];
+    for (const pseudo of [null, "::before", "::after"]) {
+      const s = pseudo ? w.getComputedStyle(el, pseudo) : style;
+      if (pseudo && s.content === "none") continue;
+      css.push((pseudo || "") + [...s].filter((p) => !p.startsWith("--")).map((p) => `${p}:${s.getPropertyValue(p)}`).join(";"));
+    }
+    lines.push(`${" ".repeat(depth)}${el.tagName} [${attrs}] "${own}" ${[r.x, r.y, r.width, r.height].map((v) => v.toFixed(1))}`, `${" ".repeat(depth)}  ${css.join(" // ")}`);
+    for (const child of el.children) walk(child, depth + 1);
+  };
+  walk(root, 0);
+  await stub("looks", { name: `${part}: ${name}`, lines });
+}
+
+async function wide() {
+  await start("wide", {}, "/media.html?path=pics");
+  await waitFor(() => $("reviewBadge").textContent === "7");
+  await same("the admin's rows, in this order", [...d.querySelectorAll("#nxAdminGroup > *")].map((e) => e.id || e.textContent.trim()),
+    ["Admin", "reviewBtn", "trainingBtn", "checkBtn", "navLibraries", "settingsLink"]);
+  await same("the cards, in this order", [...d.querySelectorAll("#nxMain > .media-browser-card")].map((e) => e.id).filter((x) => !x.startsWith("demo")),
+    ["charactersCard", "reviewCard", "trainingCard", "checkCard", "peopleCard"]);
+  await check("the number waiting is on the row before anyone opens it", shown($("reviewBadge")) && !shown($("reviewCard")) && folderShown());
+  await look("the sidebar", $("nxNav"));
+
+  const before = w.history.length;
+  $("reviewBtn").click();
+  await waitFor(() => tiles("reviewGrid").length);
+  await same("the queue opens as a place of its own", [view(), dest(), lit(), shown($("reviewCard")), folderShown(), w.history.length - before],
+    ["review", "review", ["review"], true, false, 1]);
+  await same("the suggestions, best first", ids("reviewGrid"), [1, 2, 3, 4]);
+  await same("the counts and how often it was right", $("reviewCount").textContent,
+    "7 to review · 1,204 kept · 31 deleted · right 94% of the time (n=1235, 12 kept anyway)");
+  await same("the rules to pick from", texts("#reviewReason option"),
+    ["All rules (7)", "no subject (3)", "reaction meme (2)", "photo on pixiv (1)", "sketch in an art profile (1)"]);
+  await same("a tile says why, and whose file it is", [...tiles("reviewGrid")[0].querySelectorAll(".review-body > div")].map((e) => e.textContent),
+    ["no subject", "detail of file 1", "@acc1"]);
+  const buttons = () => ["reviewKeep", "reviewKeepAnyway", "reviewDelete"].map((i) => $(i).disabled);
+  await same("nothing is picked: the bar asks, its buttons are off", [$("reviewSelected").textContent, buttons()],
+    ["Pick the ones that are wrong — 4 to go", [true, true, true]]);
+  await look("the queue", $("reviewCard"));
+  tiles("reviewGrid")[1].querySelector("img").click();
+  await same("a click picks", [$("reviewSelected").textContent, buttons(), tiles("reviewGrid").map((t) => t.classList.contains("is-picked"))],
+    ["1 selected of 4", [false, false, false], [false, true, false, false]]);
+  await look("one is picked", $("reviewCard"));
+  $("reviewSelectAll").click();
+  await same("Select all, then Clear selection", [$("reviewSelected").textContent, $("reviewSelectAll").textContent], ["4 selected of 4", "Clear selection"]);
+  $("reviewSelectAll").click();
+  await same("... clears it", $("reviewSelected").textContent, "Pick the ones that are wrong — 4 to go");
+  tiles("reviewGrid")[0].querySelector(".review-zoom").click();
+  await check("the magnifier opens the viewer and picks nothing", await waitFor(() => $("mediaPreviewBody").querySelector("img"))
+    && !d.querySelector("#reviewGrid .is-picked"));
+  w.history.back();
+  await waitFor(() => !shown($("mediaPreviewBody")));
+  await same("... and Back closes only the viewer", [view(), shown($("reviewCard")), ids("reviewGrid")], ["review", true, [1, 2, 3, 4]]);
+
+  tiles("reviewGrid")[0].click(); tiles("reviewGrid")[2].click();
+  w.__answer = false;
+  $("reviewDelete").click();
+  await sleep(100);
+  await same("Delete asks first; No sends nothing", [w.__asked, (await requests("POST", "/review/decide")).length],
+    [["Move 2 file(s) to the trash and ban them from being downloaded again?"], 0]);
+  w.__answer = true;
+  $("reviewDelete").click();
+  await waitFor(() => $("reviewBadge").textContent === "5");
+  await same("Yes sends the picked ones and takes only their tiles away", [await lastBody("/review/decide"), ids("reviewGrid"), $("reviewBadge").textContent],
+    [{ media_ids: [1, 3], decision: "delete", mode: "ban" }, [2, 4], "5"]);
+  tiles("reviewGrid")[0].click(); $("reviewKeep").click();
+  await waitFor(() => tiles("reviewGrid").length === 1);
+  const keep = await lastBody("/review/decide");
+  tiles("reviewGrid")[0].click(); $("reviewKeepAnyway").click();
+  await waitFor(() => !tiles("reviewGrid").length);
+  await same("Not a mismatch and Keep anyway go without a question", [keep.decision, (await lastBody("/review/decide")).decision, w.__asked.length],
+    ["keep", "keep_anyway", 2]);
+  await check("the emptied page says so", shown($("reviewEmpty")));
+  $("reviewScanBtn").click();
+  await waitFor(() => tiles("reviewGrid").length);
+  await same("Rescan asks for a scan and shows what is left", [(await requests("POST", "/review/scan")).length, ids("reviewGrid"), $("reviewScanBtn").textContent, $("reviewScanBtn").disabled],
+    [1, [5, 6, 7], "Rescan", false]);
+  $("reviewReason").value = "reaction meme";
+  $("reviewReason").dispatchEvent(new w.Event("change"));
+  await waitFor(() => tiles("reviewGrid").length === 2);
+  await same("one rule at a time, remembered in this browser", [ids("reviewGrid"), localStorage.getItem("mediaReviewReason")], [[5, 7], "reaction meme"]);
+
+  $("reviewProfilesBtn").click();
+  await waitFor(() => d.querySelectorAll(".review-prof-row").length);
+  await same("the accounts", [...d.querySelectorAll(".review-prof-row")].map((r) => [...r.querySelectorAll(".review-prof-handle, .review-prof-num, option:checked, input:checked")].map((e) => e.textContent || "ticked")),
+    [["@cos", "420 files", "81% photo", "auto (cosplayer)"], ["@art", "77 files", "2% photo", "anime", "ticked"]]);
+  await look("the accounts", $("reviewProfiles"));
+  const mark = d.querySelector(".review-prof-row select");
+  mark.value = "mixed"; mark.dispatchEvent(new w.Event("change"));
+  await waitFor(async () => (await requests("POST", "/profiles/")).length === 1);
+  await same("marking one sends the kind alone", (await requests("POST", "/profiles/")).map((r) => [r.path, r.body]), [["/api/media/profiles/twitter/%40cos", { kind: "mixed" }]]);
+  d.querySelectorAll(".review-prof-row")[1].querySelectorAll("input")[1].click();
+  await waitFor(async () => (await requests("POST", "/profiles/")).length === 2);
+  await same("an exemption sends the whole set", await lastBody("/profiles/"), { exempt: ["sketch", "meme"] });
+  $("reviewProfilesBtn").click();
+  await check("Profiles again puts them away", !shown($("reviewProfiles")));
+
+  const length = w.history.length;
+  $("trainingBtn").click();
+  await waitFor(() => tiles("trainingGrid").length === 5);
+  await same("to the training queue is a step sideways", [view(), lit(), shown($("reviewCard")), shown($("trainingCard")), w.history.length - length],
+    ["training", ["training"], false, true, 0]);
+  await same("how the rules are doing", $("trainingStats").textContent, "7 judged · precision 50% (n=4) · recall — (n=0)");
+  await same("the strips to compare with", tiles("trainingGrid").map((t) => t.querySelectorAll(".sibling-strip img").length || t.querySelector(".sibling-none").textContent),
+    [4, 2, "nothing else from this account yet", "nothing else from this account yet", "nothing else from this account yet"]);
+  await same("the export", $("trainingExport").getAttribute("href"), "/api/media/labels/export");
+  press("trainingGrid", 101, "Fits"); press("trainingGrid", 102, "Does not fit"); press("trainingGrid", 103, "?"); press("trainingGrid", 104, "Fits"); press("trainingGrid", 104, "Fits");
+  await same("answers are staged; the same press takes one back", [$("trainingStaged").textContent, (await requests("POST", "/training")).length, tiles("trainingGrid").map((t) => t.classList.contains("is-answered"))],
+    ["3 answered, 2 still to go — nothing is saved until you submit", 0, [true, true, true, false, false]]);
+  await look("the training queue", $("trainingCard"));
+  const leave = new w.Event("beforeunload", { cancelable: true });
+  w.dispatchEvent(leave);
+  await check("leaving the page with staged answers is asked about", leave.defaultPrevented);
+  w.__asked = []; w.__answer = false;
+  $("trainingMoreBtn").click();
+  await same("Another batch asks before it throws them away", [w.__asked, $("trainingStaged").textContent.slice(0, 10)], [["Discard the answers you have not submitted?"], "3 answered"]);
+  w.__answer = true;
+  $("trainingSubmit").click();
+  await waitFor(() => tiles("trainingGrid").length === 2);
+  await same("Submit sends them together and fetches a new batch", [await lastBody("/training/decide"), ids("trainingGrid"), $("trainingStats").textContent.slice(0, 9)],
+    [{ decisions: [{ media_id: 101, verdict: "belongs" }, { media_id: 102, verdict: "not_belongs" }, { media_id: 103, verdict: "unsure" }] }, [104, 105], "10 judged"]);
+  press("trainingGrid", 104, "Fits");
+  $("trainingClear").click();
+  await same("Clear answers", [$("trainingStaged").textContent, $("trainingSubmit").disabled], ["Answer some, then submit them together", true]);
+
+  $("checkBtn").click();
+  await waitFor(() => tiles("checkGrid").length === 2);
+  await same("Check my answers opens on the disagreements", [view(), lit(), $("checkCount").textContent, texts("#checkGrid .review-reason"), tiles("checkGrid").map((t) => t.className)],
+    ["check", ["check"], "1 the tagger missed · 1 it flagged that you kept", ["The tagger flagged this — you kept it", "The tagger missed this"],
+      ["review-tile is-rule-wrong", "review-tile is-rule-blind"]]);
+  await look("check, where we disagreed", $("checkCard"));
+  $("checkVerdict").value = "all"; $("checkVerdict").dispatchEvent(new w.Event("change"));
+  await waitFor(() => tiles("checkGrid").length === 4);
+  await same("all answers, the odd one outlined", [$("checkCount").textContent, texts("#checkGrid .review-reason"), d.querySelectorAll("#checkGrid .is-suspect").length],
+    ["2 does not fit · 1 fits · 1 not sure · 1 flagged as inconsistent", ["You said: Fits", "You said: Does not fit", "You said: Does not fit", "You said: Not sure"], 1]);
+  await look("check, everything", $("checkCard"));
+  press("checkGrid", 202, "Fits");
+  await waitFor(() => d.querySelector("#checkGrid .is-changed"));
+  await same("an answer can be changed in its place", [await lastBody("/labels/202"), texts("#checkGrid .review-reason")[1]], [{ verdict: "belongs" }, "You said: Fits"]);
+
+  w.setBrowseView("people");                  // as Explore does; it has no row of its own
+  await waitFor(() => shown($("peopleCard")));
+  await same("on to People", [view(), dest(), shown($("checkCard"))], ["people", "people", false]);
+  $("reviewBtn").click();
+  await waitFor(() => shown($("reviewCard")));
+  $("reviewClose").click();
+  await waitFor(folderShown);
+  await same("Back to files: one step back, to the folder", [view(), dest(), shown($("reviewCard"))], [null, "folders", false]);
+  w.history.forward();
+  await waitFor(() => shown($("reviewCard")) && tiles("reviewGrid").length);
+  await same("Forward opens the queue again, still on the rule", [view(), ids("reviewGrid")], ["review", [5, 7]]);
+  w.history.back();
+  await waitFor(folderShown);
+  await same("and Back leaves it", [view(), dest()], [null, "folders"]);
+  await noErrors();
+
+  await start("reload", {}, "/media.html?path=pics&view=review");
+  await waitFor(() => tiles("reviewGrid").length);
+  await same("an address with ?view=review opens the queue", [view(), lit(), ids("reviewGrid"), folderShown()], ["review", ["review"], [1, 2, 3, 4], false]);
+  $("mediaSearchInput").value = "x"; $("mediaSearchInput").dispatchEvent(new w.Event("input", { bubbles: true }));
+  await waitFor(() => !shown($("reviewCard")));
+  await check("typing a search puts it away", !shown($("reviewCard")));
+  await noErrors();
+}
+
+async function narrow() {
+  const deck = () => ["reviewCard", "reviewGrid", "trainingCard", "trainingGrid"].map((i) => $(i).classList.contains("is-deck"));
+  const wheel = async (grid, down = true) => { await sleep(420); $(grid).dispatchEvent(new w.WheelEvent("wheel", { deltaY: down ? 100 : -100 })); };
+  const progress = (card) => d.querySelector(`#${card} .deck-progress`).textContent;
+  const onTop = (grid) => { const g = $(grid).getBoundingClientRect(); return tiles(grid).filter((t) => Math.abs(t.getBoundingClientRect().top - g.top) < 1).map((t) => Number(t.dataset.id)); };
+  const stamps = (grid) => tiles(grid).map((t) => (t.querySelector(".deck-verdict") || { textContent: "" }).textContent);
+
+  await start("narrow", {}, "/media.html?path=pics", { narrow: true });
+  $("reviewBtn").click();
+  await waitFor(() => d.querySelector("#reviewCard .deck-progress"));
+  await same("the queue is a deck: one card on the screen", [deck(), progress("reviewCard"), onTop("reviewGrid")], [[true, true, false, false], "1 / 7", [1]]);
+  await same("its bar counts the pass", [$("reviewSelected").textContent, $("reviewSelectAll").textContent, $("reviewKeep").hidden], ["Swipe on to agree — 4 loaded", "Undo all", true]);
+  await waitFor(() => tiles("reviewGrid")[0].querySelector("img").complete);
+  await look("the first card", $("reviewCard"));
+  await wheel("reviewGrid");
+  await same("moving on agrees to discard it", [stamps("reviewGrid")[0], progress("reviewCard"), onTop("reviewGrid"), ids("reviewGrid")],
+    ["Discard", "2 / 7", [2], [1, 2, 3, 4]]);
+  press("reviewGrid", 2, "Keep anyway");
+  await wheel("reviewGrid");
+  await waitFor(() => tiles("reviewGrid").length === 7);
+  await same("the next page is fetched on the way and goes behind", [ids("reviewGrid"), progress("reviewCard"), onTop("reviewGrid")], [[1, 2, 3, 4, 5, 6, 7], "3 / 7", [3]]);
+  await same("a press rescues the card", [stamps("reviewGrid").slice(0, 3), $("reviewSelected").textContent], [["Discard", "Keep anyway", ""], "1 to discard · 1 kept · 5 to go"]);
+  await wheel("reviewGrid", false);
+  await same("going back agrees to nothing", [onTop("reviewGrid"), stamps("reviewGrid").slice(0, 3)], [[2], ["Discard", "Keep anyway", ""]]);
+  await look("the second card, kept", $("reviewCard"));
+  $("reviewReason").value = "no subject"; $("reviewReason").dispatchEvent(new w.Event("change"));
+  await same("another rule waits until the pass is applied", [w.__asked.pop(), $("reviewReason").value], ["Apply or undo your 2 answers first.", ""]);
+  $("reviewDelete").click();
+  await waitFor(() => $("reviewBadge").textContent === "5" && tiles("reviewGrid").length === 5);
+  await same("Apply sends the rescues first, then the discards", (await requests("POST", "/review/decide")).map((r) => [r.body.decision, r.body.media_ids]), [["keep_anyway", [2]], ["delete", [1]]]);
+  await same("... after asking once, and starts again at the first card left", [w.__asked.length, onTop("reviewGrid"), stamps("reviewGrid")], [1, [3], ["", "", "", "", ""]]);
+  for (let i = 0; i < 5; i++) await wheel("reviewGrid");
+  await same("the last card says what is about to happen", [texts("#reviewGrid .deck-end .deck-end-text").length > 0, texts("#reviewGrid .deck-end button").length, progress("reviewCard")], [true, 0, "5 done"]);
+  await look("the end of the deck", $("reviewCard"));
+
+  frame.style.width = "1250px";
+  await waitFor(() => !$("reviewCard").classList.contains("is-deck"));
+  await same("a wide window turns it back into the grid", [deck(), !!d.querySelector(".deck-close, .deck-progress")], [[false, false, false, false], false]);
+  frame.style.width = "400px";
+  await waitFor(() => d.querySelector("#reviewCard .deck-close"));
+  d.querySelector("#reviewCard .deck-close").click();
+  await waitFor(folderShown);
+  await same("the X leaves, and no card stays over the folder", [deck(), view(), dest(), !!d.querySelector(".deck-close")], [[false, false, false, false], null, "folders", false]);
+
+  $("trainingBtn").click();
+  await waitFor(() => d.querySelector("#trainingCard .deck-progress"));
+  press("trainingGrid", 101, "Does not fit");
+  await same("the training queue as a deck", [deck(), progress("trainingCard"), stamps("trainingGrid")[0], texts("#trainingGrid .deck-end .deck-end-text, #trainingGrid .deck-end button")],
+    [[false, false, true, true], "1 / 5", "Does not fit", ["1 answered of 5", "Submit answers", "Another batch"]]);
+  await look("a training card", $("trainingCard"));
+  $("mediaSearchInput").value = "x"; $("mediaSearchInput").dispatchEvent(new w.Event("input", { bubbles: true }));
+  await waitFor(() => !shown($("trainingCard")));
+  await same("typing a search takes the deck off the screen", [deck(), shown($("trainingCard"))], [[false, false, false, false], false]);
+  await noErrors();
+}
+
+async function guest() {
+  await start("guest", { guest: true }, "/media.html?path=pics&view=review");
+  await waitFor(() => !view());
+  await same("the queue's address opens the folder and is cleaned", [view(), dest(), folderShown(), shown($("reviewCard")), shown($("nxAdminGroup"))], [null, "folders", true, false, false]);
+  await noErrors();
+}
+
+async function without() {
+  const FEATURE = /\/api\/media\/(review|training|labels|profiles)/;
+  await start("without the module", { without: true }, "/media.html?path=pics");
+  await same("no rows, no cards", [[...d.querySelectorAll("#nxAdminGroup > *")].map((e) => e.id || e.textContent.trim()), [...d.querySelectorAll("#nxMain > .media-browser-card")].map((e) => e.id)],
+    [["Admin", "navLibraries", "settingsLink"], ["charactersCard", "peopleCard"]]);
+  w.setBrowseView("people");                  // as Explore does; it has no row of its own
+  await waitFor(() => shown($("peopleCard")));
+  await same("People opens", [view(), dest(), folderShown()], ["people", "people", false]);
+  $("charactersBtn").click();
+  await waitFor(() => shown($("charactersCard")));
+  await same("Characters opens", [view(), lit(), shown($("peopleCard"))], ["characters", ["characters"], false]);
+  $("mediaSearchInput").value = "x"; $("mediaSearchInput").dispatchEvent(new w.Event("input", { bubbles: true }));
+  await waitFor(() => !shown($("charactersCard")));
+  await check("typing a search puts them away", !shown($("charactersCard")));
+  await noErrors();
+  for (const name of ["review", "training", "check", "constructor"]) {
+    await open("/media.html?path=pics&view=" + name);
+    await waitFor(() => !view());
+    await same(`an old address with ?view=${name} opens the folder and is cleaned`, [view(), dest(), folderShown(), w.__errors], [null, "folders", true, []]);
+  }
+  await same("nothing was asked of it", (await stub("log")).map((r) => r.path).filter((p) => FEATURE.test(p)), []);
+}
+
+async function registry() {
+  await start("a module's own view", { demo: true }, "/media.html?path=pics");
+  await same("a name that is taken is refused", w.__demo, ['There is a view "people" already']);
+  await check("a hook that fails is reported and the page goes on", w.__errors.length === 1 && /demo-view: init/.test(w.__errors[0]) && folderShown(), w.__errors);
+  const row = (name) => d.querySelector(`[data-nav="${name}"]`);
+  w.__demo.length = 0;
+  row("demo-place").click();
+  await waitFor(() => shown($("demoPlace")));
+  await same("a destination opens at its #address, its row lit", [w.location.hash, dest(), lit(), w.__demo], ["#demo-place", "demo-place", ["demo-place"], ["place opened"]]);
+  row("demo-view").click();
+  await waitFor(() => shown($("demoCard")));
+  await same("a view opens at ?view=", [view(), w.location.hash, lit(), shown($("demoPlace")), w.__demo], ["demo-view", "", ["demo-view"], false, ["place opened", "view opened"]]);
+  row("demo-place").click();
+  await waitFor(() => shown($("demoPlace")));
+  await same("and closes for the next place", [view(), shown($("demoCard")), w.__demo.slice(2)], [null, false, ["closed", "place opened"]]);
+  row("folders").click();
+  await waitFor(() => dest() === "folders");
+  w.history.back();
+  await waitFor(() => dest() === "demo-place");
+  await same("Back opens the destination again", [w.location.hash, w.__demo.slice(4)], ["#demo-place", ["place opened"]]);
+  await open("/media.html#demo-place");
+  await waitFor(() => w.__demo.includes("place opened"));
+  await same("a reload stays there and opens it once", [dest(), shown($("demoPlace")), w.__demo.filter((x) => x === "place opened").length], ["demo-place", true, 1]);
+  await start("a module's own view, for a guest", { demo: true, guest: true }, "/media.html#demo-place");
+  await waitFor(() => dest() === "folders");
+  await same("the admin's destination is not opened", [dest(), w.location.hash, w.__demo.includes("place opened")], ["folders", "", false]);
+  await open("/media.html?path=pics&view=demo-view");
+  await waitFor(() => shown($("demoCard")));
+  await same("a view for everybody is", [view(), shown($("demoCard"))], ["demo-view", true]);
+}
+
+(async () => {
+  const about = await stub("about");
+  wantLooks = about.looks;
+  for (const step of [wide, narrow, guest, ...(about.module ? [without, registry] : [])]) {
+    try { await step(); } catch (e) { await check("the harness", false, String(e.stack || e)); }
+  }
+  await stub("done");
+})();
+</script>
+</body>
+</html>

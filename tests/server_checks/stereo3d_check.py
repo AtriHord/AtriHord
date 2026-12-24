@@ -1485,7 +1485,7 @@ ns["get_authenticated_user"] = lambda: user
 for n in ("app", "DEFAULT_CONFIG", "load_config", "is_admin", "require_admin", "content_disposition_header",
           "get_settings", "put_settings", "_settings_field", "_coerce_setting", "settings_values", "SETTINGS_READERS",
           "SETTINGS_CHECKS", "SETTINGS_SCHEMA", "_settings_write_lock", "_atomic_json_write", "_dig",
-          "_read_indexer_config", "auto_trash_reasons"):
+          "_read_indexer_config"):
     load(n)
 app = ns["app"]
 ns["CONFIG"] = json.loads(json.dumps(ns["DEFAULT_CONFIG"]))

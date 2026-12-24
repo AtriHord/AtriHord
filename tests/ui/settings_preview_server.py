@@ -4,7 +4,7 @@
     python tests/ui/settings_preview_server.py [port]     # default 8793 -> http://127.0.0.1:8793/media.html#settings
 
 Serves web_files/. The settings, GPU and environment routes are the REAL ones, taken out of server.py and run
-on throw-away files; the modules with settings (upscale, stereo3d) are loaded beside them, others by name in
+on throw-away files; the modules with settings (upscale, stereo3d, review) are loaded beside them, others by name in
 PREVIEW_MODULES="stereo3d" ("" = none). The rest of the API answers with small made-up data. The vision worker is a fake that keeps the
 GPU setting with the real vision/gpus.py. What it shows is chosen with /__worker?cards=1|2|0 and
 /__worker?state=ok|down|old. Needs flask, numpy, pillow, psutil."""
@@ -221,7 +221,7 @@ class Exports(dict):
 
 # The modules, for their sections and their settings; their cards are answered above and here (those routes came first),
 # and their threads are never started.
-WITH = tuple(os.environ.get("PREVIEW_MODULES", "upscale stereo3d").split())
+WITH = tuple(os.environ.get("PREVIEW_MODULES", "upscale stereo3d review").split())
 for url in ("/api/media/upscale/stats", "/api/media/upscale/config"):
     app.add_url_rule(url, url, lambda url=url: jsonify(CANNED[url]) if "upscale" in WITH else (jsonify({}), 404))
 if "upscale" not in WITH:

@@ -64,7 +64,10 @@ rule for files that are 3D by nature stays in core, `stereo_names.py`), Smooth m
 after a cut is `server/redo.py`; check `interp_server_check.py`; plain playback, the gear menu and Stats for nerds
 are core, `web_files/js/player-video.js`, check `tests/ui/player_video_ui_check.py`), live upscaling
 `modules/upscale/` (checks `upscale_module_check.py`, `cover_server_check.py`, `shareup_server_check.py`; the watch
-artwork job stays in core and asks the module through `upscale.artwork`, `upscale.busy`, `upscale.lacks`). What `server.py` asks of a module goes
+artwork job stays in core and asks the module through `upscale.artwork`, `upscale.busy`, `upscale.lacks`), the review
+queue and the automatic trash pass `modules/review/` (rules in its `server/media_review.py`; checks `review_check.py`,
+`tests/ui/review_ui_check.py`; without it nothing is trashed automatically). A module's page view on the media page
+registers with `registerPageView(name, view)` in `media.js`, which `next-shell.js` reads (how: `modules/README.md`). What `server.py` asks of a module goes
 through `module_running(id)`, `module_feature(name)` (what a module gave with `core.provide`, or None) and
 `modules_emit(event, ...)`; every background thread of `server.py` is started in one block after
 `MODULES.load_all()`, because that work calls into modules. What a module needs on the host is declared in

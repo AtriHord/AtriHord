@@ -42,7 +42,7 @@ trash-and-ban path run.
 
 The one exception is AUTO_TRASH_REASONS: rules the user has explicitly said to
 trust without review ("no subject" and "screenshot in a photo profile", since
-2026-09-11). server.py trashes
+2026-09-11). __init__.py trashes
 their pending hits after each scan - still through the trash-and-ban path, so
 every file stays restorable, and without writing labels.
 """

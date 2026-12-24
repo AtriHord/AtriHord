@@ -23,7 +23,7 @@ const SECTIONS = [
   { id: 'video-trim', title: 'Intro & outro cutting', group: 'Downloads and music', about: 'Find, approve, undo' },
   { id: 'gpu', title: 'GPU', group: 'AI and GPU', about: 'On or off, and which GPU does what' },
   { id: 'vision-worker', title: 'Vision worker', group: 'AI and GPU', about: 'Address, state' },
-  { id: 'image-processing', title: 'Image processing', group: 'AI and GPU', about: 'Indexer passes, review rules' },
+  { id: 'image-processing', title: 'Image processing', group: 'AI and GPU', about: 'Indexer passes, measuring' },
   { id: 'character-blacklist', title: 'Character blacklist', group: 'AI and GPU', about: 'Characters kept out' },
   { id: 'modules', title: 'Modules', group: 'Server', about: 'Optional features' },
   { id: 'environment', title: 'Server start', group: 'Server', about: 'Addresses and folders set outside' },
