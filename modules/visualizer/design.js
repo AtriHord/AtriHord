@@ -16,7 +16,7 @@
     magenta: '#ff3fa4',  // mids and harmony: snares, chords, the lead
     cyan: '#3fe0ff',     // highs: hats, sparks, shimmer
     amber: '#ffb347',    // energy: only where low and mid hit together at high energy (drops); rare by design
-    white: '#f4f7ff',    // peaks only: flash tips, capped (<= 3 per second, never full screen)
+    white: '#f4f7ff',    // peaks only: flash tips, sparing and faint (see motion.flash*)
   };
   // What drives which colour (the pseudo-MIDI voices map onto these roles).
   const roles = {
@@ -40,8 +40,8 @@
     zoom: 'always inward: shapes are born at the centre and grow past the viewer',
     tempo: 'travel speed and symmetry changes follow the beat grid, never free-running',
     symmetry: [1, 2, 4, 6, 8],    // allowed kaleidoscope orders
-    flashPerSecond: 3,            // photosensitivity cap over all layers together
-    flashStep: 0.25,              // at most this much white is mixed in by one flash
+    flashPerSecond: 0.25,         // sparing: at most one flash in 4 s, over all layers together
+    flashStep: 0.06,              // faint: at most this much white is mixed in by one flash
   };
 
   // Schemes: variants with the SAME roles and lightness steps, only other hues, so every animation works with any of

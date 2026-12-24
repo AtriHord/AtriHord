@@ -12,7 +12,7 @@
 //    spikier, bigger and give it a turn (direction flips every 4 kicks), the bass swells it, the waveform roughens
 //    its edge. The feedback pass carries every frame of it outward into a tunnel of its own past.
 //  - The composite pass folds the picture into a kaleidoscope whose order changes every 16 kicks, adds glow, lays
-//    the ground (night -> ink) under it, caps the flash (<= 3 per second, <= 0.25 white).
+//    the ground (night -> ink) under it, adds the flash: sparing and faint (owner, 2026-12-24): at most one in 4 s, <= 0.06 white; a scene can do without (`flash: 0`).
 //  - Since 1.5.0 there are scenes of other families too (Aurora Veil, Lissajous Loom, Neon Horizon, Silk Currents,
 //    Shockwave Reactor, Prism Lattice): they share the channels, the palette, the onsets and the flash cap, but have
 //    their own feedback and composite instead of the tunnel and the kaleidoscope (see "scene families" below).
@@ -80,9 +80,10 @@
       'if (a.kick) { if (a.kicks % 4 === 0) a.dir = -a.dir; a.rv += 0.045 * a.dir; }',
       'a.rv *= 0.93; a.rot += a.rv + 0.002 * a.dir; a.q25 = a.rot;',
       'a.q26 = 1 + 0.35 * a.ke + 0.2 * a.q29;',
-      // energy colour and the capped flash: <= 3 per second, at most 0.25 white
+      // energy colour and the flash. The flash lights the whole screen, the dark ground too, so it is sparing and
+      // faint: a loud kick at most once in 4 s, at most 0.06 white (`flash` scales it; 0 = none in this scene)
       'a.q8 = Math.max(0, Math.min(1, a.energy - 1.1));',
-      'if (a.kick && a.energy > 1.35 && a.time - a.ft > 0.34) { a.fl = 0.25; a.ft = a.time; }',
+      o.flash > 0 ? `if (a.kick && a.energy > 1.35 && a.time - a.ft > 4) { a.fl = ${(0.06 * Math.min(1, o.flash)).toFixed(3)}; a.ft = a.time; }` : '',
       'a.fl *= 0.8; a.q9 = a.fl;',
       // Keeping things round. Butterchurn hands the equations the INVERSE aspects (wide: aspectx = 1, aspecty = w/h).
       // Shape centres are plain screen coordinates: x scales by 1/aspecty, y by 1/aspectx (q18, q19). Custom waves
@@ -187,7 +188,7 @@
   const OFF_WAVE = { baseVals: { enabled: 0 }, init_eqs_str: '', frame_eqs_str: '', point_eqs_str: '' };
 
   function preset(C, o) {
-    o = Object.assign({ sym: [1], lobes: [4], spike: 0, zoom: [1, 0, 0], decay: [0.96, 0.96, 0.9] }, o);
+    o = Object.assign({ sym: [1], lobes: [4], spike: 0, zoom: [1, 0, 0], decay: [0.96, 0.96, 0.9], flash: 1 }, o);
     const shapes = (o.shapes || []).concat([OFF_SHAPE, OFF_SHAPE, OFF_SHAPE, OFF_SHAPE]).slice(0, 4).map((s) => Object.assign({}, s));
     const waves = (o.waves || []).concat([OFF_WAVE, OFF_WAVE, OFF_WAVE, OFF_WAVE]).slice(0, 4).map((w) => Object.assign({}, w));
     // Butterchurn takes the equations both as text and as compiled functions; give both
@@ -3886,10 +3887,25 @@ shader_body {
   //    last three kicks: q11, q12, q13 are their ages, q14 counts them and so picks place, turn and number of sides).
   //    Cracks of the mids run from each mark's centre, dust of the highs glitters on its edge. (1.13.2, in place of
   //    Drop Hammers.)
+  //    Behind the marks (owner, 2026-12-24: the scene needs a background, part of it steady, part of it with the
+  //    music, next to nothing in silence; no mesh of cells): dust. A haze of it drifts slowly (q17: slower still
+  //    when it is quiet) and shows with the low end and the mids, a little more after every snare (q31, a slow
+  //    snare envelope: a glow, not a blink). Every stomp sends ripples through it: a few fine rings that run far
+  //    beyond the mark, light the haze where they pass and push it aside. Motes of the highs rise all the time and
+  //    glitter with the hats.
   const g11StompComp = (C) => `${G11H}
+// soft noise 0..1, and three octaves of it: the haze
+float smN(vec2 x) {
+  vec2 i = floor(x), f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(gH2(i), gH2(i + vec2(1.0, 0.0)), f.x), mix(gH2(i + vec2(0.0, 1.0)), gH2(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float smHaze(vec2 x) { return 0.55 * smN(x) + 0.3 * smN(x * 2.1 + 7.3) + 0.15 * smN(x * 4.3 + 19.1); }
 shader_body {
   ${G11P}
   vec3 ch = vec3(0.0);
+  float shock = 0.0, rings = 0.0;
+  vec2 push = vec2(0.0);
   for (int i = 0; i < 3; i++) {
     float k = float(i);
     float age = i == 0 ? q11 : (i == 1 ? q12 : q13);
@@ -3908,8 +3924,31 @@ shader_body {
     ch.x += (ring + echo) * fd * (0.6 + 0.6 * q29) + inside * fd * fd * fd * 0.4 + 0.002 / ((r - R) * (r - R) + 0.002) * 0.25 * fd * fd;
     ch.y += pow(0.5 + 0.5 * cos(a * sides * 2.0), 40.0) * inside * smoothstep(0.0, 0.06, r) * fd * (0.15 + 0.9 * q27 + 0.9 * q15);
     ch.z += step(0.86, gH2(floor(v * 90.0) + n)) * smoothstep(0.38, 0.1, length(fract(v * 90.0) - 0.5)) * exp(-abs(r - R) * 28.0) * fd * (0.3 + q28 + 2.0 * q16);
+    // the ripples in the dust: a round wave, faster and wider than the mark, gone after about a second; three fine
+    // rings ride on it
+    float sd = length(v) - 0.04 - 1.5 * age;
+    float sf = max(0.0, 1.0 - 0.8 * age);
+    float wave = exp(-sd * sd * 60.0) * sf * sf;
+    shock += wave;
+    rings += pow(0.5 + 0.5 * cos(sd * 64.0), 10.0) * wave;
+    push += v / (length(v) + 1e-4) * wave;
   }
-  ch.x += 0.05 * q29 + 0.1 * q10 * q10;
+  // the haze: two fields drifting against each other, one of the low end, one of the mids
+  vec2 hp = p * 1.7 - push * 0.1;
+  float hzL = smoothstep(0.38, 0.8, smHaze(hp + vec2(q17 * 0.07, q17 * 0.03)));
+  float hzM = smoothstep(0.42, 0.82, smHaze(hp * 1.3 + vec2(-q17 * 0.05, q17 * 0.06) + 31.0));
+  ch.x += hzL * (0.015 + 0.13 * q29) + (0.05 + 0.5 * hzL + 0.25 * hzM) * shock * 0.45 + rings * 0.3 + 0.03 * q29;
+  ch.y += hzM * (0.01 + 0.14 * q27 + 0.12 * q31);
+  // motes: two layers, the nearer one larger and faster
+  for (int i = 0; i < 2; i++) {
+    float L = float(i);
+    vec2 dq = p * (17.0 + 11.0 * L) + vec2(q17 * 0.25 + L * 7.3, time * (0.22 + 0.16 * L));
+    vec2 id = floor(dq);
+    float h = gH2(id + 40.0 * L);
+    vec2 c = fract(dq) - 0.5 - (vec2(gH2(id + 1.3), gH2(id + 2.7)) - 0.5) * 0.5;
+    float tw = 0.5 + 0.5 * sin(time * (0.8 + 2.4 * gH2(id + 5.1)) + h * 40.0);
+    ch.z += step(0.82, h) * smoothstep(0.17, 0.04, length(c)) * (0.03 + tw * (0.3 * q28 + 0.6 * q16 * step(0.5, fract(h * 13.0))));
+  }
   ${tail(C, '0.5 + p.x * 0.5', '0.45 + p.y * 0.3')}
 }`;
 
@@ -3932,29 +3971,54 @@ shader_body {
   ${tail(C, '0.5 + p.x * 0.4', '0.45 + p.y * 0.3')}
 }`;
 
-  // -- Stage Rig: seven lamps on a truss sweep their beams through the haze (q12), each in its band's colour and as
-  //    bright as the band; the kick fires the blinders between them and lifts the crowd in front.
-  const g11RigComp = (C) => `shader_body {
+  // -- Stage Rig: seven lamps on a truss sweep their beams through drifting haze (q12 the sweep, q13 the haze), each
+  //    in its band's colour and as bright as the band. Behind them stands a wall of small lights: rings of the low
+  //    end run outward from its middle (q11, pushed on by the kick), slanted bars of the mids cross it (q14, pushed
+  //    on by the snare), single lights twinkle with the hats (q17 counts them). In front, the polished floor mirrors
+  //    all of it. Nothing lights above the truss, and the blinders under it only glow with the kick (owner
+  //    2026-12-24: no flash above the lamps, the wavy crowd line gone, more going on behind the beams).
+  const g11RigComp = (C) => `${G11H}
+float gN(vec2 x) {
+  vec2 i = floor(x), f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(gH2(i), gH2(i + vec2(1.0, 0.0)), f.x), mix(gH2(i + vec2(0.0, 1.0)), gH2(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+shader_body {
   ${G11P}
   vec3 ch = vec3(0.0);
+  float fy = 0.33;                                           // the far edge of the floor
+  float depth = clamp((p.y - fy) / (0.5 - fy), 0.0, 1.0);    // on the floor: 0 at that edge, 1 at the bottom
+  vec2 m = vec2(p.x, p.y > fy ? 2.0 * fy - p.y : p.y);       // on the floor: the point it mirrors
+  float below = smoothstep(-0.447, -0.43, m.y);              // light only below the truss
+  // the wall of lights
+  vec2 g = m * 34.0;
+  vec2 id = floor(g);
+  vec2 c = (id + 0.5) / 34.0;
+  float lamp = 1.0 - smoothstep(0.2, 0.2 + px * 51.0, length(fract(g) - 0.5));
+  float ring = pow(0.5 + 0.5 * cos(length(c * vec2(1.0, 1.5) + vec2(0.0, 0.08)) * 24.0 - q11), 4.0);
+  float bars = pow(0.5 + 0.5 * cos((c.x + 0.6 * c.y) * 9.0 + q14), 6.0);
+  float tw = step(0.88, gH2(id + floor(q17 + 0.5) * 7.0));
+  ch += vec3(ring * (0.1 + 0.5 * q29), bars * (0.03 + 0.3 * q27), tw * (0.06 + 0.12 * q28 + 0.5 * q16)) * lamp * below * 0.6;
+  // the beams, in haze that drifts through them
+  float haze = 0.45 + 1.1 * (0.65 * gN(m * 2.5 + vec2(q13, 0.3 * q13)) + 0.35 * gN(m * 6.0 - vec2(0.7 * q13, q13)));
   for (int i = 0; i < 7; i++) {
     float k = float(i);
     float band = mod(k, 3.0);
     ${BAND_LVL}
-    vec2 v = p - vec2((k - 3.0) / 3.0 * 0.44 * ax, -0.42);
+    vec2 v = m - vec2((k - 3.0) / 3.0 * 0.44 * ax, -0.42);
     float a = 0.55 * sin(q12 * (0.5 + 0.13 * k) + k * 1.9);
     vec2 dir = vec2(sin(a), cos(a));
     float along = dot(v, dir), side = v.x * dir.y - v.y * dir.x;
     float wd = 0.015 + 0.15 * max(along, 0.0);
-    float beam = step(0.0, along) * exp(-side * side / (wd * wd)) * exp(-along * 1.3);
-    ch += (beam * (0.12 + 0.75 * lvl + 1.1 * env) + exp(-dot(v, v) * 1500.0) * (0.6 + 2.0 * env)) * ${BAND3};
+    float beam = smoothstep(0.0, 0.01, along) * exp(-side * side / (wd * wd)) * exp(-along * 1.3);
+    ch += (beam * haze * (0.12 + 0.75 * lvl + 1.1 * env) + exp(-dot(v, v) * 1500.0) * (0.6 + 0.9 * env) * below) * ${BAND3};
   }
-  float truss = 1.0 - smoothstep(0.005, 0.005 + px, abs(p.y + 0.445));
+  float truss = 1.0 - smoothstep(0.005, 0.005 + px, abs(m.y + 0.445));
   ch += vec3(0.12) * truss;
-  ch += vec3(1.0, 0.6, 0.4) * q10 * q10 * exp(-(p.y + 0.44) * (p.y + 0.44) * 260.0) * pow(0.5 + 0.5 * cos(p.x / ax * 37.7), 6.0);
-  float crowd = 0.37 - 0.02 * q10 + 0.022 * sin(p.x * 43.0) + 0.016 * sin(p.x * 97.0 + 1.0) + 0.012 * sin(p.x * 211.0 + q10 * 3.0);
-  float front = smoothstep(crowd, crowd + px * 1.5, p.y);
-  ch = ch * (1.0 - 0.93 * front) + vec3(0.25, 0.1, 0.1) * front * (1.0 - smoothstep(crowd, crowd + 0.02, p.y)) * (0.3 + q29 + q10);
+  ch += vec3(1.0, 0.6, 0.4) * 0.35 * q10 * q10 * exp(-(m.y + 0.425) * (m.y + 0.425) * 260.0) * below * pow(0.5 + 0.5 * cos(m.x / ax * 37.7), 6.0);
+  // the floor mirrors less toward the viewer; its far edge is a thin dim line
+  ch *= mix(1.0, 0.85 * exp(-depth * 1.2), smoothstep(fy - px, fy + px, p.y));
+  ch += vec3(0.07) * (1.0 - smoothstep(0.0015, 0.0015 + px, abs(p.y - fy)));
   ${tail(C, '0.5 + p.x * 0.5', '0.5 - p.y * 0.4')}
 }`;
 
@@ -3975,7 +4039,9 @@ shader_body {
     float e = length(vec2(p.x / rx, (p.y - cy) / ry));
     float d = abs(e - 1.0) * ry;
     float w = 0.003 + 0.006 * env;
-    float near_ = p.y > cy ? 1.0 : 0.45;
+    // the near side of a ring is brighter than the far side: a fade round the ring, not a cut at its middle (the
+    // glow reaches across the screen, so a cut there shows as a step in the brightness at every ring)
+    float near_ = 0.725 + 0.275 * clamp((p.y - cy) / ry / sqrt(e * e + 0.2) * 1.1, -1.0, 1.0);
     ch += ((1.0 - smoothstep(w, w + px * 1.5, d)) + 0.0004 / (d * d + 0.0004) * 0.18) * open * near_ * (0.25 + 0.8 * lvl + 1.0 * env) * ${BAND3};
   }
   ${STARS('1.0', 'star')}
@@ -4018,6 +4084,15 @@ shader_body {
   // `still`: read uv_orig, so the turning that the shared frame equations give the mesh (the tunnels' roll) stays out
   const recedeWarp = (body, still) => warpShader(body).replace('ret = max(c - 0.002, 0.0);',
     'c *= step(abs(src.x - 0.5), 0.5) * step(abs(src.y - 0.5), 0.5);\n  ret = max(c - 0.002, 0.0);').replace('(uv - 0.5)', still ? '(uv_orig - 0.5)' : '(uv - 0.5)');
+  // their composite: in a kaleidoscope, a fold can ask for a place beyond the edge of the picture (the corners of a
+  // square or upright screen); the texture then repeats, and copies of the figure stood in the corners. Here that
+  // place is black, as in the feedback.
+  const recedeComp = (C) => {
+    const read = 'ch += (texture(sampler_blur1, k).xyz * scale1 + bias1) * 1.2;';
+    const src = compShader(C);
+    if (!src.includes(read)) throw new Error('recedeComp: the composite changed');
+    return src.replace(read, read + '\n  ch *= step(abs(k.x - 0.5), 0.5) * step(abs(k.y - 0.5), 0.5);');
+  };
   const RECEDE = {
     straight: 'float rs = r * q1;',
     roll: 'an += 0.004 * q3 + q2; float rs = r * q1;',                       // sways a little either way
@@ -4026,17 +4101,49 @@ shader_body {
   // a wave point on a rectangle the shape of the screen: X, Y in -1..1 from the centre (hx, hy: half the screen in
   // wave units, see the aspect note in frameEqs)
   const scrPoint = (X, Y) => `a.x = 0.5 + (${X}) * 0.5 * a.q19; a.y = 0.5 + (${Y}) * 0.5 * a.q18;`;
-  // the whole frame as one line: `scale` of the screen, each point pushed out by `push`
-  const frameWave = (ch, alpha, scale, push, base) => wave({
+  // A ring is one open line: its two ends lie at the same angle with two different samples, which shows as a break
+  // there, and a turning feedback winds that break into a ladder of gaps. `closed` gives the value `v` without it,
+  // into `out`: over the last `tail` of the ring it eases to the value the ring began with, so the ends meet.
+  const closed = (v, out, tail = 0.08) => [
+    `if (a.sample <= 0) a.v0 = ${v};`,
+    'a.c0 = Math.min(1, a.sample / 0.02); a.c0 = a.c0 * a.c0 * (3 - 2 * a.c0);',
+    `a.c1 = Math.min(1, (1 - a.sample) / ${tail}); a.c1 = a.c1 * a.c1 * (3 - 2 * a.c1);`,
+    `${out} = a.v0 + (${v} - a.v0) * a.c0 * a.c1;`,
+  ].join(' ');
+  // the whole frame as one line: `scale` of the screen, each point pushed out by `push`, which may use a.v: the
+  // waveform (`val`, the left channel unless given), closed, so the line's two ends meet in their corner
+  const frameWave = (ch, alpha, scale, push, base, val) => wave({
     ch, base: Object.assign({ samples: 400 }, base || {}),
     frame: `a.a = Math.min(1, ${alpha});`,
     point: [
+      closed(val || 'a.value1', 'a.v'),
       'a.sd = Math.min(3, Math.floor(a.sample * 4)); a.u = a.sample * 4 - a.sd;',
       'a.fx = a.sd < 0.5 ? -1 + 2 * a.u : (a.sd < 1.5 ? 1 : (a.sd < 2.5 ? 1 - 2 * a.u : -1));',
       'a.fy = a.sd < 0.5 ? -1 : (a.sd < 1.5 ? -1 + 2 * a.u : (a.sd < 2.5 ? 1 : 1 - 2 * a.u));',
       `a.k = (${scale}) * (1 + (${push}));`,
       scrPoint('a.fx * a.k', 'a.fy * a.k'),
     ].join('\n'),
+  });
+  // a side wall of Far Lines (`side` -1 left, 1 right), top to bottom, drawn every frame: the fine detail of the
+  // waveform `val` (what a running mean along the line leaves over, so the highs) pushes it in and out, the mean
+  // itself sways it a little; the highs and the hats make it brighter, never switch it on and off
+  const farWall = (side, val) => wave({
+    ch: 'b', base: { samples: 256 },
+    frame: 'a.a = Math.min(1, 0.12 + 0.3 * a.q28 + 0.6 * a.q16);',
+    point: [
+      `a.lp = a.sample <= 0 ? ${val} : a.lp + 0.3 * (${val} - a.lp);`,
+      `a.hp = Math.max(-1, Math.min(1, 3 * (${val} - a.lp)));`,
+      scrPoint(`${side} * (0.94 + 0.05 * a.hp * (0.5 + a.q28 + 0.5 * a.q16) + 0.015 * a.lp)`, '-0.9 + 1.8 * a.sample'),
+    ].join('\n'),
+  });
+
+  // half of a spectrum ring (`dir` '+' or '-'): the two halves start together at the low end and meet again at the
+  // high end, so the ring has no break where the loud lows would stand next to the quiet highs. The lows sit at the
+  // bottom; in a kaleidoscope (q7 > 1) on its axis, so that every fold shows them.
+  const spectrumHalf = (dir, radius, height, alpha) => wave({
+    ch: 'g', base: { samples: 256, spectrum: 1, smoothing: 0.3 },
+    frame: `a.a = Math.min(1, ${alpha});`,
+    point: [`a.t = (a.q7 > 1.5 ? 0 : 1.5707963) ${dir} 3.1415927 * a.sample;`, `a.rr = ${radius} + ${height} * Math.min(1, Math.abs(a.value1) * 0.5);`, pos('a.rr')].join('\n'),
   });
 
   // every scene, the shelved ones too (they carry `shelved: '<version>'`)
@@ -5468,8 +5575,10 @@ shader_body {
           warpSrc: AURORA_WARP, compSrc: f10NeedleComp,
         }),
       },
+      // Shelved (1.14.2, owner): Chop Slices. Its shader stays; no playlist has it; the scene explorer can show it.
       {
         name: 'AtriHord - Chop Slices',
+        shelved: '1.14.2',
         preset: preset(C, {
           init: 'a.av=0;a.c1=0;a.c2=0;a.c3=0;a.g1v=0;a.g1x=0;',
           frame: [
@@ -5499,11 +5608,14 @@ shader_body {
       {
         name: 'AtriHord - Stomp Marks',
         preset: preset(C, {
-          init: 'a.g0=9;a.g1=9;a.g2=9;a.kn=0;',
+          init: 'a.g0=9;a.g1=9;a.g2=9;a.kn=0;a.gtr=0;a.gse=0;',
           frame: [
             'if (a.kick) { a.g2 = a.g1; a.g1 = a.g0; a.g0 = 0; a.kn = (a.kn + 1) % 64; }',
             'a.gd = 0.9 / Math.max(20, a.fps || 60); a.g0 += a.gd; a.g1 += a.gd; a.g2 += a.gd;',
             'a.q11 = a.g0; a.q12 = a.g1; a.q13 = a.g2; a.q14 = a.kn;',
+            // the haze: its drift (a quarter of the pace in silence) and a slow snare envelope
+            'a.gtr = (a.gtr + (0.25 + 0.75 * Math.min(1.5, a.energy)) / Math.max(20, a.fps || 60)) % 4096; a.q17 = a.gtr;',
+            'a.gse = a.snare ? 1 : a.gse * 0.93; a.q31 = a.gse;',
           ].join(' '),
           warpSrc: AURORA_WARP, compSrc: g11StompComp,
         }),
@@ -5519,8 +5631,14 @@ shader_body {
       {
         name: 'AtriHord - Stage Rig',
         preset: preset(C, {
-          init: 'a.av=0;',
-          frame: 'a.av = (a.av + 0.01 + 0.015 * Math.min(1.5, a.energy) + 0.03 * a.se) % 6283.1853; a.q12 = a.av;',
+          init: 'a.av=0;a.hz=0;a.rp=0;a.bp=0;a.hc=0;',
+          frame: [
+            'a.av = (a.av + 0.01 + 0.015 * Math.min(1.5, a.energy) + 0.03 * a.se) % 6283.1853; a.q12 = a.av;',
+            'a.hz = (a.hz + 0.004 + 0.004 * Math.min(1.5, a.energy)) % 4096; a.q13 = a.hz;',                 // the haze drifts
+            'a.rp = (a.rp + 0.02 + 0.03 * a.q29 + 0.22 * a.ke) % 6283.1853; a.q11 = a.rp;',                  // the wall's rings
+            'a.bp = (a.bp + 0.015 + 0.03 * a.q27 + 0.2 * a.se) % 6283.1853; a.q14 = a.bp;',                  // the wall's bars
+            'a.hc = (a.hc + a.hat) % 64; a.q17 = a.hc;',                                                     // which lights twinkle
+          ].join(' '),
           warpSrc: AURORA_WARP, compSrc: g11RigComp,
         }),
       },
@@ -5545,19 +5663,19 @@ shader_body {
           warpSrc: AURORA_WARP, compSrc: g11ConfettiComp,
         }),
       },
-      // -- Frame Fall: every kick draws a frame the shape of the screen, every snare a smaller one; they fall away
-      //    behind each other. Between them the waveform runs round the frame with the mids, and the hats light the
-      //    corners. (q11, q14, q17: this frame's kick, snare, hat.)
+      // -- Frame Fall: three frames the shape of the screen, drawn every frame, fall away behind each other: a large
+      //    one for the low end, a smaller one for the mids, the waveform round the rim for the highs. None is switched
+      //    on and off (that left gaps between the bundles of frames): each bends with its part of the music, and the
+      //    kick, the snare and the hats make theirs brighter and a little larger. The hats light the corners.
       {
         name: 'AtriHord - Frame Fall',
         preset: preset(C, {
           sym: [1], zoom: [1.016, -0.007, -0.012], decay: [0.988, 0.985, 0.97],
-          frame: 'a.q11 = a.kick; a.q14 = a.snare; a.q17 = a.hat;',
           warpSrc: recedeWarp(RECEDE.roll),
           waves: [
-            frameWave('r', 'a.q10 > 0.4 ? 1 : 0', '0.93', '0'),
-            frameWave('g', 'a.q15 > 0.5 ? 1 : 0', '0.7', '0'),
-            frameWave('b', '0.03 + 0.1 * a.q28 + 0.25 * a.q16', '0.97', '0.04 * a.value1', { smoothing: 0.3 }),
+            frameWave('r', '0.1 + 0.25 * a.q29 + 0.75 * a.q10', '0.93', '0.025 * a.q10 + 0.07 * a.v * (0.4 + a.q29)', { smoothing: 0.7 }),
+            frameWave('g', '0.08 + 0.25 * a.q27 + 0.75 * a.q15', '0.7', '0.03 * a.q15 + 0.06 * a.v * (0.4 + a.q27)', { smoothing: 0.4 }, 'a.value2'),
+            frameWave('b', '0.03 + 0.1 * a.q28 + 0.25 * a.q16', '0.97', '0.04 * a.v', { smoothing: 0.3 }),
           ],
           shapes: [
             blob('b', 4, 'a.x = 0.5 + (a.instance % 2 < 0.5 ? -0.46 : 0.46); a.y = 0.5 + (a.instance < 1.5 ? -0.46 : 0.46); a.rad = 0.012 + 0.02 * a.q16; a.a = Math.min(1, 0.15 * a.q28 + 0.9 * a.q16);'),
@@ -5565,23 +5683,22 @@ shader_body {
         }),
       },
       // -- Echo Well: the waveform as a wide ring, drawn every frame, sinks into a well and turns as it sinks; the
-      //    spectrum stands on a ring just outside it, sparks of the highs between them.
+      //    spectrum stands on a ring just outside it (lows at the bottom, highs at the top, the same on both sides),
+      //    sparks of the highs between them. Both rings are closed: no break where a line's ends meet. No screen flash:
+      //    most of this picture is the dark ground.
       {
         name: 'AtriHord - Echo Well',
         preset: preset(C, {
-          sym: [1, 2, 3], zoom: [1.014, -0.007, -0.012], decay: [0.985, 0.98, 0.96],
-          warpSrc: recedeWarp(RECEDE.drain),
+          sym: [1, 2, 3], zoom: [1.014, -0.007, -0.012], decay: [0.985, 0.98, 0.96], flash: 0,
+          warpSrc: recedeWarp(RECEDE.drain), compSrc: recedeComp,
           waves: [
             wave({
               ch: 'r', base: { samples: 512, smoothing: 0.2 },
               frame: 'a.a = Math.min(1, 0.3 + 0.5 * a.q29 + 0.4 * a.q10);',
-              point: [`a.t = ${TAU} * a.sample;`, 'a.rr = 0.4 + 0.03 * a.q10 + 0.09 * a.value1;', pos('a.rr')].join('\n'),
+              point: [`a.t = ${TAU} * a.sample;`, closed('a.value1', 'a.v'), 'a.rr = 0.4 + 0.03 * a.q10 + 0.09 * a.v;', pos('a.rr')].join('\n'),
             }),
-            wave({
-              ch: 'g', base: { samples: 256, spectrum: 1, smoothing: 0.3 },
-              frame: 'a.a = Math.min(1, 0.05 + 0.25 * a.q27 + 0.5 * a.q15);',
-              point: [`a.t = ${TAU} * a.sample;`, 'a.rr = 0.455 + 0.1 * Math.min(1, Math.abs(a.value1) * 0.5);', pos('a.rr')].join('\n'),
-            }),
+            spectrumHalf('+', '0.455', '0.1', '0.05 + 0.25 * a.q27 + 0.5 * a.q15'),
+            spectrumHalf('-', '0.455', '0.1', '0.05 + 0.25 * a.q27 + 0.5 * a.q15'),
             wave({
               ch: 'b', base: { samples: 90, usedots: 1 },
               frame: 'a.a = Math.min(1, 0.1 + 0.4 * a.q28 + 0.8 * a.q16);',
@@ -5596,7 +5713,7 @@ shader_body {
         name: 'AtriHord - Deep Fold',
         preset: preset(C, {
           sym: [1, 2], lobes: [3, 4, 5, 6], spike: 0.3, zoom: [1.015, -0.007, -0.014], decay: [0.987, 0.984, 0.965],
-          warpSrc: recedeWarp(RECEDE.roll),
+          warpSrc: recedeWarp(RECEDE.roll), compSrc: recedeComp,
           waves: [
             mainShape({ scale: 0.33, alpha: 'Math.min(1, 0.12 + 0.2 * a.q29 + 0.9 * a.q10)' }),
             mainShape({ ch: 'g', scale: 0.22, spin: -1, alpha: 'Math.min(1, 0.08 + 0.2 * a.q27 + 0.8 * a.q15)' }),
@@ -5609,8 +5726,9 @@ shader_body {
         }),
       },
       // -- Far Lines: the waveform as a line along the lower edge (low end) and one along the upper edge (mids),
-      //    drawn every frame; they run away toward the middle like a floor and a ceiling. Uprights at the sides
-      //    come with the hats.
+      //    drawn every frame; they run away toward the middle like a floor and a ceiling. The side walls are drawn
+      //    every frame too (uprights that came and went with the hats left gaps): they bristle with the highs of
+      //    their channel, and the hats make them brighter.
       {
         name: 'AtriHord - Far Lines',
         preset: preset(C, {
@@ -5627,16 +5745,8 @@ shader_body {
               frame: 'a.a = Math.min(1, 0.2 + 0.5 * a.q27 + 0.4 * a.q15);',
               point: scrPoint('-0.98 + 1.96 * a.sample', '0.9 + 0.22 * a.value2 * (0.5 + a.q27)'),
             }),
-            wave({
-              ch: 'b', base: { samples: 64 },
-              frame: 'a.a = Math.min(1, 0.08 * a.q28 + 0.9 * a.q16);',
-              point: scrPoint('-0.97', '-0.9 + 1.8 * a.sample'),
-            }),
-            wave({
-              ch: 'b', base: { samples: 64 },
-              frame: 'a.a = Math.min(1, 0.08 * a.q28 + 0.9 * a.q16);',
-              point: scrPoint('0.97', '-0.9 + 1.8 * a.sample'),
-            }),
+            farWall(-1, 'a.value1'),
+            farWall(1, 'a.value2'),
           ],
         }),
       },
@@ -5651,7 +5761,7 @@ shader_body {
             'a.g1 = (a.g1 + 0.02 + 0.02 * a.q29 + 0.1 * a.ke) % 6.2831853; a.g2 = (a.g2 + 0.025 + 0.02 * a.q27 + 0.1 * a.se) % 6.2831853; a.g3 = (a.g3 + 0.03 + 0.02 * a.q28 + 0.08 * a.he) % 6.2831853;',
             'a.q11 = a.g1; a.q14 = a.g2; a.q17 = a.g3;',
           ].join(' '),
-          warpSrc: recedeWarp(RECEDE.drain),
+          warpSrc: recedeWarp(RECEDE.drain), compSrc: recedeComp,
           waves: [
             // the three lights: small rings, so their trails are tubes (a soft blob's trail fades at once)
             wave({
@@ -5703,32 +5813,32 @@ shader_body {
     "Clockwork Rings": '2026-12-13 12:17',
     "Cloud Deck": '2026-12-13 12:17',
     "Coffered Dome": '2026-12-13 12:36',
-    "Comet Drain": '2026-12-21 23:43',
+    "Comet Drain": '2026-12-24 13:28',
     "Comet Run": '2026-12-13 12:17',
     "Compass Field": '2026-12-13 12:17',
     "Confetti": '2026-12-21 23:13',
     "Cross Stitch": '2026-12-21 19:00',
     "Crystal Split": '2026-12-13 12:17',
     "Dance Floor": '2026-12-13 12:17',
-    "Deep Fold": '2026-12-21 23:43',
+    "Deep Fold": '2026-12-24 13:28',
     "Dither Plasma": '2026-12-13 12:17',
     "Dot Matrix": '2026-12-13 12:17',
     "Echo Ridges": '2026-12-13 12:17',
-    "Echo Well": '2026-12-21 23:43',
+    "Echo Well": '2026-12-24 13:28',
     "Ember Drift": '2026-12-12 14:34',
     "Event Horizon": '2026-12-13 12:17',
-    "Far Lines": '2026-12-21 23:43',
+    "Far Lines": '2026-12-24 13:28',
     "Ferris Wheel": '2026-12-13 12:17',
     "Filigree Fold": '2026-12-13 12:17',
     "Firefly Meadow": '2026-12-13 12:17',
     "Flare Chain": '2026-12-13 12:17',
     "Fog Lanterns": '2026-12-13 12:17',
     "Fold Tree": '2026-12-13 12:17',
-    "Frame Fall": '2026-12-21 23:43',
+    "Frame Fall": '2026-12-24 13:28',
     "Frost Fern": '2026-12-13 12:17',
     "Glass Tide": '2026-12-12 14:34',
     "Glyph Ticker": '2026-12-13 12:17',
-    "Halo Rise": '2026-12-21 23:13',
+    "Halo Rise": '2026-12-24 13:32',
     "Harp Strings": '2026-12-13 12:17',
     "Helix Engine": '2026-12-12 14:34',
     "Hex Hive": '2026-12-13 12:17',
@@ -5789,11 +5899,11 @@ shader_body {
     "Soap Film": '2026-12-13 12:17',
     "Speaker Wall": '2026-12-13 12:17',
     "Spiral Lathe": '2026-12-21 22:25',
-    "Stage Rig": '2026-12-21 23:13',
+    "Stage Rig": '2026-12-24 13:37',
     "Stairwell": '2026-12-21 22:25',
     "Star Chart": '2026-12-21 22:25',
     "Star Gate": '2026-11-14 12:06',
-    "Stomp Marks": '2026-12-21 23:19',
+    "Stomp Marks": '2026-12-24 13:31',
     "Strobe Ladders": '2026-12-21 23:13',
     "Tape Reels": '2026-12-13 12:17',
     "Tower Lights": '2026-12-13 12:17',
