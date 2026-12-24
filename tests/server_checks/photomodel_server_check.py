@@ -79,13 +79,12 @@ def load(name):
 ns["CONFIG_FILE"] = os.path.join(tmp, "config.json")
 ns["USERS_FILE"] = os.path.join(tmp, "users.json")
 ns["INDEXER_CONFIG_FILE"] = os.path.join(tmp, "indexer_config.json")
-ns["USAGE_FILE"] = os.path.join(tmp, "pipeline_usage.json")
 ns["DOWNLOAD_VOLUME_FILE"] = os.path.join(tmp, "download_volume.json")
 ns["get_authenticated_user"] = lambda: {"username": "alice", "role": "admin"}
 # BASE_DIR up front: choose_upscale_model catches its own exceptions, so a name
 # first needed inside its try would be reported as "not indexed yet".
 for name in ("BASE_DIR", "CONFIG", "DEFAULT_CONFIG", "app", "_read_roots_unlocked", "_read_users_unlocked",
-             "_read_usage_unlocked", "get_settings", "put_settings", "resolve_media_path"):
+             "get_settings", "put_settings", "resolve_media_path"):
     load(name)
 # Live upscaling is an optional module (modules/upscale), loaded the way the server does: `up` is its namespace, `ns` the
 # server's. No worker answers what it has here, so nothing is refused for that (upscale_module_check.py has those).

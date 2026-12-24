@@ -422,6 +422,9 @@ class Life:
         self.catalog = {"songs": [], "playlists": []}
         self.sources = {}
         self.exits = []
+        self.loaded = False
+        self.events = []                # what the server announced to the modules
+        self.log = []
         self.restart = graceful_restart.RestartCoordinator(
             exit_fn=lambda: self.exits.append(time.time()), state_dir=base, poll_s=0.05, log=lambda text: None)
         self.app = Flask("downloads_check")
@@ -482,6 +485,7 @@ class Life:
         else:
             self.d = None
             self._make_host({})
+            self.host.load_all()
         core.want("handle_shutdown_signal", "downloads_busy", "settings_stats")
         for node in top_level_calls("RESTART.add_probe"):
             if node.value.args[0].value in ("downloads", "other"):
@@ -497,7 +501,18 @@ class Life:
         mm.PREVIOUS_DIR = os.path.join(mm.INSTALL_DIR, ".previous")
         mm.REMOVED_DIR = os.path.join(mm.INSTALL_DIR, ".removed")
         mm.SERVER_INSTALL_DIR = os.path.join(self.base, "server_modules")
-        self.host = self.core["MODULES"] = module_host.Host(self.app, self.base, exports=exports, restart=self.restart)
+        # the two sections this module adds to, with one of the fields that stay the server's in each
+        self.schema = [{"id": "general", "title": "General", "fields": [
+                            {"key": "max_recent_media_items", "type": "int", "label": "x"},
+                            {"key": "trash_purge_days", "type": "int", "label": "x"}]},
+                       {"id": "downloads", "title": "Download behaviour", "fields": [
+                            {"key": "image_dedup.enabled", "type": "bool", "label": "x"}]}]
+        self.setting_checks = []
+        self.host = self.core["MODULES"] = module_host.Host(
+            self.app, self.base, exports=exports, restart=self.restart, log=self.log.append,
+            settings=module_host.Settings(self.schema, dict(self.config), self.config, {}, self.setting_checks))
+        tell = self.host.emit
+        self.host.emit = lambda event, *args: (self.events.append((event, *args)), tell(event, *args))
         return module_host, mm
 
     def _load_module(self):
@@ -522,13 +537,24 @@ class Life:
         d["subprocess"] = FAKE_SUBPROCESS
         return d
 
+    def load(self):
+        """Reads tasks.json, as the start does first; the workers do not run yet."""
+        if self.loaded:
+            return
+        self.loaded = True
+        if IN_SERVER:
+            for node in top_level_calls("load_state"):
+                self.core.run(node)
+        else:
+            self.d["load_queue"]()
+
     def start(self):
         """What the real server does once everything is defined."""
         if self.host is not None:
             self.host.start()
             return
-        calls = [n for name in ("load_state", "start_pipeline_workers", "TOOL_UPDATER.start")
-                 for n in top_level_calls(name)]
+        self.load()
+        calls = [n for name in ("start_pipeline_workers", "TOOL_UPDATER.start") for n in top_level_calls(name)]
         for node in sorted(calls, key=lambda n: n.lineno):
             self.core.run(node)
 
@@ -576,7 +602,9 @@ class Life:
         return [entry[0] for entry in self.library[since:]]
 
     def saved(self):
-        with open(os.path.join(self.base, "tasks.json"), encoding="utf-8") as fh:
+        """tasks.json, read under the lock save_state() writes under: Windows refuses to replace a file somebody has
+        open, and save_state() does not try twice, so a look at the wrong moment would lose the last save."""
+        with self.d["_state_file_lock"], open(os.path.join(self.base, "tasks.json"), encoding="utf-8") as fh:
             return {t["id"]: t for t in json.load(fh)}
 
 
@@ -707,6 +735,10 @@ def twitter_and_library(life):
     heard = life.heard()
     check("the library hears of it, step by step in this order",
           heard == ["scan", "recent", "volume", "caches", "stitch", "dedup", "trim"], heard)
+    if not IN_SERVER:
+        until(lambda: life.events)
+        check("... and then the modules do", life.events == [
+            ("download.finished", "twitter", [{"root": "downloads", "path": "twitter/@okone/200_1.jpg"}])], life.events)
     entries = {e[0]: e[1:] for e in life.library}
     paths = [{"root": "downloads", "path": "twitter/@okone/200_1.jpg"}]
     check("... looking only at its own folder, since its own start",
@@ -737,7 +769,7 @@ def twitter_and_library(life):
     life.switches["scan_fails"] = False
     check("a library that fails does not fail the download", task["status"] == "Completed", task)
 
-    mark, calls = len(life.library), len(life.updater.calls)
+    mark, calls, told = len(life.library), len(life.updater.calls), len(life.events)
     task = life.finished(life.add("https://x.com/failone/status/1"))
     check("a failing tool: Failed, with its exit code", task["status"] == "Failed" and task["progress"] == "Exited code 4", task)
     check("... the updater hears of it", ("failed", "gallery_dl") in life.updater.calls[calls:], life.updater.calls[calls:])
@@ -748,6 +780,7 @@ def twitter_and_library(life):
     check("two in a row are, with the error", data.get("failing") and data["failures"] == 2
           and data["task_id"] == second["id"] and "500" in data["error"], data)
     check("nothing of a failed download reaches the library", life.heard(mark) == [], life.heard(mark))
+    check("... nor the modules", len(life.events) == told, life.events[told:])
     life.finished(life.add("https://x.com/okafter/status/1"))
     check("the worker carries on, and a success clears the warning",
           until(lambda: life.http("GET", "/api/downloads/tool-health")[1] == {"tools": {}}))
@@ -832,7 +865,9 @@ def extracted(life):
         return []
 
 
-def no_extraction_running():
+def no_extraction_running(life):
+    """The task reads Completed a moment before its worker starts the thread, so the worker has to be done first."""
+    until(lambda: not life.d["pipelines"]["youtube"].unfinished_tasks)
     return until(lambda: not any(t.name == "music-extract" for t in threading.enumerate()))
 
 
@@ -849,7 +884,7 @@ def youtube(life):
     check("youtube: resumes, remembers and stamps", {"--continue", "--embed-metadata", "--no-playlist"} <= set(cmd)
           and option(cmd, "--download-archive") == [archive], cmd)
     check("youtube: a single video never pauses", "--exec" not in cmd, cmd)
-    check("youtube: a plain video is not turned into a song", no_extraction_running() and extracted(life) == [], extracted(life))
+    check("youtube: a plain video is not turned into a song", no_extraction_running(life) and extracted(life) == [], extracted(life))
 
     task = life.finished(life.add("https://www.youtube.com/channel/UCchan"))
     guard = option(command_with("ddddddddddd", start), "--exec")
@@ -886,7 +921,7 @@ def youtube(life):
     check("music: only the songs that are missing are fetched", asked == [
         "https://www.youtube.com/watch?v=bbbbbbbbbbb", "https://www.youtube.com/watch?v=ccccccccccc"], asked)
     check("music: owner and playlist make the folder", task["media_path"] == "youtube/Owner/Mix 1", task)
-    no_extraction_running()
+    no_extraction_running(life)
     got = extracted(life)
     check("music: each video becomes a song as it lands, under its artist, linked into the playlist",
           [g[4] for g in got] == ["bbbbbbbbbbb", "ccccccccccc"]
@@ -902,7 +937,7 @@ def youtube(life):
     count = len(extracted(life))
     life.finished(life.add("https://music.youtube.com/watch?v=song0000001"))
     until(lambda: len(extracted(life)) > count)
-    no_extraction_running()
+    no_extraction_running(life)
     got = extracted(life)[count:]
     check("music: a single song, by the pass after the download", len(got) == 1 and got[0][4] == "song0000001"
           and "--link" not in got[0] and "--keep-video" not in got[0], got)
@@ -912,7 +947,7 @@ def youtube(life):
     tid = life.add("yt-dual/https://www.youtube.com/playlist?list=PLdual", sso=True)
     task = life.finished(tid)
     cmd = command_with("--download-archive", mark)
-    no_extraction_running()
+    no_extraction_running(life)
     got = extracted(life)[count:]
     check("yt-dual: past the shared memory, every song again", task["status"] == "Completed"
           and len([a for a in cmd if a.startswith("https://")]) == 3
@@ -950,7 +985,7 @@ def music_routes(life):
     life.catalog = None
     check("sync: waits while the library is read", life.http("POST", "/api/music/sync", {"playlist": "p1"})[0] == 409)
     life.catalog = {"songs": [], "playlists": []}
-    no_extraction_running()
+    no_extraction_running(life)
 
 
 def cookies_and_tools(life):
@@ -1095,10 +1130,9 @@ def restart_cycle(base):
     check("the others have neither", not any("resume_cursor" in kept[t] or "resume_not_before" in kept[t]
                                              for t in (held, behind, video, queued)))
 
-    # the reset comes in two seconds instead of ten minutes
+    # the reset comes in a few seconds instead of ten minutes (counted from when the next life is ready to start)
     state = os.path.join(base, "tasks.json")
     tasks = list(kept.values())
-    next(t for t in tasks if t["id"] == limited)["resume_not_before"] = time.time() + 2
     # ... and the file has the one queued later first: the sleeper must get its pipeline back all the same
     tasks.sort(key=lambda t: t["id"] != queued)
     write(state, json.dumps(tasks))
@@ -1110,6 +1144,8 @@ def restart_cycle(base):
     life = Life(base)
     with open(state, "rb") as fh:
         check("making the next life does not touch the state file", fh.read() == written)
+    next(t for t in tasks if t["id"] == limited)["resume_not_before"] = time.time() + 4
+    write(state, json.dumps(tasks))
     life.start()
     check("the next life has every task, under its old id", set(life.tasks()) == set(kept), set(life.tasks()) ^ set(kept))
     until(lambda: life.task(limited).get("waiting_for_rate_limit"))
@@ -1164,6 +1200,109 @@ def odd_state_files():
     life.stop()
 
 
+def before_the_queue_is_read(life):
+    """The module's routes answer from the moment it is loaded; the queue of the last run is read at the start."""
+    queue, tasks = life.host.get("downloads.queue"), life.host.get("downloads.tasks")
+    check("not read yet: the tasks are unknown, not none", tasks() is None and tasks("twitter") is None, tasks())
+    try:
+        got = queue("https://x.com/a/status/1")
+    except Exception as exc:
+        got = exc
+    check("not read yet: a module is told to try later", isinstance(got, RuntimeError), repr(got))
+    code, data = life.http("POST", "/api/download", {"url": "https://x.com/a/status/1"})
+    check("not read yet: a link is a 503 with a reason", code == 503 and data.get("error"), (code, data))
+    life.catalog = {"songs": [], "playlists": [{"id": "p1", "source": "youtube", "root": "downloads", "folder": "f"}]}
+    code, data = life.http("POST", "/api/music/sync", {"playlist": "p1", "url": "https://music.youtube.com/playlist?list=PLx"})
+    check("not read yet: so is a playlist's Sync", code == 503 and data.get("error"), (code, data))
+    life.catalog = {"songs": [], "playlists": []}
+    check("not read yet: nothing was queued or written", life.http("GET", "/api/tasks") == (200, [])
+          and not os.path.exists(os.path.join(life.base, "tasks.json")), os.listdir(life.base))
+    life.load()
+    check("read, and there was no file: no tasks", tasks() == [], tasks())
+
+
+def services(life):
+    """What other modules get: downloads.queue and downloads.tasks (the library sync lives on them)."""
+    life.load()
+    queue, tasks = life.host.get("downloads.queue"), life.host.get("downloads.tasks")
+    tid, site = queue("https://www.pixiv.net/en/users/11")
+    check("a module queues like the page", site == "pixiv" and life.task(tid).get("status") == "Queued"
+          and life.saved()[tid]["url"] == "https://www.pixiv.net/en/users/11", life.task(tid))
+    other, _site = queue("@someone")
+    mine = next(t for t in tasks() if t["id"] == tid)
+    check("tasks: at once, with these six fields and no more", mine == {
+        "id": tid, "url": "https://www.pixiv.net/en/users/11", "category": "pixiv", "status": "Queued",
+        "started_at": None, "completed_at": None}, mine)
+    check("tasks: of one site when asked", [t["id"] for t in tasks("pixiv")] == [tid] and tasks("discord") == []
+          and {t["id"] for t in tasks()} == {tid, other}, tasks())
+    mine["status"] = "Completed"
+    check("tasks: copies", life.task(tid)["status"] == "Queued")
+    for label, url in (("an unknown site", "https://example.com/a"), ("an option", "--exec=x"), ("no text", None),
+                       ("yt-dual/", "yt-dual/https://youtu.be/xxxxxxxxxxx"), ("yt-dual:", "yt-dual: youtu.be/xxxxxxxxxxx")):
+        try:
+            got = queue(url)
+        except Exception as exc:
+            got = exc
+        check(f"a module's link is refused with ValueError: {label}", isinstance(got, ValueError) and str(got), repr(got))
+    check("... and leaves no task", len(tasks()) == 2, tasks())
+    for t in (tid, other):
+        life.http("POST", f"/api/task/{t}/terminate")
+        life.http("POST", f"/api/task/{t}/dismiss")
+
+
+def services_after_a_restart(life):
+    got = {t["id"]: t["status"] for t in life.host.get("downloads.tasks")()}
+    check("tasks: the finished and the failed ones of the run before are there too",
+          {"Completed", "Failed"} <= set(got.values()) and set(got) == set(life.tasks()), got)
+
+
+def settings_fields(life):
+    keys = {s["id"]: [f["key"] for f in s["fields"]] for s in life.schema}
+    check("settings: the pauses stand first in Download behaviour, as they did", keys["downloads"] == [
+        "pipeline_wait_seconds", "youtube_playlist_sleep.min_seconds", "youtube_playlist_sleep.max_seconds",
+        "youtube_playlist_sleep.threshold_count", "youtube_playlist_sleep.window_minutes", "image_dedup.enabled"], keys)
+    check("settings: the length of the site cards is second in General", keys["general"] == [
+        "max_recent_media_items", "max_displayed_tasks_per_pipe", "trash_purge_days"], keys)
+
+    def wrong(**new):
+        new = {f"youtube_playlist_sleep.{k}": v for k, v in new.items()}
+        return {k: v for asked, fn in life.setting_checks if set(asked) & set(new) for k, v in fn(new).items()}
+    sleep = dict(life.config["youtube_playlist_sleep"])
+    life.config["youtube_playlist_sleep"].update(min_seconds=10, max_seconds=20)
+    got = [bool(wrong(min_seconds=21)), bool(wrong(max_seconds=9)), wrong(min_seconds=20), wrong(min_seconds=30, max_seconds=40)]
+    check("settings: the shortest pause may not be longer than the longest, saved or being saved",
+          got == [True, True, {}, {}], got)
+    life.config["youtube_playlist_sleep"].update(sleep)
+
+
+def queue_that_cannot_be_read():
+    """tasks.json is JSON, but not a list of tasks: as a part of server.py this stopped the start. Now the server runs,
+    and the file has to survive that."""
+    base = app_folder("unreadable")
+    path = os.path.join(base, "tasks.json")
+    write(path, '["not a task", 2]')
+    life = Life(base)
+    life.start()
+    check("a queue that cannot be read: said in the log", any("start hook failed" in line for line in life.log), life.log)
+    check("... no worker starts", not any(t.name.startswith("pipe-") and t.is_alive() and t not in WORKERS_BEFORE
+                                         for t in threading.enumerate()) and life.updater.calls == [], life.updater.calls)
+    check("... its tasks are unknown", life.host.get("downloads.tasks")() is None)
+    check("... a link is a 503", life.http("POST", "/api/download", {"url": "@a"})[0] == 503)
+    check("... the rest of the server is not held up", life.core["downloads_busy"]() is False and blockers(life) == {}
+          and life.http("GET", "/api/settings/stats")[0] == 200)
+    # every button that ends in a save, and the save itself: whatever calls it, the unread file must not be written over
+    for method, rule in sorted((m, r) for m, r in ROUTES if m != "GET" and r.startswith(("/api/task", "/api/pipe"))):
+        life.http(method, rule.replace("<task_id>", "t1").replace("<category>", "twitter"), {})
+    life.d["save_state"]()
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    check("... no save writes over it", text == '["not a task", 2]', text)
+    check("... it still stops", life.stop())
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    check("... and the file is what it was", text == '["not a task", 2]', text)
+
+
 def without_the_module():
     """Only once the downloads are a module: the server without it."""
     base = app_folder("absent")
@@ -1183,9 +1322,17 @@ def without_the_module():
         check("without the module: the queue on disk is not touched", fh.read() == text)
 
 
+WORKERS_BEFORE = set()              # the threads of the lives before: their workers sleep on, daemons all
+
+
 def main():
     first = Life(app_folder("first"))
     routes_and_access(first)
+    if not IN_SERVER:
+        before_the_queue_is_read(first)
+        settings_fields(first)
+        services(Life(app_folder("services")))
+    first.load()
     queueing(first)
     twitter_and_library(first)
     other_sites(first)
@@ -1195,10 +1342,15 @@ def main():
     while_running(first)
     safe_restart(first)
     drain_then_cancel(app_folder("cancel")).stop()
-    restart_cycle(app_folder("cycle")).stop()
+    cycle = restart_cycle(app_folder("cycle"))
+    if not IN_SERVER:
+        services_after_a_restart(cycle)
+    cycle.stop()
     drained_exit(app_folder("drained"))
     odd_state_files()
     if not IN_SERVER:
+        WORKERS_BEFORE.update(threading.enumerate())
+        queue_that_cannot_be_read()
         without_the_module()
     check("nothing tried to reach the network", not OUTSIDE, OUTSIDE)
 

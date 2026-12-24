@@ -1,4 +1,4 @@
-"""save_state in server.py: many saves at once all succeed, and an older list never replaces a
+"""save_state in modules/downloads: many saves at once all succeed, and an older list never replaces a
 newer one. The function is taken out of the source and run alone, in a temp folder.
 
   python state_save_check.py [<server.py>]
@@ -15,14 +15,17 @@ from collections import deque
 
 path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "server.py")
-source = open(path, encoding="utf-8").read()
-wanted = [n for n in ast.parse(source).body
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
+
+wanted = [n for n in module_part.with_module(path, "downloads").body
           if (isinstance(n, ast.FunctionDef) and n.name == "save_state")
           or (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in ("_state_file_lock", "_state_saves"))]
 tmp = tempfile.mkdtemp(prefix="state_save_check_")
 errors = []
 env = {"threading": threading, "json": json, "os": os, "deque": deque, "task_lock": threading.Lock(),
        "active_tasks": {"a": {"n": 0, "logs": deque(["x"])}}, "TASKS_STATE_FILE": os.path.join(tmp, "tasks.json"),
+       "_queue": {"loaded": True},           # the queue of the last run has been read
        "remember_tool_success": lambda: None, "cleanup_completed_tasks": lambda: None,
        "print": lambda *a, **k: errors.append(a)}
 exec(compile(ast.Module(wanted, []), path, "exec"), env)

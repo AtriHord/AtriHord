@@ -4,8 +4,9 @@
     python tests/ui/settings_preview_server.py [port]     # default 8793 -> http://127.0.0.1:8793/media.html#settings
 
 Serves web_files/. The settings, GPU and environment routes are the REAL ones, taken out of server.py and run
-on throw-away files; the modules with settings (upscale, stereo3d, review, watch) are loaded beside them, others by name in
-PREVIEW_MODULES="stereo3d" ("" = none). The rest of the API answers with small made-up data. The vision worker is a fake that keeps the
+on throw-away files; the modules with settings (downloads, upscale, stereo3d, review, watch) are loaded beside them, others by name in
+PREVIEW_MODULES="stereo3d" ("" = none). The Downloads destination (#downloads) is there with its module: the real routes on a
+made-up queue that nothing works off, so a link that is added only waits. The rest of the API answers with small made-up data. The vision worker is a fake that keeps the
 GPU setting with the real vision/gpus.py. What it shows is chosen with /__worker?cards=1|2|0 and
 /__worker?state=ok|down|old. Needs flask, numpy, pillow, psutil."""
 import ast
@@ -221,11 +222,14 @@ class Exports(dict):
 
 # The modules, for their sections and their settings; their cards are answered above and here (those routes came first),
 # and their threads are never started.
-WITH = tuple(os.environ.get("PREVIEW_MODULES", "upscale stereo3d review watch").split())
+WITH = tuple(os.environ.get("PREVIEW_MODULES", "downloads upscale stereo3d review watch").split())
 for url in ("/api/media/upscale/stats", "/api/media/upscale/config"):
     app.add_url_rule(url, url, lambda url=url: jsonify(CANNED[url]) if "upscale" in WITH else (jsonify({}), 404))
 for url in [u for u in CANNED if u.startswith("/api/watch/")]:
     app.add_url_rule(url, url, lambda url=url: jsonify(CANNED[url]) if "watch" in WITH else (jsonify({}), 404))
+if "downloads" not in WITH:
+    for key in ("pipelines", "task_statuses", "youtube_cookies"):
+        del CANNED["/api/settings/stats"][key]
 if "upscale" not in WITH:
     CANNED["/api/watch/meta/settings"]["upscale"] = None
 module_pages.temp_install(WITH, "settings_preview_modules_")
@@ -235,6 +239,22 @@ MODULES = module_host.Host(app, TMP, cache_s=0, settings=module_host.Settings(
 MODULES.exports = Exports()
 MODULES.load_all()
 ns["MODULES"] = MODULES
+if "downloads" in WITH:                      # its workers and its start hook never run: a queue to look at
+    import collections
+    dl = vars(sys.modules[module_host.package_name("downloads")])
+    dl["_queue"]["loaded"] = True
+    for n, (cat, url, status, progress) in enumerate((
+            ("youtube", "https://music.youtube.com/playlist?list=PLexample", "Running", "42%"),
+            ("youtube", "https://www.youtube.com/watch?v=aaaaaaaaaaa", "Queued", "Queued"),
+            ("twitter", "https://x.com/someone", "Queued", "Queued"),
+            ("pixiv", "https://www.pixiv.net/en/users/11", "Completed", "100% Finished"),
+            ("twitter", "https://x.com/other/status/1", "Failed", "Exited code 1"))):
+        dl["active_tasks"][f"task{n}"] = {
+            "id": f"task{n}", "url": url, "category": cat, "status": status, "progress": progress,
+            "logs": collections.deque(["[download] a line of the log"]), "created_at": NOW - 900 + n, "media_path": None,
+            "started_at": None if status == "Queued" else NOW - 600, "completed_at": NOW - 60 if status in ("Completed", "Failed") else None}
+        if status == "Queued":
+            dl["pipelines"][cat].put(f"task{n}")
 
 
 @app.route("/<path:path>", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])

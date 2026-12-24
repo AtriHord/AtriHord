@@ -57,7 +57,7 @@ server's process and is trusted like `server.py` itself, which is what the signa
 | `blueprint()` → Flask blueprint, attached after `register` returned and after it registered cleanly on a scratch app; the same name gives the same blueprint; rooted in the module's `server/` folder | the module's routes |
 | `need("require_admin")` | a name `server.py` exports to modules: the `exports` dict where `MODULES` is made. A feature that moves into a module adds the names it needs there; nothing else is reachable |
 | `provide(name, value)` / `get(name)` | the places where the core (or another module) calls into a feature: `MODULES.get("upscale.ready")` is `None` when the module is off and the caller skips the feature |
-| `on(event, fn)` | what the server announces with `MODULES.emit(event, ...)`, e.g. a finished download. Listeners run in the announcing thread; one that raises is logged and stops nothing. Emit points are added to `server.py` as features need them (`modules_emit`). There are `favorite.changed` (username, root id, path, on, favourited at), `settings.changed` ({key: value} of what was saved) and `gpu.changed` |
+| `on(event, fn)` | what the server announces with `MODULES.emit(event, ...)`, e.g. a finished download. Listeners run in the announcing thread; one that raises is logged and stops nothing. Emit points are added to `server.py` as features need them (`modules_emit`). There are `favorite.changed` (username, root id, path, on, favourited at), `download.finished` (the site, [{"root", "path"}, ...]: the new files, after the library has taken them in), `settings.changed` ({key: value} of what was saved) and `gpu.changed` |
 | `settings(section, fields, defaults, after, read, check)` | the module's fields on the settings page, in a section of its own or in one that exists; see below |
 | `on_start(fn)` | run by the real server only (`__main__`): start worker threads here |
 | `on_shutdown(fn)` | run by `handle_shutdown_signal` |
@@ -231,6 +231,7 @@ both.
 | S5 **built** | Smooth motion (interpolation): `modules/interp/` (`server/__init__.py`, `server/redo.py`, today's `interp_redo.py`; routes, share routes, settings, the redo after a cut; `interp.js`, `settings-interp.js`). First, on its own: `js/player-video.js` split out of `js/interp.js`: playing a video, the gear menu, "Stats for nerds" and the screen's rate belong to every video and stay in the core | first settings `check`; `_share_cached_source` stays in the core, the 3D module uses it too |
 | S6 **built** | Upscaling: `modules/upscale/` (routes, share routes, settings, the job loop and the cache; `upscale.js`, `settings-upscale.js`). It provides `upscale.artwork`, `upscale.busy` and `upscale.lacks` to the watch site's artwork job (in the core until S9) and says what stays on removal (`upscale.leaves`) | most entangled; first use of `worker` / `worker_extra` to refuse work the GPU worker cannot do |
 | S7 **built** | Auto-removal: `modules/review/` (`server/__init__.py`, `server/media_review.py`: the review queue, the automatic pass, the training queue, "Check my answers", the account profiles, the label export, the setting; `review.js`, `review.css`). `media.js` got a registry, `registerPageView`, for the views and destinations of modules | first module with views inside the media page; the rules themselves are unchanged |
+| Downloads **built** | `modules/downloads/` (`server/__init__.py`: the queue, the workers per site, the commands, rate limits, cookie files, the playlist sync of the music page; `server/tool_updater.py`; `server/youtube_music_hook.py` and `server/youtube_rate_limit_guard.py`, which yt-dlp runs; `downloads.js`, `downloads.css`, `music-sync.js`). What the library does with new files stays in the core: `library_intake()` in `server.py`, which then announces `download.finished`. It provides `downloads.queue`, `downloads.tasks`, `downloads.busy`, `downloads.items_last_minutes` and `downloads.stats` | the owner asked for it after the six; the defaults of its settings stay in the core, because the rate limit guard reads `config.json` itself |
 | S8 | Auto-removal: generalized rules and the rule designer | new work, own design, see below |
 | S9 **built** | The watch site: `modules/watch/` (routes, `watch_library.py`, `watch_metadata.py`, `watch_skip.py`; `watch.html` with its script and style; `settings-watch.js`). Core additions: `hosts` (a site's own host names, a setting, and the short path `/watch`), `<!--module:id-->` pieces and `data-site` links in core pages, several sign-in sites, a warning when an old page hides a module's | the first whole site as a module; the music site needs the same additions. `chromaprint.py` (split out of `song_merge.py`) stays in the core, both use it |
 
@@ -299,6 +300,19 @@ Every phase changes `server.py` and is a **gated deploy**. S1 needs `module_host
 `server.py` and `module_manager.py`: `server.py` imports it at start. Before the first module with server code is
 published, run `tools/publish_modules.py` once so that `modules/index2.json` exists.
 
+**Deploying the downloads.** The download queue is no longer part of `server.py`. On the host, before the safe restart that
+brings the new `server.py`: `venv/bin/python module_manager.py install downloads`. `server.py` and `web_files/` go together;
+the old `tool_updater.py`, `youtube_music_hook.py`, `youtube_rate_limit_guard.py`, `web_files/js/next-downloads.js` and
+`web_files/css/next-downloads.css` are no longer used afterwards. **Keep `youtube_music_hook.py` and
+`youtube_rate_limit_guard.py` on the host until the restart is through**: the old server starts them by their path after
+every item of a YouTube download, and a safe restart lets running downloads finish; without them the songs of a running
+playlist are not put in place. A `git pull` deletes them, so copy them aside before it and put them back after it, or pull
+while no YouTube download is running. Delete them after the restart. `tasks.json`, `pipeline_usage.json`,
+`tool_success.json`, `tool_updates.json`, `youtube_download_events.json`, the cookie files and the settings stay where they
+are; the queue goes on where it was. Without the install: `/` opens the Timeline, no Downloads page and no Sync on a
+playlist, `/api/download`, `/api/tasks`, `/api/pipes`, `/api/downloads/*` and `/api/music/sync` are a 404 (a POST a 405),
+the queue file is left alone until the module is back, and yt-dlp and gallery-dl are no longer updated.
+
 ## Auto-removal: the move (S7) and what is new (S8)
 
 The review queue with its ten suggestion rules (`modules/review/server/media_review.py`, WHAT_BELONGS_WHERE.md) and the
@@ -316,7 +330,7 @@ module unchanged (S7). S8 is what the owner asked for on top, still to be design
 
 1. **How server code reaches an install: from the signed online index, like the browser files** (or from the local
    checkout via `install.sh` / the CLI). The owner's reasoning: whoever holds the signing key and the repo can already
-   run anything on a server at its next `git pull`, and `tool_updater.py` already installs code from PyPI. What is
+   run anything on a server at its next `git pull`, and `tool_updater.py` (now in the downloads module) already installs code from PyPI. What is
    new, and accepted: an admin's browser session can now bring signed server code in (to run after a restart), and
    `atri_ed25519.py` plus the path checks in `module_manager.py` guard server code, not only browser files. Whoever
    points `MEDIA_MODULES_URL` / `MEDIA_MODULES_PUBKEY` elsewhere takes that source's risk knowingly.
@@ -344,6 +358,12 @@ Still open, with recommendations:
 - `python tests/server_checks/party_check.py <staged server.py>`: as before, now against the module: installed into
   temp folders, loaded by `module_host` with the server's names faked, the real `send_media_file`, security headers,
   CSRF guard and write counter from the staged file; plus what the guest pages and the three page slots need.
+- `python tests/server_checks/downloads_check.py <staged server.py>`: the whole life of a download on fake tools, with the
+  downloads in the module or, on an older `server.py`, in the server: routes and who may use them, commands, rate limits, a
+  shutdown in the middle and the queue after it, the settings, what other modules get, a queue file that cannot be read, a
+  server without the module. No network, no real tool. The checks that take single functions out of the source text
+  (`ytdlp_skips_check`, `task_retention_check`, `state_save_check`, `tool_health_check`, `dual_check`, `dedup_check` and
+  others) find the moved ones through `module_part.with_module()`.
 - `tests/server_checks/module_part.py` loads one module for a harness as the server would, with what `server.py` exports
   taken from the harness. `stereo3d_check.py` and `favorites3d_check.py` run the 3D module that way, `interp_server_check.py` the Smooth motion
   module; `settings_server_check`, `worker_status_check`, `gpu_setting_check` and `trim_redo_check` each also run without them.

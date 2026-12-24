@@ -1,10 +1,10 @@
-"""Harness: safe restart (graceful_restart.py and its wiring in server.py).
+"""Harness: safe restart (graceful_restart.py and its wiring in server.py and the modules).
 
     python tests/server_checks/restart_check.py <staged server.py>
 
 graceful_restart.py is imported from next to the staged server.py. The drain is
 run on fake probes with a fake exit, in a temp folder; worker_loop is loaded out
-of the staged server.py's AST and run on a fake queue to see that a pending
+of the AST of modules/downloads and run on a fake queue to see that a pending
 restart leaves a task Queued and that calling it off lets the task run. Nothing
 of the live server is touched.
 """
@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import traceback
+import types
 from collections import deque
 
 SERVER = sys.argv[1]
@@ -29,7 +30,7 @@ import graceful_restart as gr  # noqa: E402
 import module_part  # noqa: E402
 
 SRC = open(SERVER, encoding="utf-8").read()
-tree = ast.parse(SRC)
+tree = module_part.with_module(SERVER, "downloads")
 FAILS = []
 
 
@@ -154,14 +155,8 @@ with tempfile.TemporaryDirectory() as tmp:
 funcs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
 
 
-def calls_hold(fn):
-    return fn in funcs and any(isinstance(n, ast.Attribute) and n.attr == "hold_while_draining"
-                               for n in ast.walk(funcs[fn]))
-
-
-for fn in ("worker_loop", "worker_fallback"):
-    check(f"{fn} holds while draining", calls_hold(fn))
-for mid, fn in (("upscale", "_upscale_worker_loop"), ("stereo3d", "_stereo3d_loop")):
+for mid, fn in (("downloads", "worker_loop"), ("downloads", "worker_fallback"), ("downloads", "wait_for_rate_limit_reset"),
+                ("upscale", "_upscale_worker_loop"), ("stereo3d", "_stereo3d_loop")):
     with open(os.path.join(module_part.source(SERVER, mid), "server", "__init__.py"), encoding="utf-8") as fh:
         funcs_mod = {n.name: n for n in ast.parse(fh.read()).body if isinstance(n, ast.FunctionDef)}
     check(f"{fn} (modules/{mid}) holds while draining", "HOLD()" in ast.unparse(funcs_mod[fn])
@@ -176,7 +171,7 @@ check("exit goes through the SIGTERM handler", "os.kill(os.getpid(), signal.SIGT
 with tempfile.TemporaryDirectory() as tmp:
     c, exited, _ = make(tmp)
     ran = []
-    ns = {"time": time, "traceback": traceback, "threading": threading, "RESTART": c,
+    ns = {"time": time, "traceback": traceback, "threading": threading, "HOLD": c.hold_while_draining,
           "task_lock": threading.RLock(), "active_tasks": {}, "pipelines": {"youtube": queue.Queue()},
           "CONFIG": {"pipeline_wait_seconds": {}}, "save_state": lambda: None,
           "mark_task_started": lambda t: t.update(started_at=time.time()),
@@ -227,7 +222,7 @@ def assigned(name):
 
 
 needed = ("rate_limit_reset_time", "_restart_waits_out_rate_limit", "stop_rate_limited_downloads",
-          "handle_shutdown_signal", "load_state", "wait_for_rate_limit_reset")
+          "handle_shutdown_signal", "downloads_shutdown", "load_state", "wait_for_rate_limit_reset")
 missing = [f for f in needed if f not in funcs]
 check("rate-limit carry-over functions exist", not missing, missing)
 if not missing:
@@ -236,7 +231,10 @@ if not missing:
         ns = {"time": time, "re": re, "os": os, "sys": sys, "json": json, "signal": signal, "threading": threading,
               "deque": deque, "task_lock": threading.RLock(), "active_tasks": {}, "running_processes": {},
               "SHUTTING_DOWN": threading.Event(), "MAX_LOG_LINES": 100, "pipelines": {"twitter": queue.Queue()},
-              "TASKS_STATE_FILE": os.path.join(tmp, "tasks.json"), "RESTART": make(tmp)[0]}
+              "TASKS_STATE_FILE": os.path.join(tmp, "tasks.json"), "HOLD": make(tmp)[0].hold_while_draining,
+              "_queue": {"loaded": True}}
+        # the server's handler asks the modules; of those there is this one here
+        ns["MODULES"] = types.SimpleNamespace(shutdown=lambda: ns["downloads_shutdown"]())
         ns["save_state"] = lambda: saved.append({k: dict(v, logs=list(v["logs"])) for k, v in ns["active_tasks"].items()})
         body = [assigned(n) for n in ("RATE_LIMIT_WAIT_RE", "RATE_LIMIT_UNTIL_RE", "GALLERY_CURSOR_RE")]
         exec(compile(ast.Module(body=body + [funcs[f] for f in needed], type_ignores=[]), SERVER, "exec"), ns)
@@ -303,8 +301,9 @@ if not missing:
         t["status"] = "Terminated"
         waiting.join(3)
         check("Terminate ends the wait", not waiting.is_alive())
-    check("the position is passed to the next gallery-dl run", 'pop("resume_cursor"' in SRC
-          and 'cmd[:at] + ["-o", cursor] + cmd[at:]' in SRC)
+    download = ast.unparse(funcs["execute_download_task"])
+    check("the position is passed to the next gallery-dl run", "pop('resume_cursor'" in download
+          and "cmd[:at] + ['-o', cursor] + cmd[at:]" in download)
 
 print("ALL PASS" if not FAILS else f"{len(FAILS)} FAILED")
 sys.exit(1 if FAILS else 0)

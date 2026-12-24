@@ -635,6 +635,8 @@ async function renderDownloads(view) {
   view.append(cookieBox, box);
   try {
     const st = await api('GET', '/api/settings/stats');
+    // No sites in the answer: this server has no downloads module, so there is no queue and no cookie file to show.
+    if (!st.pipelines) { cookieBox.remove(); box.remove(); return; }
     cookieBox.replaceChildren(...youtubeCookieCard(st.youtube_cookies || {}));
     const statuses = Object.entries(st.task_statuses || {})
       .map(([status, n]) => `${fmtNumber(n)} ${status.toLowerCase()}`).join(', ') || 'none';

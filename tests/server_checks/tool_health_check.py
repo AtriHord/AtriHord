@@ -10,11 +10,14 @@ import sys
 
 BASE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SERVER = sys.argv[1] if len(sys.argv) > 1 else os.path.join(BASE, "server.py")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
+
 WANT = {"TOOL_FAIL_STREAK", "TOOL_BROKEN_RE", "TOOL_ERROR_LINE_RE", "TOOL_NO_CONTENT_RE",
         "tool_for_category", "newest_tool_successes",
         "_task_error_text", "tool_health", "get_completion_time"}
 body = []
-for node in ast.parse(open(SERVER, encoding="utf-8").read()).body:
+for node in module_part.with_module(SERVER, "downloads").body:
     names = ([node.name] if isinstance(node, ast.FunctionDef)
              else [t.id for t in getattr(node, "targets", []) if isinstance(t, ast.Name)])
     if WANT & set(names):

@@ -6,13 +6,53 @@
  * POST /api/pipe/<site>/purge, GET /api/system-stats, GET /api/media/indexing, GET /api/downloads/cookies.
  *
  * Rows are keyed by task id and updated in place, so a text selection or a scroll position survives the
- * once-a-second refresh; nothing the downloader says goes through innerHTML. Classic script; the shell
- * (next-shell.js) calls NextDownloads.open() when the destination opens. */
+ * once-a-second refresh; nothing the downloader says goes through innerHTML. Classic script, loaded after media.js
+ * and before next-shell.js (module.json "pages"): registerPageView makes it the destination #downloads, and the
+ * shell calls its open() each time that comes on screen. */
 
 (function () {
   const $ = (id) => document.getElementById(id);
+
+  // Its page and its row in the sidebar (media.html has neither: without this module there is no such destination).
+  $("nxSettings").insertAdjacentHTML("beforebegin", `<section class="nx-dl" id="nxDownloads" aria-labelledby="nxDlTitle" hidden>
+  <div class="nx-dl-head"><h2 id="nxDlTitle">Downloads</h2><span class="nx-dl-sum" id="nxDlSum"></span></div>
+  <div class="nx-dl-cookie" id="nxDlCookie" role="status" hidden></div>
+  <div class="nx-dl-cookie nx-dl-toolfail" id="nxDlToolFail" role="alert" hidden></div>
+  <form class="nx-dl-add" id="nxDlForm">
+    <textarea id="nxDlUrl" rows="1" spellcheck="false" autocomplete="off" aria-label="Links to download"
+              placeholder="Paste a link to download - several at once, one per line"></textarea>
+    <span class="nx-dl-chip" id="nxDlSite" hidden></span>
+    <button type="submit" class="btn" id="nxDlGo">Download</button>
+  </form>
+  <div class="nx-dl-formnote" id="nxDlFormNote" role="alert" hidden></div>
+  <div class="nx-dl-hint">YouTube, Twitter / X, Pixiv, Civitai, Patreon, Bluesky, DeviantArt, Discord, Instagram, Danbooru, Bilibili</div>
+  <div class="nx-dl-tabs" role="tablist" aria-label="Downloads">
+    <button type="button" role="tab" data-dltab="active">Active <span class="nx-dl-count"></span></button>
+    <button type="button" role="tab" data-dltab="done">Finished <span class="nx-dl-count"></span></button>
+    <button type="button" role="tab" data-dltab="failed">Failed <span class="nx-dl-count"></span></button>
+    <button type="button" role="tab" data-dltab="sites">Sites</button>
+    <button type="button" role="tab" data-dltab="system">System</button>
+  </div>
+  <div id="nxDlList"></div>
+  <div id="nxDlSites" hidden></div>
+  <div id="nxDlSystem" hidden>
+    <div class="nx-dl-stats" id="nxDlStats"></div>
+    <h3 class="nx-dl-sub">Library indexing</h3>
+    <div id="nxDlIndex"></div>
+    <h3 class="nx-dl-sub">Workers</h3>
+    <div id="nxDlWorkers"></div>
+  </div>
+  <aside class="nx-dl-drawer" id="nxDlDrawer" hidden aria-label="Task log">
+    <div class="nx-dl-drawer-head"><h3 id="nxDlDrawerTitle">Task</h3>
+      <button type="button" class="nx-dl-btn" id="nxDlDrawerClose">Close</button></div>
+    <div class="nx-dl-drawer-url" id="nxDlDrawerUrl"></div>
+    <pre class="nx-dl-log" id="nxDlLog"></pre>
+  </aside>
+</section>
+`);
+  $("navImageSearch").insertAdjacentHTML("afterend", `
+        <button type="button" class="nx-row" id="navDownloads" data-nav="downloads" data-admin-only title="Add links, watch and steer the download queue"><svg class="nx-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14"/></svg><span class="nx-label">Downloads</span></button>`);
   const root = $("nxDownloads");
-  if (!root) return;
 
   const SITES = [
     ["youtube.com", "YouTube"], ["youtu.be", "YouTube"], ["instagram.com", "Instagram"], ["instagr.am", "Instagram"],
@@ -469,8 +509,7 @@
   }
 
   // ---------------------------------------------------------------- downloaders: gallery-dl / yt-dlp auto-update
-  // GET /api/downloads/tool-updates, POST .../check (tool_updater.py). The section is made here, under Workers,
-  // so media.html needs no change.
+  // GET /api/downloads/tool-updates, POST .../check (server/tool_updater.py). The section is made here, under Workers.
 
   function toolsBox() {
     let box = $("nxDlTools");
@@ -667,10 +706,11 @@
   }
   setInterval(() => refresh(false), 1500);
 
-  window.NextDownloads = {
+  registerPageView("downloads", {
+    admin: true,
     open() {
       // The shell sets body[data-dest] right after calling this; refresh() wants it.
       setTimeout(() => { setTab(S.tab); checkCookies(); }, 0);
     },
-  };
+  });
 })();

@@ -6,7 +6,7 @@ everything at once. Before this, extraction ran after proc.wait() - i.e. after
 the WHOLE playlist - which also meant a run that was cancelled or died partway
 left every video unconverted.
 
-Where the song goes is what the end-of-run path (server.py
+Where the song goes is what the end-of-run path (__init__.py
 _music_extraction_cmd) does: stored once under youtube_music/<Artist>/, and
 hard-linked into the playlist's folder. The playlist folder is the download
 folder with youtube/ swapped for youtube_music/ (<Owner>/<Playlist>/) -
@@ -18,7 +18,7 @@ song store, and nothing had run through it since.
 Usage (from --exec, all fields quoted by yt-dlp's %(...)q):
   youtube_music_hook.py <filepath> <id> <title> <uploader> [thumbnail] [--keep-video]
 
---keep-video: a "yt-dual/" download (server.py) - the extractor keeps the
+--keep-video: a "yt-dual/" download (__init__.py) - the extractor keeps the
 video in music_videos/ instead of deleting it.
 """
 import os
@@ -26,7 +26,8 @@ import re
 import subprocess
 import sys
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+# AtriHord's folder: execute_download_task sets it for the yt-dlp that runs this.
+BASE_DIR = os.environ["ATRIHORD_DIR"]
 EXTRACTOR = os.path.join(BASE_DIR, "youtube_music_extractor.py")
 
 SEP = os.sep
@@ -44,7 +45,7 @@ def music_dir_for(video_path):
 
 
 def clean_artist_name(name):
-    """server.py's rule: "<Artist> - Topic" is YouTube Music's channel for an
+    """__init__.py's rule: "<Artist> - Topic" is YouTube Music's channel for an
     artist, not the artist's name."""
     name = name or "Unknown Artist"
     return re.sub(r"\s*-\s*Topic$", "", name, flags=re.IGNORECASE).strip() or name
@@ -52,7 +53,7 @@ def clean_artist_name(name):
 
 def artist_dir_for(video_path, artist):
     """youtube_music/<Artist>/ beside this video's youtube/ tree - where the
-    song itself is stored (server.py: sanitize_folder_name of the artist)."""
+    song itself is stored (sanitize_folder_name of the artist)."""
     parent = os.path.dirname(os.path.abspath(video_path))
     downloads = parent[:parent.rfind(MARKER)]
     folder = re.sub(r'[\\/*?:"<>|]', "", artist).strip()

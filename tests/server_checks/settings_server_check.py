@@ -67,12 +67,11 @@ def load(name):
 ns["CONFIG_FILE"] = os.path.join(tmp, "config.json")
 ns["USERS_FILE"] = os.path.join(tmp, "users.json")
 ns["INDEXER_CONFIG_FILE"] = os.path.join(tmp, "indexer_config.json")
-ns["USAGE_FILE"] = os.path.join(tmp, "pipeline_usage.json")
 ns["DOWNLOAD_VOLUME_FILE"] = os.path.join(tmp, "download_volume.json")
 ns["get_authenticated_user"] = lambda: {"username": "alice", "role": "admin"}
 ns["_gpu_changed"] = lambda: None                  # a new token asks the worker again; there is none here
 ns["GPU"] = type("NoWorker", (), {"sync": staticmethod(lambda: None)})()
-for name in ("_read_roots_unlocked", "_read_users_unlocked", "_read_usage_unlocked", "app", "get_settings", "put_settings", "settings_users",
+for name in ("_read_roots_unlocked", "_read_users_unlocked", "app", "get_settings", "put_settings", "settings_users",
              "migrate_user_tokens", "user_api_tokens", "public_token_info", "API_TOKEN_SCOPES",
              "API_TOKEN_LABEL_MAX", "settings_user_tokens", "settings_user_token_revoke", "settings_stats", "settings_dimensions_run"):
     load(name)
@@ -139,8 +138,22 @@ check("... and it is refused", status == 400 and "auto_trash_reasons" in out["er
 status, out = call("put_settings", "/api/settings", "PUT", {"values": {"trash_purge_days": 13}})
 check("... saving others keeps what was set for it", status == 200
       and json.load(open(os.path.join(tmp, "config.json"), encoding="utf-8"))["auto_trash_reasons"] == ["photo on pixiv"], out)
+ns["CONFIG"]["youtube_playlist_sleep"]["threshold_count"] = 17
+status, data = call("get_settings", "/api/settings")
+section = next(s for s in data["schema"] if s["id"] == "downloads")
+check("without the downloads module: its section has only what the library does with new files",
+      [f["key"] for f in section["fields"]] == ["twitter_stitch.enabled", "image_dedup.enabled", "song_merge.enabled"]
+      and not [k for k in data["values"] if k.startswith(("youtube_playlist_sleep", "pipeline_wait", "max_displayed"))], section)
+status, out = call("put_settings", "/api/settings", "PUT", {"values": {"youtube_playlist_sleep.min_seconds": 3}})
+check("... and its settings are refused", status == 400 and "youtube_playlist_sleep.min_seconds" in out["errors"], out)
+status, out = call("put_settings", "/api/settings", "PUT", {"values": {"trash_purge_days": 13}})
+check("... saving others keeps what was set for it", status == 200
+      and json.load(open(os.path.join(tmp, "config.json"), encoding="utf-8"))["youtube_playlist_sleep"]["threshold_count"] == 17, out)
+status, data = call("settings_stats", "/api/settings/stats")
+check("... and the stats have no queue, but the rest", status == 200 and sorted(data) == [
+    "dimensions", "server_time", "volume_1h_bytes", "volume_24h_bytes"], data)
 parts = {}
-for module in ("interp", "upscale", "stereo3d", "review"):
+for module in ("downloads", "interp", "upscale", "stereo3d", "review"):
     parts[module] = module_part.load(
         SERVER, module, server_name, base_dir=tmp, app=app, config=ns["CONFIG"], schema=ns["SETTINGS_SCHEMA"],
         defaults=ns["DEFAULT_CONFIG"], readers=ns["SETTINGS_READERS"], checks=ns["SETTINGS_CHECKS"])
@@ -241,9 +254,11 @@ check("DELETE token revokes it", status == 200 and not users[1]["api_tokens"])
 status, _ = call("settings_user_tokens", "/api/settings/users/nobody/tokens", "POST", {"label": "x"}, args=("nobody",))
 check("unknown user is 404", status == 404)
 
+ns["MODULES"] = parts["downloads"].host
 status, data = call("settings_stats", "/api/settings/stats")
 check("GET stats", status == 200 and "pipelines" in data and "volume_24h_bytes" in data and "dimensions" in data
-      and "signed_in" in (data.get("youtube_cookies") or {}),
+      and "signed_in" in (data.get("youtube_cookies") or {}) and data["task_statuses"] == {}
+      and data["pipelines"]["youtube"] == {"queued": 0, "rate_mbps": 0.0, "session_total_mb": 0.0, "weekly_usage": 0},
       data if status != 200 else sorted(data))
 
 shutil.rmtree(tmp, ignore_errors=True)

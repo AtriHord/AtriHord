@@ -24,6 +24,8 @@ SERVER = os.path.abspath(sys.argv[1])
 STAGE = os.path.dirname(SERVER)
 sys.path.insert(0, BASE)
 sys.path.insert(0, STAGE)
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 tmp = tempfile.mkdtemp(prefix="song_covers_check_")
 atexit.register(shutil.rmtree, tmp, True)
 import song_covers as sc  # noqa: E402
@@ -333,7 +335,7 @@ def load(name):
 
 
 check("the server imports song_covers from its own directory", ns.get("song_covers") is sc)
-for name in ("app", "DEFAULT_CONFIG", "DEFAULT_ROOT_ID", "task_lock", "active_tasks", "is_admin", "require_admin",
+for name in ("app", "DEFAULT_CONFIG", "DEFAULT_ROOT_ID", "is_admin", "require_admin",
              "song_covers_settings", "downloads_busy"):
     load(name)
 check("the defaults carry the job, running over the black covers and the intro channels",
@@ -350,14 +352,17 @@ ns["CONFIG"] = {"song_covers": {"enabled": True, "songs_per_hour": 4}}
 check("the settings are the defaults with the user's own on top",
       resolve(lambda: ns["song_covers_settings"]()) == dict(sc.DEFAULTS, enabled=True, songs_per_hour=4))
 
-ns["active_tasks"].clear()
-check("with nothing downloading the job may run", resolve(lambda: ns["downloads_busy"]()) is False)
-ns["active_tasks"]["t1"] = {"status": "Done"}
-ns["active_tasks"]["t2"] = {"status": "Queued"}
+check("without the downloads module the job may run", resolve(lambda: ns["downloads_busy"]()) is False)
+part = module_part.load_beside(SERVER, "downloads", ns, load, srv_tmp)
+ns["MODULES"] = part.host
+tasks = part.names["active_tasks"]
+check("with nothing downloading the job may run", ns["downloads_busy"]() is False)
+tasks["t1"] = {"status": "Done"}
+tasks["t2"] = {"status": "Queued"}
 check("a queued download holds it back", ns["downloads_busy"]() is True)
-ns["active_tasks"]["t2"] = {"status": "Running"}
+tasks["t2"] = {"status": "Running"}
 check("a running one too", ns["downloads_busy"]() is True)
-ns["active_tasks"].clear()
+tasks.clear()
 
 # The cached cover of a song whose picture was replaced: gone, both under the
 # key it had before the write and under the one it has now.

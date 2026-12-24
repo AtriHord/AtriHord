@@ -23,8 +23,12 @@ def check(label, cond, detail=""):
     print(("PASS " if cond else "FAIL ") + label + (f"  ({detail})" if detail and not cond else ""), flush=True)
 
 
-src = open(SERVER, encoding="utf-8").read()
-tree = ast.parse(src)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
+
+tree = module_part.with_module(SERVER, "downloads")
+with open(os.path.join(module_part.source(SERVER, "downloads"), "server", "__init__.py"), encoding="utf-8") as fh:
+    src = fh.read()                     # execute_download_task is in here
 funcs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
 ns = {"re": re, "download_category_of": lambda root, rel: rel.split("/")[0],
       "pixiv_image_id_for": lambda name: None}

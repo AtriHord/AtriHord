@@ -942,7 +942,9 @@ def decide_checks(w):
     w.pairs = []
 
     # A download runs: the decision is kept, the round waits.
-    w.ns["active_tasks"]["t"] = {"status": "Running"}
+    w.ns["active_tasks"]["t"] = {"status": "Running"}           # a server.py with the downloads in it
+    feature = w.ns.get("module_feature")                        # one that asks modules/downloads
+    w.ns["module_feature"] = lambda name: (lambda: True) if name == "downloads.busy" else feature(name)
     rounds = len(w.merges)
     status, out = w.call("POST", decide, {"id": rows["First & Fifth"], "action": "merge", "title": "First Fifth",
                                           "artist": "Anna & Cleo", "cover": "drop"})
@@ -953,6 +955,7 @@ def decide_checks(w):
           plan == {"entries": [{"keep": ["downloads", FIRST], "drops": [["downloads", FIFTH]], "title": "First Fifth",
                                 "artist": "Anna & Cleo", "cover": ["downloads", FIFTH], "video_id": VID_FIRST}]}, plan)
     w.ns["active_tasks"].clear()
+    w.ns["module_feature"] = feature
     status, _ = w.call("POST", decide, {"id": rows["First & Fifth"], "action": "merge"})
     check("... and it cannot be decided a second time", status == 404
           and len(w.state_file("song_merge_plan.json")["entries"]) == 1, status)

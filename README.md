@@ -14,7 +14,7 @@ see [`vr-bindings/README.md`](vr-bindings/README.md).
 ## What you need
 
 * Linux (Debian/Ubuntu tested; WSL2 works), Python 3.10+, `ffmpeg`, `git`.
-* For YouTube: [deno](https://deno.com) on `PATH` (yt-dlp's challenge solver).
+* For YouTube downloads (the optional module "Downloads"): [deno](https://deno.com) on `PATH` (yt-dlp's challenge solver).
 * A reverse proxy for sign-in when anyone but you can reach it (below), or `MEDIA_SINGLE_USER` for a private trial.
 * Optional: a machine with an NVIDIA GPU for the vision worker.
 
