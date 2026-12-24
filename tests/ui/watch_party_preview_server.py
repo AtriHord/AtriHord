@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""watch.html with watch together, locally: the real web_files/, the real WATCH TOGETHER section of
-server.py and the real watch_library.py over a small fixture library of generated clips. Needs Flask,
+"""watch.html with watch together, locally: the real web_files/, the real party module (modules/party)
+the real VR viewer (modules/vr) and the real watch_library.py over a small fixture library of generated clips. Needs Flask,
 ffmpeg and ffprobe (without a local Flask the pure-Python one in the repo's venv/ is used).
 
     python tests/ui/watch_party_preview_server.py [port] [state dir]     # default 8895, a temp dir
@@ -17,10 +17,6 @@ import os
 import subprocess
 import sys
 import tempfile
-import threading
-import time
-from functools import wraps
-from urllib.parse import quote
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 sys.path.insert(0, ROOT)
@@ -30,6 +26,8 @@ except ImportError:
     sys.path.extend(glob.glob(os.path.join(ROOT, "venv", "lib", "python*", "site-packages")))
 from flask import Flask, Response, jsonify, redirect, request, send_file, send_from_directory  # noqa: E402
 
+import module_pages  # noqa: E402
+import party_module  # noqa: E402
 import watch_library as wl  # noqa: E402
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8895
@@ -82,26 +80,25 @@ class Restart:
 app = Flask("watch_party_preview", static_folder=None)
 SERVER = os.path.join(ROOT, "server.py")
 SRC = open(SERVER, encoding="utf-8").read()
-ns = {"__name__": "party_section", "app": app, "os": os, "json": json, "time": time, "threading": threading,
-      "wraps": wraps, "Response": Response, "jsonify": jsonify, "request": request, "redirect": redirect,
-      "send_file": send_file, "send_from_directory": send_from_directory, "BASE_DIR": STATE,
-      "DEFAULT_ROOT_ID": ROOT_ID, "PUBLIC_URL": "", "RESTART": Restart(),
+# What the module uses of server.py (its NAMES); the helpers taken out of server.py below run in this dict too.
+exports = {"__name__": "server_helpers", "app": app, "os": os, "jsonify": jsonify, "request": request,
+      "send_file": send_file, "send_from_directory": send_from_directory,
+      "DEFAULT_ROOT_ID": ROOT_ID, "PUBLIC_URL": "",
       "external_base_url": lambda: f"{request.scheme}://{request.host}",
       "get_authenticated_user": get_authenticated_user,
       "root_visible_to": lambda user, root_id: root_id == ROOT_ID, "resolve_media_path": resolve_media_path,
       "classify_media_path": lambda p: "video" if p.endswith(".webm") else "other",
       "probe_media_details": probe_media_details, "_is_hidden_or_partial": lambda n: n.startswith("."),
       "playable_media_path": lambda p: (p, None),
-      # The signed-out party page's parts of the section; this preview is about the watch page.
-      "WEB_FILES_DIR": os.path.join(ROOT, "web_files"), "quote": quote, "turn_of": lambda root_id, rel: (0, None),
+      # The signed-out party page's parts of the module; this preview is about the watch page.
+      "turn_of": lambda root_id, rel: (0, None),
       "login_redirect_for": lambda url: ("sign in", 401), "get_file_thumbnail": lambda *a: None,
       "_music_cover_response": lambda *a: ("404", 404), "_tracks_list_response": lambda *a: ("404", 404),
       "_tracks_sub_response": lambda *a: ("404", 404), "_tracks_audio_response": lambda *a: ("404", 404)}
 wanted = {"send_media_file", "reject_cross_site_writes", "add_security_headers"}
 exec(compile(ast.Module(body=[n for n in ast.parse(SRC).body if isinstance(n, ast.FunctionDef) and n.name in wanted],
-                        type_ignores=[]), SERVER, "exec"), ns)
-start, end = SRC.index("# ===== WATCH TOGETHER:"), SRC.index("# ===== end of watch together")
-exec(compile("\n" * SRC[:start].count("\n") + SRC[start:end], SERVER, "exec"), ns)
+                        type_ignores=[]), SERVER, "exec"), exports)
+host, _ = party_module.load(app, STATE, exports, restart=Restart(), also=("vr",))
 
 
 @app.route("/api/watch/library")
@@ -141,14 +138,44 @@ def other_api(rest):
     return jsonify({"error": "Not in the preview"}), 404
 
 
-@app.route("/")
-@app.route("/<path:name>")
-def web(name="watch.html"):
-    resp = send_from_directory(os.path.join(ROOT, "web_files"), name)
+@app.route("/js/modules/party/<name>")
+def party_files(name):
+    path = party_module.installed_file(name)
+    if not path:
+        return "404 Not Found", 404
+    resp = send_from_directory(os.path.dirname(path), name)
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
 
-ns["party_start"]()
+@app.route("/js/modules/vr/<path:name>")
+def vr_files(name):
+    path = party_module.module_file("vr", name)
+    if not path:
+        return "404 Not Found", 404
+    resp = send_file(path, mimetype=module_pages.content_type(path))
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.route("/vr.html")
+def vr_page():
+    resp = send_file(host.root_pages()["vr.html"], mimetype="text/html")
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.route("/")
+@app.route("/<path:name>")
+def web(name="watch.html"):
+    resp = send_from_directory(os.path.join(ROOT, "web_files"), name)
+    if name.endswith(".html"):
+        resp.close()                                    # found; sent with its module slots filled
+        resp = Response(party_module.page_html(host, os.path.join(ROOT, "web_files", name)), mimetype="text/html")
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+host.start()
 print(f"watch party preview on http://localhost:{PORT}/watch.html", flush=True)
 app.run(host="127.0.0.1", port=PORT, threaded=True)

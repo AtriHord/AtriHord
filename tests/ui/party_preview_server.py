@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Local server for the watch-together harness (tests/ui/party_harness.html) - the real WATCH TOGETHER
-section of server.py on a Flask app of its own, with a fixture folder as the library. Needs Flask,
+"""Local server for the watch-together harness (tests/ui/party_harness.html) - the real party module
+(modules/party) on a Flask app of its own, with a fixture folder as the library. Needs Flask,
 ffmpeg and ffprobe.
 
     python tests/ui/party_preview_server.py [port] [state dir]     # default 8795, a temp dir
@@ -18,15 +18,12 @@ import os
 import subprocess
 import sys
 import tempfile
-import threading
-import time
-from functools import wraps
-from urllib.parse import quote
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 sys.path.insert(0, ROOT)
 from flask import Flask, Response, jsonify, redirect, request, send_file, send_from_directory  # noqa: E402
 import media_tracks  # noqa: E402
+import party_module  # noqa: E402
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8795
 STATE = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else tempfile.mkdtemp(prefix="party_preview_")
@@ -79,19 +76,18 @@ class Restart:
 app = Flask("party_preview")
 SERVER = os.path.join(ROOT, "server.py")
 SRC = open(SERVER, encoding="utf-8").read()
-ns = {"__name__": "party_section", "app": app, "os": os, "json": json, "time": time, "threading": threading,
-      "wraps": wraps, "Response": Response, "jsonify": jsonify, "request": request, "redirect": redirect,
-      "send_file": send_file, "send_from_directory": send_from_directory, "BASE_DIR": STATE,
-      "DEFAULT_ROOT_ID": "downloads", "PUBLIC_URL": "", "RESTART": Restart(),
+# What the module uses of server.py (its NAMES); the helpers taken out of server.py below run in this dict too.
+exports = {"__name__": "server_helpers", "app": app, "os": os, "Response": Response, "jsonify": jsonify,
+      "request": request, "send_file": send_file, "send_from_directory": send_from_directory,
+      "DEFAULT_ROOT_ID": "downloads", "PUBLIC_URL": "",
       "external_base_url": lambda: f"{request.scheme}://{request.host}",
       "get_authenticated_user": get_authenticated_user,
       "root_visible_to": lambda user, root_id: root_id == "downloads", "resolve_media_path": resolve_media_path,
       "classify_media_path": lambda p: ("video" if p.endswith((".webm", ".mkv"))
                                         else "audio" if p.endswith(".mp3") else "other"),
-      "turn_of": lambda root, rel: (0, 0, None), "quote": quote, "media_tracks": media_tracks,
+      "turn_of": lambda root, rel: (0, 0, None), "media_tracks": media_tracks,
       "_tracks_probe": media_tracks.ProbeCache(),
       "_tracks_extractor": media_tracks.Extractor(os.path.join(STATE, "tracks_cache")),
-      "WEB_FILES_DIR": os.path.join(ROOT, "web_files"),
       "login_redirect_for": lambda url: ("sign-in would happen here, then back to " + url, 401),
       "_music_cover_response": lambda root, rel, size: ("no cover", 404),
       "get_file_thumbnail": lambda p, turn=0: None,
@@ -100,15 +96,34 @@ ns = {"__name__": "party_section", "app": app, "os": os, "json": json, "time": t
 wanted = {"send_media_file", "reject_cross_site_writes", "add_security_headers", "_tracks_of",
           "_tracks_list_response", "_tracks_sub_response", "_tracks_audio_response"}
 exec(compile(ast.Module(body=[n for n in ast.parse(SRC).body if isinstance(n, ast.FunctionDef) and n.name in wanted],
-                        type_ignores=[]), SERVER, "exec"), ns)
-start, end = SRC.index("# ===== WATCH TOGETHER:"), SRC.index("# ===== end of watch together")
-exec(compile("\n" * SRC[:start].count("\n") + SRC[start:end], SERVER, "exec"), ns)
+                        type_ignores=[]), SERVER, "exec"), exports)
+host, _ = party_module.load(app, STATE, exports, restart=Restart())
+
+
+@app.route("/js/modules/party/<name>")
+def party_files(name):
+    path = party_module.installed_file(name)
+    if not path:
+        return "404 Not Found", 404
+    resp = send_from_directory(os.path.dirname(path), name)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.route("/api/public/assets/js/modules/party/<name>")
+def public_party_files(name):
+    if "js/modules/party/" + name not in host.public_files():
+        return "404 Not Found", 404
+    return party_files(name)
 
 
 @app.route("/api/public/assets/<path:name>")
 @app.route("/web_files/<path:name>")
 def web_files(name):
     resp = send_from_directory(os.path.join(ROOT, "web_files"), name)
+    if name.endswith(".html"):
+        resp.close()                                    # found; sent with its module slots filled
+        resp = Response(party_module.page_html(host, os.path.join(ROOT, "web_files", name)), mimetype="text/html")
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
@@ -120,5 +135,5 @@ def harness(name):
     return resp
 
 
-ns["party_start"]()
+host.start()
 app.run(host="127.0.0.1", port=PORT, threaded=True)

@@ -10,7 +10,7 @@
  *   - the hover test is analytic (ray against the cylinder, then layout.hitTile) - no Raycaster, no allocation
  *   - nothing here allocates per frame in its hot path (preallocated vectors, arrays reused)
  * The wall is a child of the app's rig, centred on the origin (the head position at the last recenter). */
-import * as THREE from "../vendor/three.module.min.js";
+import * as THREE from "./vendor/three.module.min.js";
 import {
   WALL, layoutRows, visibleRows, tilePlacement, hitTile, rayCylinder, maxOffset, offsetForTile, firstVisibleTile,
   bandDeg, rowElevation, tileAspect,

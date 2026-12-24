@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Write and sign modules/index.json, the list the Settings page installs modules from (MODULE_SYSTEM_PLAN.md).
+"""Write and sign the lists the Settings page installs modules from (MODULE_SYSTEM_PLAN.md): modules/index2.json
+with every module, and modules/index.json without the modules that carry server code or other files than .js,
+for installs from before server modules (SERVER_MODULES_PLAN.md).
 
     python3 tools/publish_modules.py --key <secret key file>     # after changing a module (raise its version first)
     python3 tools/publish_modules.py --genkey <secret key file>  # once: a new signing key; prints the public key
@@ -39,7 +41,9 @@ def build_index():
         for rel in m["files"]:
             with open(os.path.join(folder, *rel.split("/")), "rb") as f:
                 data = f.read()
-            if b"\r\n" in data:  # .gitattributes stores LF, so the pushed file would not match this hash
+            # .gitattributes stores text as LF, so a pushed text file would not match this hash. A picture is
+            # stored as it is, and the bytes 0D 0A in one mean nothing.
+            if b"\r\n" in data and not rel.endswith(BINARY):
                 raise SystemExit("%s/%s has CRLF line ends; convert it to LF first" % (mid, rel))
             hashes[rel] = hashlib.sha256(data).hexdigest()
             sizes[rel] = len(data)
@@ -54,10 +58,13 @@ def build_index():
         mods[mid] = entry
         print("%-14s %s  %d files, %d KB" % (mid, m["version"], len(m["files"]), sum(sizes.values()) // 1024))
     return {
-        "format": 1,
+        "format": 2,
         "generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "modules": mods,
     }
+
+
+BINARY = (".webp",)        # the module file types that are not text (module_manager.BROWSER_TYPES)
 
 
 def main():
@@ -79,14 +86,19 @@ def main():
     pub = atri_ed25519.public_key(seed).hex()
     if pub != mm.PUBKEY_HEX:
         print("warning: this key's public half (%s) is not module_manager.PUBKEY_HEX; installs will refuse it" % pub)
-    raw = (json.dumps(build_index(), indent=1, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
-    sig = base64.b64encode(atri_ed25519.sign(seed, raw)).decode("ascii")
-    mm.check_index(raw, sig, pub)          # what an install will do with it
-    with open(os.path.join(mm.SOURCE_DIR, "index.json"), "wb") as f:
-        f.write(raw)
-    with open(os.path.join(mm.SOURCE_DIR, "index.json.sig"), "w", encoding="ascii", newline="\n") as f:
-        f.write(sig + "\n")
-    print("wrote modules/index.json and modules/index.json.sig")
+    full = build_index()
+    # Two lists (module_manager.py): index2.json has every module; index.json leaves out the ones with server code
+    # or other files than .js, because an install from before server modules refuses a whole index that names one.
+    legacy = dict(full, format=1, modules={k: v for k, v in full["modules"].items() if mm.legacy_ok(v)})
+    for name, index in ((mm.INDEX_NAME, full), (mm.LEGACY_INDEX_NAME, legacy)):
+        raw = (json.dumps(index, indent=1, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
+        sig = base64.b64encode(atri_ed25519.sign(seed, raw)).decode("ascii")
+        mm.check_index(raw, sig, pub)          # what an install will do with it
+        with open(os.path.join(mm.SOURCE_DIR, name), "wb") as f:
+            f.write(raw)
+        with open(os.path.join(mm.SOURCE_DIR, name + ".sig"), "w", encoding="ascii", newline="\n") as f:
+            f.write(sig + "\n")
+        print("wrote modules/%s and modules/%s.sig (%d modules)" % (name, name, len(index["modules"])))
 
 
 if __name__ == "__main__":

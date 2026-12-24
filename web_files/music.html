@@ -8,7 +8,8 @@
   <!-- atrihord.css holds the design tokens and shared components of every page. -->
   <link rel="stylesheet" href="/css/atrihord.css">
   <link rel="stylesheet" href="/css/music.css?v=20261204p">
-  <link rel="stylesheet" href="/css/party.css?v=20261204p">
+  <!-- Optional modules add their styles here (server.py module_page_html; watch together's party.css). -->
+  <!--modules:head-->
 </head>
 <body class="ah music-app">
   <header class="mu-top">
@@ -163,10 +164,11 @@
   <script src="/js/upscale.js?v=20261106i"></script>
   <script src="/js/interp.js"></script>
   <script src="/js/listen_time.js"></script>
-  <script src="/js/party.js?v=20261204p"></script>
-  <script src="/js/party-qr.js?v=20261204p"></script>
-  <script src="/js/party-ui.js?v=20261204p"></script>
-  <script src="/js/music.js?v=20261221a"></script>
+  <!-- Scripts of optional modules that music.js looks for when it starts. Watch together (modules/party): the
+       client core, the invite link's QR code and the shared room panel. -->
+  <!--modules:before-->
+  <script src="/js/modules.js?v=1"></script>
+  <script src="/js/music.js?v=20261224a"></script>
   <script src="/js/atrihord-user.js" defer></script>
 </body>
 </html>

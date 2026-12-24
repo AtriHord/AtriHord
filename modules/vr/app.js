@@ -24,8 +24,8 @@
  * own and shows what the room has on (videos, pictures, songs; a converted file in 3D where this viewer sees the
  * folder). Play / pause / seek / next become room commands; opening a tile shows it to the room, queues it or opens it
  * privately (the room panel's "Picking" button); the dock gets a "Room" button for the panel. */
-import * as THREE from "../vendor/three.module.min.js";
-import { DEFAULT_DISTANCE, clampDistance, recenterPose, createController } from "../vr-logic.js";
+import * as THREE from "./vendor/three.module.min.js";
+import { DEFAULT_DISTANCE, clampDistance, recenterPose, createController } from "./vr-logic.js";
 import { createXrHost, createPreviewHost, optionalFeaturesFor, requestImmersiveSession, sessionErrorText, D } from "./host.js";
 import { createStereoScreen, MEDIA_TIMEOUT_MS } from "./stereo-screen.js";
 import { createPanel, drawDock, drawLines, drawSettings, drawScenes, drawDepthRow, createPanelHit, drawScaleSlider, fitText, FONT, roundRect } from "./ui.js";
@@ -121,8 +121,9 @@ function roomToken(given) {
 async function runVr(context, opts, token) {
   const status = typeof opts.onStatus === "function" ? opts.onStatus : () => {};
   // party-vr.js only when there is a room: the public share viewer loads this module through a fixed asset list that
-  // does not have it. Not awaited here - the session request must stay in the click's first synchronous stretch.
-  const partyModule = token ? import("./party-vr.js?v=1").catch((e) => { console.error("VR room:", e && e.message ? e.message : e); return null; }) : null;
+  // does not have it, and a server without the watch together module has no room client for it to import. Not awaited
+  // here - the session request must stay in the click's first synchronous stretch.
+  const partyModule = token ? import("./party-vr.js?v=2").catch((e) => { console.error("VR room:", e && e.message ? e.message : e); return null; }) : null;
   const listUrl = opts.listUrl || "/api/media/3d/list";
   let storage = null;
   try { storage = opts.storage === undefined ? window.sessionStorage : opts.storage; } catch (e) { storage = null; }

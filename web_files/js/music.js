@@ -1642,33 +1642,20 @@
   // (L, R and the mid) and handed to the speakers exactly as the upmix hands them: the left-side
   // speakers carry L, the right-side ones R, the centre the mid; "stereo" leaves everything but
   // the front pair dark and the heights stay dark until their switch is on.
-  // The visualizer: an optional module (web_files/js/modules/visualizer/, user 2026-11-14). Its manifest, module.js,
-  // is loaded once at start; when it is missing the module is not installed and the song menu of the player bar shows
-  // no Visualizer entry. The module's files load on the first open. It listens on a tap of the stereo bus, `VIS.tap`,
-  // which buildUpmixNow reconnects after it clears the bus (like the speaker meters' splitter).
-  const VIS_DIR = '/js/modules/visualizer/';
-  const VIS = { manifest: null, loading: null, tap: null };
-  function loadScript(src) {
-    return new Promise((ok, fail) => {
-      const sc = document.createElement('script');
-      sc.src = src;
-      sc.onload = ok;
-      sc.onerror = () => fail(new Error(src));
-      document.head.append(sc);
-    });
-  }
+  // The visualizer: an optional module (web_files/js/modules/visualizer/, user 2026-11-14), through the shared
+  // loader (modules.js). Its manifest is probed once at start; when it is missing the module is not installed and the
+  // song menu of the player bar shows no Visualizer entry. The module's files load on the first open. It listens on a
+  // tap of the stereo bus, `VIS.tap`, which buildUpmixNow reconnects after it clears the bus (like the speaker
+  // meters' splitter).
+  // Without modules.js (it did not load) there is simply no module: the page must still start.
+  const NO_MODULE = { probe: () => Promise.resolve(null), load: () => Promise.reject(new Error('modules.js is missing')) };
+  const VIS = { manifest: null, tap: null,
+    module: window.AtriModuleLoader ? window.AtriModuleLoader.use('visualizer') : NO_MODULE };
   function visProbe() {
-    loadScript(VIS_DIR + 'module.js').then(() => {
-      VIS.manifest = (window.AtriModules && window.AtriModules.visualizer) || null;
-    }, () => { /* not installed */ });
+    VIS.module.probe().then((m) => { VIS.manifest = m; });
   }
   function visLoad() {
-    const m = VIS.manifest;
-    if (!VIS.loading) {
-      VIS.loading = m.files.reduce((p, f) => p.then(() => loadScript(VIS_DIR + f + '?v=' + encodeURIComponent(m.version))), Promise.resolve())
-        .catch((e) => { VIS.loading = null; throw e; });
-    }
-    return VIS.loading;
+    return VIS.module.load();
   }
   async function openVisualizer() {
     await startLoudness();

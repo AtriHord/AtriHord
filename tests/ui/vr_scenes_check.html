@@ -1,13 +1,14 @@
 <!doctype html>
-<!-- The real VR app (web_files/js/vr/app.js) in its desktop preview, with an empty stub library, to look at the Scenes
-     picker without a headset or the media API. Serve the repo root (launch entry vr-env-preview) and open
+<!-- The real VR app (modules/vr/app.js) in its desktop preview, with an empty stub library, to look at the Scenes
+     picker without a headset or the media API. Serve with tests/ui/vr_preview_server.py (launch entry vr-env-preview;
+     it gives the installed URLs /js/modules/vr/ and /js/, which the app's import of tracks-core.js needs) and open
      /tests/ui/vr_scenes_check.html. window.h is the app handle: h.press("scenes"), h.scene("env:station"),
      h.scene("close"), h.snapshot().scenes. window.ST (and S) is settings.js, for checks of the pure logic. -->
 <html><head><meta charset="utf-8"><title>VR scenes check</title>
 <style>html,body{margin:0;height:100%;background:#000}</style></head><body>
 <script type="module">
-import { startVr } from "../../web_files/js/vr/app.js";
-import * as ST from "../../web_files/js/vr/settings.js";
+import { startVr } from "/js/modules/vr/app.js";
+import * as ST from "/js/modules/vr/settings.js";
 const S = ST;
 const mem = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => { m.delete(k); } }; };
 window.S = S; window.ST = ST;

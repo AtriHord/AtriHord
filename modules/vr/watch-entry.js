@@ -3,7 +3,7 @@
  * Shown when the browser can start an immersive session; ?vrpreview=1 shows it everywhere and opens the desktop preview.
  * The session type is decided before the click (requestSession needs the click's user gesture, nothing may be awaited
  * first): immersive-ar where the browser offers it, so the viewer can switch passthrough on and off; ?ar=0 forces VR. */
-import { startWatchVr, sessionErrorText } from "./watch-app.js?v=20261205party";
+import { startWatchVr, sessionErrorText } from "./watch-app.js?v=20261224mod";
 
 const btn = document.getElementById("waVrBtn");
 const qs = new URLSearchParams(location.search);

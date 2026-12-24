@@ -5,7 +5,7 @@
  * but the Earth's slow drift and the stars' twinkle.
  * The viewer's eye is at the height of the stage's centre after a recenter (app.js placeEnv), so the sight lines to the
  * media are known here: nothing may stand between the eye and the media's largest picture. */
-import * as THREE from "../vendor/three.module.min.js";
+import * as THREE from "./vendor/three.module.min.js";
 import { rng, pointLight, dirLight, createBuilder, bakedMaterial } from "./env_common.js";
 import { shapes, hash2, SUN, buildOutside, HUB } from "./env_station.js";
 

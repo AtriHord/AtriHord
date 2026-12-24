@@ -18,13 +18,13 @@ STAGE=$(realpath "$1")
 APP=${ATRIHORD_DIR:?set ATRIHORD_DIR to the app folder}
 HERE=$(cd "$(dirname "$0")" && pwd)
 for m in media_ai.py media_faces.py media_indexer.py genre_map.py youtube_music_extractor.py recent_media_store.py music_library.py music_listened.py \
-         music_loudness.py music_tempo.py beat_tempo.py genre_categories.py song_covers.py post_stitch.py song_merge.py video_offsets.py image_dedup.py face_vectors.py video_trim.py media_tracks.py gpu_control.py stereo3d.py image_search.py search_order.py media_dimensions.py; do
+         music_loudness.py music_tempo.py beat_tempo.py genre_categories.py song_covers.py post_stitch.py song_merge.py video_offsets.py image_dedup.py face_vectors.py video_trim.py media_tracks.py gpu_control.py stereo3d.py image_search.py search_order.py media_dimensions.py module_host.py module_manager.py atri_ed25519.py; do
     [ -f "$STAGE/$m" ] || cp -p "$APP/$m" "$STAGE/$m"
 done
 # Harnesses of modules that are in the repo but not deployed (yet): they test the module
 # itself, so with no copy in the stage or the app folder there is nothing to run.
 # Deploy the module and it is checked from then on.
-UNDEPLOYED="vr_share_check.py:vr_share.py phone_ingest_check.py:phone_ingest.py beatsaber_gen_check.py:beatsaber_gen.py beatsaber_levels_check.py:beatsaber_levels.py media_tracks_check.py:media_tracks.py restart_check.py:graceful_restart.py party_check.py:party.py"
+UNDEPLOYED="vr_share_check.py:vr_share.py phone_ingest_check.py:phone_ingest.py beatsaber_gen_check.py:beatsaber_gen.py beatsaber_levels_check.py:beatsaber_levels.py media_tracks_check.py:media_tracks.py restart_check.py:graceful_restart.py party_check.py:modules/party/module.json"
 fail=0
 for check in "$HERE"/*_check.py; do
     name=$(basename "$check")

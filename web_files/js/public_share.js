@@ -348,7 +348,7 @@ interpRoutes.cacheOnly = true;
 let currentPreviewKey = '';
 
 function openPreview(f, previewList = activePreviewList, { push = true } = {}) {
-  ShareVr.end();
+  if (window.ShareVr) ShareVr.end();
   activePreviewList = previewList;
   currentPreviewIndex = previewList.findIndex(x => x.path === f.path);
 
@@ -448,13 +448,13 @@ function openPreview(f, previewList = activePreviewList, { push = true } = {}) {
     body.appendChild(fallback);
   }
 
-  ShareVr.preview(f);
+  if (window.ShareVr) ShareVr.preview(f);
   modal.style.display = 'flex';
   setPageScrollLocked(true);
 }
 
 function closeMediaPreview(fromPopstate = false) {
-  ShareVr.end();
+  if (window.ShareVr) ShareVr.end();
   const modal = document.getElementById('mediaPreviewModal');
   const wasOpen = modal.style.display === 'flex';
   // Closing while the media is in real browser fullscreen (e.g. via the X

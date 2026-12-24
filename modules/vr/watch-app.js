@@ -1,4 +1,4 @@
-/* The watch site's own VR viewer: startWatchVr(start, opts), launched from watch.html (js/vr/watch-entry.js).
+/* The watch site's own VR viewer: startWatchVr(start, opts), launched from watch.html (watch-entry.js).
  *
  * It shows only the watch library (/api/watch/library), laid out like the 2D watch page (watch-logic.js builds the
  * pages): a hero with the key art and the title's logo, rows of floating tiles (Continue watching, Recently added,
@@ -22,14 +22,25 @@
  * Watch together (party-vr.js): when this tab is in a room, the viewer joins it as a member of its own. The player's
  * controls become room commands, picking something plays it for the room, queues it or opens it privately (the room
  * panel's "Picking" button), and the dock gets a "Room" button for the panel. */
-import * as THREE from "../vendor/three.module.min.js";
+import * as THREE from "./vendor/three.module.min.js";
 import { createXrHost, createPreviewHost, optionalFeaturesFor, sessionErrorText } from "./host.js";
 import { createStereoScreen, MEDIA_TIMEOUT_MS } from "./stereo-screen.js";
 import { createPanel, createPanelHit, drawDock, drawSettings, drawScenes, fitText, roundRect, FONT } from "./ui.js";
 import { itemDisplay, dockLayout, hitButton, dockPose, DOCK, tracksRows, applyTracksChoice, tracksOffered } from "./logic.js";
 import { settingsLayout, normalizeScene, sceneKey, sameScene, chooseScene, pageAfter, pickerModel, pickerLayout } from "./settings.js";
 import * as W from "./watch-logic.js?v=20261202sc";
-import { createPartyVr, roomToken, holdFlat } from "./party-vr.js?v=1";
+
+// Watch together: party-vr.js is imported only when this tab is in a room (runWatchVr). It takes the room client
+// from the watch together module (js/modules/party/), which a server without that module does not have - and
+// without the module there is no room to be in.
+/* The room this tab is in for `unit` (the module's party-ui.js keeps it), or the one handed in. */
+function roomToken(unit, given, storage) {
+  if (given !== undefined) return given || null;
+  try { return (storage || sessionStorage).getItem("party:current:" + unit) || null; } catch (e) { return null; }
+}
+
+/* While true, a flat client in this tab leaves its player alone (party.js). */
+function holdFlat(on) { globalThis.ATRI_PARTY_VR = !!on; }
 
 export { sessionErrorText };
 
@@ -1189,9 +1200,11 @@ async function runWatchVr(start, opts) {
       if (!token) play(first.id);          // in a room, the room decides what plays
     } else buildPage(first);
   });
-  if (token) {
+  // The session is running by now, so waiting for the import costs no user gesture.
+  const partyVr = token ? await import("./party-vr.js?v=2").catch((e) => { console.error("VR room:", e && e.message ? e.message : e); return null; }) : null;
+  if (partyVr && !ended) {
     let flashTimer = 0;
-    party = createPartyVr({
+    party = partyVr.createPartyVr({
       unit: "watch", token, parent: frame, fetch: opts.fetch,
       async show(entry, o) {
         await libReady;

@@ -1,6 +1,8 @@
 /* Watch together in VR: a member of its own (client "vr", its own event stream - nothing is mirrored from the
  * flat page), the room panel in the scene, and what the controllers do while in a room. Used by watch-app.js
- * (unit "watch") and app.js (unit "gallery"). The room client is js/party.js, shared with the flat pages.
+ * (unit "watch") and app.js (unit "gallery"). The room client is party.js of the watch together module
+ * (js/modules/party/), shared with the flat pages. Both apps import this file only when the tab is in a room, so a
+ * server without that module never asks for it.
  *
  *   const token = roomToken("gallery", opts.party);              // the room this tab is in, or null
  *   const room = createPartyVr({ unit, token, parent, show, element, clear, localItem, changed, message });
@@ -14,8 +16,8 @@
  *
  * "following": the app's screen shows what the room has on. Browsing away (Back, a private pick) stops that
  * until "Back to the room"; a private player is then never touched by the sync. */
-import "../party.js?v=2";                       // globalThis.AtriParty
-import "../party-ui.js?v=2";                    // globalThis.AtriPartyUI (memberBadge, clockText: the flat panel's words)
+import "../party/party.js?v=2";        // globalThis.AtriParty
+import "../party/party-ui.js?v=2";     // globalThis.AtriPartyUI (memberBadge, clockText: the flat panel's words)
 import { createPanel, createPanelHit, fitText, roundRect, FONT } from "./ui.js";
 import { hitButton } from "./logic.js";
 

@@ -15,7 +15,7 @@
  * Sky, stars and Earth are drawn at infinity: their vertices are directions (the camera's position is ignored) and
  * land on the far plane, after the room, so only the pixels seen through the windows are shaded and nothing can clip.
  * Textures: station_sky.webp (ground band + Milky Way) and station_clouds.webp, both next to this file. */
-import * as THREE from "../vendor/three.module.min.js";
+import * as THREE from "./vendor/three.module.min.js";
 import { rng, lin, pointLight, dirLight, createBuilder, bakedMaterial, starField } from "./env_common.js";
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);

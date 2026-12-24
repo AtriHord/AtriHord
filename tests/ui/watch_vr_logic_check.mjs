@@ -1,5 +1,5 @@
-// Checks of web_files/js/vr/watch-logic.js (the watch VR viewer's pure part). Run: node tests/ui/watch_vr_logic_check.mjs
-import * as W from "../../web_files/js/vr/watch-logic.js";
+// Checks of modules/vr/watch-logic.js (the watch VR viewer's pure part). Run: node tests/ui/watch_vr_logic_check.mjs
+import * as W from "../../modules/vr/watch-logic.js";
 
 let fails = 0;
 const check = (label, ok, detail = "") => { if (!ok) fails += 1; console.log(`${ok ? "PASS" : "FAIL"} ${label}${ok ? "" : `  (${detail})`}`); };

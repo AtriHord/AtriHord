@@ -1,4 +1,4 @@
-/* Pure logic of the VR app (js/vr/*): no DOM, no three.js, no WebXR. Everything here is
+/* Pure logic of the VR app (modules/vr/): no DOM, no three.js, no WebXR. Everything here is
  * unit-tested in a plain browser page (tests/ui/stereo3d_harness.js):
  *   - the start context (what the flat page was showing when VR was entered) and its URL form,
  *   - what an item shows (3D side-by-side file or the 2D original on the same screen),
@@ -6,8 +6,8 @@
  *   - the layout and hit test of the dock and the HUD text lines,
  *   - the texture window of a 2D (mono) picture,
  *   - the state kept in sessionStorage across leaving and re-entering VR.
- * The controller mapping and the screen geometry stay in js/vr-logic.js (P7). */
-import { clamp, clampZoom, clampPan } from "../vr-logic.js";
+ * The controller mapping and the screen geometry stay in vr-logic.js (P7). */
+import { clamp, clampZoom, clampPan } from "./vr-logic.js";
 
 // ------------------------------------------------------------------ context
 

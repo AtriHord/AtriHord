@@ -29,6 +29,7 @@ import psutil
 import genre_map
 import gpu_control
 import module_manager
+import module_host
 import media_ai
 import media_text_scan
 import media_dates
@@ -3112,6 +3113,9 @@ def handle_shutdown_signal(signum, frame):
             proc.kill()
         except Exception:
             pass
+    modules = globals().get("MODULES")      # made at the end of this file; a signal can come before that
+    if modules is not None:
+        modules.shutdown()
     sys.exit(0)
 
 signal.signal(signal.SIGTERM, handle_shutdown_signal)
@@ -13092,9 +13096,39 @@ def settings_3d_cache_clear():
     return jsonify({"removed": stereo3d_service().clear_cache()})
 
 
-# Optional modules (MODULE_SYSTEM_PLAN.md, module_manager.py): browser-only feature folders installed into
+# Optional modules (MODULE_SYSTEM_PLAN.md, module_manager.py): feature folders installed into
 # web_files/js/modules/<id>/. Online installs come from the signed index of the GitHub repo; module_manager checks the
 # signature and every file's hash before anything is written, and swaps a module in with one rename.
+# A module may carry server code (SERVER_MODULES_PLAN.md): module_manager lets an install, update or removal of such
+# a module wait, and MODULES (module_host.py, made at the end of this file) puts it in place and loads it at the next
+# start. Installing or removing one here therefore only changes what the next restart does; each row's "pending" and
+# "server_state" say what waits and what is running.
+def modules_overview_now():
+    modules = globals().get("MODULES")
+    state = modules.state() if modules is not None else {}
+    try:
+        ov = module_manager.overview(online=True)
+    except module_manager.ModuleError as e:          # the folders of the installed modules cannot be read
+        ov = {"modules": [], "online_error": None, "error": str(e),
+              "repo": module_manager.REPO, "branch": module_manager.BRANCH}
+    for row in ov["modules"]:
+        row["server_state"] = state.get(row["id"])
+    ov["restart_needed"] = sorted(mid for mid, st in state.items() if st["restart"])
+    return ov
+
+
+@app.route("/api/modules/enabled", methods=["GET"])
+def modules_enabled():
+    """"modules": {id: version} of the modules whose server part is running; "off": the ones whose server part is
+    in place but did not load. For every signed-in page: the shared loader (web_files/js/modules.js) shows no entry
+    for a module whose server part is not there to answer."""
+    if not get_authenticated_user():
+        return jsonify({"error": "Unauthorized"}), 401
+    modules = globals().get("MODULES")
+    return jsonify({"modules": modules.enabled() if modules is not None else {},
+                    "off": modules.off() if modules is not None else []})
+
+
 @app.route("/api/modules", methods=["GET"])
 @require_admin
 def modules_overview():
@@ -13104,7 +13138,7 @@ def modules_overview():
             module_manager.online_index(force=True)
         except module_manager.ModuleError:
             pass                                  # overview() reports it
-    return jsonify(module_manager.overview(online=True))
+    return jsonify(modules_overview_now())
 
 
 @app.route("/api/modules/<mid>/install", methods=["POST"])
@@ -13118,7 +13152,9 @@ def modules_install(mid):
         return jsonify({"error": str(e)}), 400
     app.logger.info("module %s %s installed (%s) by %s", mid, m.get("version"), source,
                     (get_authenticated_user() or {}).get("username", "?"))
-    return jsonify({"installed": m.get("version"), "overview": module_manager.overview(online=True)})
+    # "pending": it has server code (or replaces a module that has), so it is put in place at the next start.
+    return jsonify({"installed": m.get("version"), "pending": mid in module_manager.pending(),
+                    "overview": modules_overview_now()})
 
 
 @app.route("/api/modules/<mid>", methods=["DELETE"])
@@ -13128,7 +13164,56 @@ def modules_remove(mid):
         module_manager.remove(mid)
     except module_manager.ModuleError as e:
         return jsonify({"error": str(e)}), 400
-    return jsonify({"removed": mid, "overview": module_manager.overview(online=True)})
+    return jsonify({"removed": mid, "overview": modules_overview_now()})
+
+
+# What the pages get of the modules (module_host.py): a page of web_files says where modules may add their styles
+# and scripts with <!--modules:head-->, <!--modules:before--> and <!--modules:after-->; the modules that are running
+# name their files for it in module.json ("pages"). Without a module the marks are comments and the page is as it
+# was before the feature existed.
+def module_page_html(name, html):
+    modules = globals().get("MODULES")
+    return modules.page_html(name, html) if modules is not None else html
+
+
+def module_page_response(path, name):
+    """The page with its module slots filled, or None when it has none (it is then sent as the file it is)."""
+    with open(path, encoding="utf-8") as fh:
+        html = fh.read()
+    if "<!--modules:" not in html:
+        return None
+    resp = app.response_class(module_page_html(name, html), mimetype="text/html")
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+def module_root_page(filename):
+    """The file behind /<filename> when it is a page an installed module brings ("root_pages" in its module.json),
+    else None. Every signed-in account may open such a page; a page of web_files with the same name goes first."""
+    modules = globals().get("MODULES")
+    if modules is None or "/" in filename or not filename.endswith(".html"):
+        return None
+    return modules.root_pages().get(filename)
+
+
+def module_asset_ok(filename):
+    """The styles and pictures of an installed module (web_files/js/modules/<id>/): every signed-in account may
+    load them, like the scripts (guest_script_ok). Not a module's .html: a page is reached at /<name> when the
+    module lists it as a root page (module_root_page), or through a route of the module's own."""
+    return (filename.startswith("js/modules/") and filename.endswith((".css", ".webp")) and "\\" not in filename
+            and os.path.normpath(filename).replace(os.sep, "/") == filename)
+
+
+def module_public_page_html(name, html):
+    """A page for signed-out visitors (a share page) with its module slots filled from the modules' public files."""
+    modules = globals().get("MODULES")
+    return modules.page_html(name, html, public=True) if modules is not None else html
+
+
+def module_public_files():
+    """What a signed-out visitor may load of the running modules: the files they list as "public"."""
+    modules = globals().get("MODULES")
+    return modules.public_files() if modules is not None else frozenset()
 
 
 # -------------------------------------------------------------------
@@ -15689,47 +15774,16 @@ def music_share_preview(share, token):
 PUBLIC_SHARE_ASSETS = {
     "css/atrihord.css",
     "js/atrihord-user.js",
-    "js/vr/discovery.js",
-    'js/share-vr.js',
     'js/stereo3d.js',
-    'js/vendor/three.module.min.js',
-    'js/vr-logic.js',
-    'js/vr/app.js',
-    'js/vr/autoconvert.js',
-    'js/vr/env_common.js',
-    'js/vr/env_station.js',
-    'js/vr/env_station_places.js',
-    'js/vr/scene_station_hub_default.webp',
-    'js/vr/scene_station_bay_default.webp',
-    'js/vr/station_clouds.webp',
-    'js/vr/station_sky.webp',
-    'js/vr/environments.js',
-    'js/vr/host.js',
-    'js/vr/layout.js',
-    'js/vr/loader.js',
-    'js/vr/logic.js',
-    'js/vr/nav.js',
-    'js/vr/scene_cinema_centre_default.webp',
-    'js/vr/scene_stars_field_default.webp',
-    'js/vr/scene_station_cinema_default.webp',
-    'js/vr/scene_station_observation_day.webp',
-    'js/vr/scroll.js',
-    'js/vr/search.js',
-    'js/vr/settings.js',
-    'js/vr/sources.js',
-    'js/vr/stereo-screen.js',
-    'js/vr/ui.js',
-    'js/vr/wall.js',
+    # The VR viewer of the share page comes with the VR module: its files are open through "public" in its
+    # module.json (module_public_files).
     "css/main.css",
     "css/music.css",
-    "css/party_view.css",
-    # The invite link's page for signed-out visitors (party.html, /party/<token>).
-    "js/party.js",
-    "js/party_view.js",
     "js/tracks-core.js",
     "js/gallery.js",
     "js/interp.js",
     "js/music_share.js",
+    "js/modules.js",              # the shared loader of optional modules (the visualizer on the music share page)
     "js/overlay-dismiss.js",
     "js/player.js",
     "js/public_share.js",
@@ -15776,7 +15830,8 @@ def public_share_asset(relative_path):
     identity behind it, so it must never become a way to read arbitrary
     files - membership is checked against the exact set, which no amount of
     "../" can satisfy."""
-    if relative_path not in PUBLIC_SHARE_ASSETS and relative_path not in public_module_files("visualizer"):
+    if (relative_path not in PUBLIC_SHARE_ASSETS and relative_path not in public_module_files("visualizer")
+            and relative_path not in module_public_files()):
         return "404 Not Found", 404
     resp = send_from_directory(WEB_FILES_DIR, relative_path)
     # Same revalidate-always policy as the rest of the app's code assets, so a
@@ -16014,6 +16069,7 @@ def public_share_page(token):
         record_share_view(share["id"])
     if share:
         page = page.replace("</head>", "  " + share_preview_meta(share, token) + "\n</head>", 1)
+    page = module_public_page_html(name, page)
 
     resp = app.response_class(page, mimetype="text/html")
     # Revoking a share must actually stop previews from resurfacing.
@@ -18423,8 +18479,10 @@ def watch_art(owner, name):
 GUEST_ALLOWED_FILES = {"media.html", "js/media.js", "js/gallery.js", "js/player.js",
                        "js/overlay-dismiss.js", "js/user-profile.js", "js/upscale.js",
                        "js/interp.js", "genres.html", "js/genres.js", "music.html", "js/music.js",
-                       "js/listen_time.js", "vr.html",
+                       "js/listen_time.js",
                        "watch.html"}   # the watch site (WATCH SITE section)
+# The standalone VR page (/vr.html) is open to every signed-in account too: it comes with the VR module, as a root
+# page (module_root_page).
 
 
 def guest_script_ok(filename):
@@ -18466,6 +18524,8 @@ def serve_static(filename):
         guest_allowed = (
             filename in GUEST_ALLOWED_FILES
             or guest_script_ok(filename)
+            or module_asset_ok(filename)
+            or module_root_page(filename) is not None
             or filename.startswith("css/")
             or filename.startswith("downloads/")
             or filename.startswith("app/")
@@ -18479,11 +18539,18 @@ def serve_static(filename):
         return "403 Forbidden: Directory traversal attempt blocked.", 403
 
     if not os.path.exists(requested_path) or os.path.isdir(requested_path):
+        page = module_root_page(filename)
+        if page and os.path.isfile(page):
+            return module_page_response(page, filename) or send_from_directory(os.path.dirname(page), os.path.basename(page))
         return "404 Not Found", 404
 
     relative_path = os.path.relpath(requested_path, WEB_FILES_DIR)
     if relative_path == "media.html":
         return media_page_response(requested_path)
+    if relative_path.endswith(".html"):
+        page = module_page_response(requested_path, relative_path.replace(os.sep, "/"))
+        if page is not None:
+            return page
     return send_from_directory(WEB_FILES_DIR, relative_path)
 
 
@@ -18498,6 +18565,7 @@ def media_page_response(path):
     blob = json.dumps(static_filter_options(), ensure_ascii=False).replace("</", "<\\/")
     html = html.replace(FILTER_OPTIONS_PLACEHOLDER,
                         f'<script id="filterOptionsStatic" type="application/json">{blob}</script>', 1)
+    html = module_page_html("media.html", html)
     resp = app.response_class(html, mimetype="text/html")
     resp.headers["Cache-Control"] = "no-cache"
     return resp
@@ -18728,386 +18796,38 @@ def media_tracks_prefs():
 # ===== end of media tracks =============================================================================
 
 
-# ===== WATCH TOGETHER: rooms joined by invite link (party.py, client web_files/js/party.js) ===========
-#   POST /api/party                   signed in: {unit, client, item?, queue?, pos?, playing?} -> a new room
-#   GET  /api/party                   signed in: the rooms the caller hosts
-#   POST /api/party/<token>/join      {client, key?} -> {member_id, key, room}; signed out = view only
-#   GET  /api/party/<token>?m=<key>   the room as it is now (also the polling fallback)
-#   GET  /api/party/<token>/events?m= server-sent events: state, members, ping, bye
-#   POST /api/party/<token>/command   {key, cmd, args, expected_version}
-#   POST /api/party/<token>/heartbeat {key, state, offset_s, client, gate, ready}  (see party.py: starting together)
-#   POST /api/party/<token>/leave     {key}
-#   GET  /api/party/<token>/file?entry=   the current or a queued item, to anyone holding the invite link
-#   GET  /api/party/<token>/cover?entry=&s=       its picture: a song's cover (96/300/600/screen), else a thumbnail
-#   GET  /api/party/<token>/tracks?entry=         a video's audio and subtitle tracks, then
-#   GET  /api/party/<token>/tracks/sub?entry=&id=  and tracks/audio?entry=&n=&t= - as /api/media/tracks*
-#   GET  /party/<token>                   the invite link: signed in -> the unit's page with ?party=<token>,
-#                                         signed out -> party.html (view only), ended -> party_gone.html (404).
-#                                         ?signin=1 sends a signed-out visitor to the sign-in and back.
-# /party/<token> and /api/party/<token>/* are open without a session at the proxy (atri-sso bypass); the
-# invite token is the access control. /api/party itself (start, list) is not.
-# An item sent by a client is {root, path, title?}; only a signed-in member who can see the root can add it.
-import atexit  # noqa: E402
-import party  # noqa: E402
-
-PARTY_FILE = os.path.join(BASE_DIR, "party_rooms.json")
-PARTY = party.Rooms()
-PARTY_KEEPALIVE_S = 15.0        # a ping this often: proxies keep the stream open, a dead client is noticed
-PARTY_SAVE_EVERY_S = 30.0       # rooms are rewritten at least this often, so "saved_at" stays recent
-# The same as add_security_headers puts on library files: a room file must never run script here.
-PARTY_FILE_CSP = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'"
-PARTY_UNIT_PAGES = {"watch": "/watch.html", "music": "/music.html", "gallery": "/media.html"}
-# Each other-language audio stream is an ffmpeg for as long as it plays, and these are open to link holders.
-PARTY_AUDIO_STREAMS = 12
-_party_audio_slots = threading.BoundedSemaphore(PARTY_AUDIO_STREAMS)
-_party_save_lock = threading.Lock()
-
-
-def _party_save():
-    with _party_save_lock:
-        try:
-            data = PARTY.export()
-            tmp = PARTY_FILE + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump(data, fh)
-            try:
-                os.chmod(tmp, 0o600)        # holds invite tokens and member keys
-            except OSError:
-                pass
-            os.replace(tmp, PARTY_FILE)
-        except (OSError, ValueError, TypeError) as exc:
-            print(f"[Warning] watch together rooms not saved: {exc}", flush=True)
-
-
-def _party_load():
-    try:
-        with open(PARTY_FILE, encoding="utf-8") as fh:
-            data = json.load(fh)
-    except FileNotFoundError:
-        return
-    except (OSError, ValueError) as exc:
-        print(f"[Warning] watch together rooms not loaded: {exc}", flush=True)
-        return
-    count = PARTY.restore(data)
-    if count:
-        print(f"[Info] watch together: {count} room(s) restored", flush=True)
-
-
-def _party_loop():
-    saved = time.time()
-    while not PARTY.closing:
-        time.sleep(1.0)
-        try:
-            PARTY.tick()
-            if PARTY.dirty or (PARTY.count() and time.time() - saved >= PARTY_SAVE_EVERY_S):
-                saved = time.time()
-                _party_save()
-        except Exception as exc:  # noqa: BLE001 - the upkeep thread must not die
-            print(f"[Warning] watch together upkeep: {exc}", flush=True)
-
-
-def _party_shutdown():
-    PARTY.close()               # ends the event streams; clients reconnect to the next process
-    _party_save()
-
-
-def party_start():
-    _party_load()
-    threading.Thread(target=_party_loop, daemon=True, name="party").start()
-    RESTART.on_exit("watch together rooms", _party_shutdown)
-    atexit.register(_party_save)        # a plain SIGTERM ends through sys.exit
-
-
-def _party_who():
-    """(user record or None, name or None)."""
-    user = get_authenticated_user()
-    return user, (user["username"] if user else None)
-
-
-def _party_can_see(user):
-    return (lambda root: root_visible_to(user, root)) if user else None
-
-
-def _party_link(token):
-    return f"{PUBLIC_URL or external_base_url()}/party/{token}"
-
-
-def _party_body():
-    data = request.get_json(silent=True)
-    return data if isinstance(data, dict) else {}
-
-
-def _party_json(payload, status=200):
-    resp = jsonify(dict(payload, server_time=time.time()))
-    resp.headers["Cache-Control"] = "no-store"
-    return resp, status
-
-
-def _party_errors(view_fn):
-    @wraps(view_fn)
-    def wrapper(*args, **kwargs):
-        try:
-            return view_fn(*args, **kwargs)
-        except party.PartyError as exc:
-            return _party_json({"error": exc.code, "message": exc.message}, exc.status)
-    return wrapper
-
-
-def _party_item(user, item):
-    """A client's {root, path, title?} as a checked entry, or PartyError."""
-    if not isinstance(item, dict) or not isinstance(item.get("path"), str):
-        raise party.PartyError("bad_item", "An item needs a path.")
-    root_id = str(item.get("root") or "").strip() or DEFAULT_ROOT_ID
-    if not root_visible_to(user, root_id):
-        raise party.PartyError("forbidden", "You cannot see this folder.", 403)
-    rel = item["path"].replace("\\", "/").strip("/")
-    parts = rel.split("/")
-    file_path = resolve_media_path(root_id, rel)
-    if (not file_path or any(p in ("", "..") or p.startswith(".") for p in parts)
-            or _is_hidden_or_partial(parts[-1]) or not os.path.isfile(file_path)):
-        raise party.PartyError("no_file", "No such file.", 404)
-    kind = classify_media_path(file_path)
-    if kind not in ("image", "video", "audio"):
-        raise party.PartyError("bad_kind", "This kind of file cannot be played.")
-    duration = probe_media_details(file_path).get("duration") if kind != "image" else None
-    title = item.get("title") if isinstance(item.get("title"), str) else ""
-    # A sideways video is shown turned: players that never see the path need to be told.
-    return {"root": root_id, "path": rel, "kind": kind, "duration": duration,
-            "rotate": turn_of(root_id, rel)[0] if kind != "audio" else 0,
-            "title": title.strip() or os.path.splitext(parts[-1])[0]}
-
-
-def _party_items(user, items):
-    if not isinstance(items, list) or len(items) > party.MAX_ITEMS_PER_COMMAND:
-        raise party.PartyError("bad_request", "At most %d items at a time" % party.MAX_ITEMS_PER_COMMAND)
-    return [_party_item(user, it) for it in items]
-
-
-@app.route("/api/party", methods=["GET", "POST"])
-@_party_errors
-def party_rooms():
-    user, name = _party_who()
-    if not user:
-        return _party_json({"error": "Unauthorized"}, 401)
-    if request.method == "GET":
-        return _party_json({"rooms": [dict(r, link=_party_link(r["token"])) for r in PARTY.hosted_by(name)]})
-    data = _party_body()
-    item = _party_item(user, data["item"]) if data.get("item") else None
-    queue_items = _party_items(user, data.get("queue") or [])
-    token, member_id, key = PARTY.create(name, data.get("unit"), client=data.get("client"), gate=data.get("gate"), item=item,
-                                         queue=queue_items, playing=bool(data.get("playing")),
-                                         pos=data.get("pos") or 0.0)
-    return _party_json({"token": token, "member_id": member_id, "key": key, "link": _party_link(token),
-                        "room": PARTY.snapshot(token, _party_can_see(user), key)}, 201)
-
-
-@app.route("/api/party/<token>", methods=["GET"])
-@_party_errors
-def party_snapshot(token):
-    user, name = _party_who()
-    key = request.args.get("m") or None
-    if key:
-        PARTY.touch(token, key, name)
-    return _party_json({"room": PARTY.snapshot(token, _party_can_see(user), key), "link": _party_link(token)})
-
-
-@app.route("/api/party/<token>/join", methods=["POST"])
-@_party_errors
-def party_join(token):
-    user, name = _party_who()
-    data = _party_body()
-    member_id, key = PARTY.join(token, name, client=data.get("client"), key=data.get("key"), gate=data.get("gate"))
-    return _party_json({"token": token, "member_id": member_id, "key": key, "link": _party_link(token),
-                        "signed_in": bool(user), "room": PARTY.snapshot(token, _party_can_see(user), key)})
-
-
-@app.route("/api/party/<token>/leave", methods=["POST"])
-@_party_errors
-def party_leave(token):
-    _, name = _party_who()
-    PARTY.leave(token, _party_body().get("key"), name)
-    return _party_json({"left": True})
-
-
-@app.route("/api/party/<token>/heartbeat", methods=["POST"])
-@_party_errors
-def party_heartbeat(token):
-    _, name = _party_who()
-    data = _party_body()
-    return _party_json(PARTY.heartbeat(token, data.get("key"), name, state=data.get("state"),
-                                       offset_s=data.get("offset_s"), client=data.get("client"),
-                                       gate=data.get("gate"), ready=data.get("ready")))
-
-
-@app.route("/api/party/<token>/command", methods=["POST"])
-@_party_errors
-def party_command(token):
-    user, name = _party_who()
-    data = _party_body()
-    key, cmd = data.get("key"), data.get("cmd")
-    args = dict(data["args"]) if isinstance(data.get("args"), dict) else {}
-    # The permission first: nobody gets files looked at (or probed) who may not add them.
-    PARTY.authorize(token, key, name, cmd)
-    if cmd == "play_now" and args.get("item"):
-        args["item"] = _party_item(user, args["item"])
-    elif cmd == "enqueue":
-        args["items"] = _party_items(user, args.get("items"))
-    try:
-        alive = PARTY.command(token, key, name, cmd, args, data.get("expected_version"))
-    except party.PartyError as exc:
-        if exc.code != "conflict":
-            raise
-        return _party_json({"error": exc.code, "message": exc.message,
-                            "room": PARTY.snapshot(token, _party_can_see(user), key)}, 409)
-    if not alive:
-        return _party_json({"ended": True})
-    return _party_json({"room": PARTY.snapshot(token, _party_can_see(user), key)})
-
-
-def _party_event(event, payload):
-    return f"event: {event}\ndata: {json.dumps(dict(payload, server_time=time.time()))}\n\n"
-
-
-def _party_stream(token, key, name, can_see):
-    """The event stream of one client. A GET, so a pending safe restart does not wait for it."""
-    try:
-        PARTY.stream_open(token, key, name)
-    except party.PartyError as exc:
-        yield _party_event("bye", {"reason": exc.code})
-        return
-    try:
-        yield "retry: 2000\n\n"
-        seq, version = None, None
-        while True:
-            what = PARTY.wait(token, key, seq, PARTY_KEEPALIVE_S)
-            if what == "closing":
-                return                      # no "bye": the client reconnects
-            if what in ("gone", "removed"):
-                yield _party_event("bye", {"reason": what})
-                return
-            if what == "idle":
-                yield _party_event("ping", {})
-                PARTY.stream_alive(token, key)
-                continue
-            try:
-                room = PARTY.snapshot(token, can_see, key)
-            except party.PartyError:
-                continue                    # ended just now: wait() says so
-            seq = room["seq"]
-            if room["version"] != version:
-                version = room["version"]
-                yield _party_event("state", {"room": room})
-            else:
-                yield _party_event("members", {k: room[k] for k in (
-                    "seq", "epoch", "version", "host", "members", "host_absent_since", "expires_at")})
-    finally:
-        PARTY.stream_close(token, key)
-
-
-@app.route("/api/party/<token>/events", methods=["GET"])
-@_party_errors
-def party_events(token):
-    user, name = _party_who()
-    key = request.args.get("m") or ""
-    PARTY.touch(token, key, name)           # a proper status for a wrong token or key
-    return Response(_party_stream(token, key, name, _party_can_see(user)), mimetype="text/event-stream",
-                    headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
-
-
-def _party_entry_file(token):
-    """(entry, file path) of ?entry=, which has to be on or queued in the live room."""
-    entry = PARTY.playable_entry(token, request.args.get("entry", ""))
-    file_path = resolve_media_path(entry["root"], entry["path"])
-    if not file_path or not os.path.isfile(file_path):
-        raise party.PartyError("no_file", "No such file.", 404)
-    return entry, file_path
-
-
-@app.route("/api/party/<token>/file", methods=["GET"])
-@_party_errors
-def party_file(token):
-    """Like a public share link: the invite token is the access control, and only what is on or queued in
-    the live room is served."""
-    _, file_path = _party_entry_file(token)
-    resp = app.make_response(send_media_file(file_path))
-    resp.headers["Content-Security-Policy"] = PARTY_FILE_CSP
-    resp.headers["Cache-Control"] = "private, no-cache"     # an ended room stops serving at once
-    return resp
-
-
-@app.route("/api/party/<token>/cover", methods=["GET"])
-@_party_errors
-def party_cover(token):
-    entry, file_path = _party_entry_file(token)
-    if classify_media_path(file_path) == "audio":
-        return _music_cover_response(entry["root"], entry["path"], request.args.get("s"))
-    cover = get_file_thumbnail(file_path, turn_of(entry["root"], entry["path"])[0])
-    if not cover:
-        return _party_json({"error": "no_cover"}, 404)
-    resp = app.response_class(cover[1], mimetype=cover[0])
-    resp.headers["Cache-Control"] = "private, max-age=3600"
-    return resp
-
-
-def _party_video(token):
-    _, file_path = _party_entry_file(token)
-    if classify_media_path(file_path) != "video":
-        raise party.PartyError("bad_kind", "Not a video.")
-    return file_path
-
-
-@app.route("/api/party/<token>/tracks", methods=["GET"])
-@_party_errors
-def party_tracks(token):
-    return _tracks_list_response(_party_video(token))
-
-
-@app.route("/api/party/<token>/tracks/sub", methods=["GET"])
-@_party_errors
-def party_tracks_sub(token):
-    return _tracks_sub_response(_party_video(token))
-
-
-@app.route("/api/party/<token>/tracks/audio", methods=["GET"])
-@_party_errors
-def party_tracks_audio(token):
-    file_path = _party_video(token)
-    if not _party_audio_slots.acquire(blocking=False):
-        return _party_json({"error": "busy", "message": "Too many audio streams at once."}, 429)
-    try:
-        resp = app.make_response(_tracks_audio_response(file_path))
-    except Exception:
-        _party_audio_slots.release()
-        raise
-    resp.call_on_close(_party_audio_slots.release)
-    return resp
-
-
-def _party_page(name, status=200):
-    resp = send_from_directory(WEB_FILES_DIR, name)
-    resp.status_code = status
-    resp.headers["Cache-Control"] = "no-store"
-    resp.headers["Referrer-Policy"] = "no-referrer"      # the address is the invite
-    return resp
-
-
-@app.route("/party/<token>", methods=["GET"])
-def party_invite(token):
-    user = get_authenticated_user()
-    try:
-        unit = PARTY.unit_of(token)
-    except party.PartyError:
-        return _party_page("party_gone.html", 404)
-    if user:
-        return redirect(f"{PARTY_UNIT_PAGES[unit]}?party={quote(token, safe='')}")
-    if request.args.get("signin"):
-        return login_redirect_for(_party_link(token))
-    return _party_page("party.html")
-
-
-# party_start() is called from the __main__ block at the end of the file: it reads and writes
-# party_rooms.json, which only the real server may do.
-# ===== end of watch together ===========================================================================
+# ===== server parts of the optional modules (module_host.py, SERVER_MODULES_PLAN.md) ====================
+# Last, so that everything a module may ask for exists. What a module may use of this file is exactly this
+# list: a feature that moves into a module adds the names it needs here. (A rule for module code, not a sandbox.)
+# load_all() first puts in place what module_manager had waiting: installs, updates and removals of modules with
+# server code happen here, at start, and nowhere else.
+MODULES = module_host.Host(app, BASE_DIR, restart=RESTART, exports={
+    "app": app,
+    "BASE_DIR": BASE_DIR,
+    "WEB_FILES_DIR": WEB_FILES_DIR,
+    "SHUTTING_DOWN": SHUTTING_DOWN,
+    "get_authenticated_user": get_authenticated_user,
+    "is_admin": is_admin,
+    "require_admin": require_admin,
+    "login_redirect_for": login_redirect_for,
+    "resolve_media_path": resolve_media_path,
+    "send_media_file": send_media_file,
+    # watch together (modules/party)
+    "DEFAULT_ROOT_ID": DEFAULT_ROOT_ID,
+    "PUBLIC_URL": PUBLIC_URL,
+    "external_base_url": external_base_url,
+    "root_visible_to": root_visible_to,
+    "classify_media_path": classify_media_path,
+    "probe_media_details": probe_media_details,
+    "_is_hidden_or_partial": _is_hidden_or_partial,
+    "turn_of": turn_of,
+    "get_file_thumbnail": get_file_thumbnail,
+    "_music_cover_response": _music_cover_response,
+    "_tracks_list_response": _tracks_list_response,
+    "_tracks_sub_response": _tracks_sub_response,
+    "_tracks_audio_response": _tracks_audio_response,
+})
+MODULES.load_all()
 
 
 RESTART.announce_up()       # the status file names this pid: safe_restart.py's "it is back"
@@ -19117,5 +18837,6 @@ if __name__ == "__main__":
     _bind = os.environ.get("MEDIA_BIND", "127.0.0.1")
     if SINGLE_USER and _bind not in ("127.0.0.1", "::1", "localhost"):
         sys.exit("MEDIA_SINGLE_USER switches the login off, so MEDIA_BIND must stay on 127.0.0.1 (it is %r)." % _bind)
-    party_start()               # watch together: rooms back from disk, upkeep thread
+    MODULES.start()             # the modules' on_start hooks: only the real server runs them (watch together's
+                                # rooms come back from disk here)
     app.run(host=_bind, port=int(os.environ.get("MEDIA_PORT", "8000")), debug=False)

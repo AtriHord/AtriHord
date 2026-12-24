@@ -10,17 +10,17 @@
  *                                                                 // returns the actions for the app: recenter, exit, next
  *   s.recenter(head, forward);                                    // -> pose { x, y, z, yaw } of the screen's frame
  *   s.dispose();
- * The controller mapping and the geometry are the pure functions of js/vr-logic.js (unit-tested). */
-import * as THREE from "../vendor/three.module.min.js";
+ * The controller mapping and the geometry are the pure functions of vr-logic.js (unit-tested). */
+import * as THREE from "./vendor/three.module.min.js";
 import {
   DEFAULT_DISTANCE, MIN_DISTANCE, MAX_DISTANCE, clampDistance, clampZoom, eyeAspect, screenSize, uvWindow, clampPan, panDelta, zoomPanAt,
   stageScale, depthShift,
   recenterPose, createController, seekTarget,
-} from "../vr-logic.js";
+} from "./vr-logic.js";
 import { monoAspect, monoUvWindow, VideoStats } from "./logic.js";
 import { D } from "./host.js";
 // Audio and subtitle tracks (globalThis.MediaTracks): the 2D player's, shared. A classic script; imported for its effect.
-import "../tracks-core.js";
+import "../../tracks-core.js";
 
 // ?forceup=1 (experiment, see update()): read from the URL the page was loaded with (media.js rewrites the address).
 const loadSearch = (() => {

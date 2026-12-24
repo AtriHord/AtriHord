@@ -1,10 +1,10 @@
 /* The P7 immersive viewer for converted (side-by-side) videos and pictures, now a thin shim over the
- * VR app's modules (js/vr/): host.js (renderer, session, input, frame loop, cleanup) and
- * stereo-screen.js (the screen). The media page starts the full VR app (js/vr/app.js, startVr) -
+ * VR app's modules (next to this file): host.js (renderer, session, input, frame loop, cleanup) and
+ * stereo-screen.js (the screen). The media page starts the full VR app (app.js, startVr) -
  * this file keeps the old entry point, enterVr({ url, kind, eyeW, eyeH, key, ... }), for anything
  * that still imports it: one stereo screen in an otherwise empty scene, B/Y or a load failure ends it. */
-import { startVr, requestImmersiveSession, sessionErrorText } from "./vr/app.js";
-import { applyEyeWindows } from "./vr/stereo-screen.js";
+import { startVr, requestImmersiveSession, sessionErrorText } from "./app.js";
+import { applyEyeWindows } from "./stereo-screen.js";
 
 export { applyEyeWindows, requestImmersiveSession, sessionErrorText };
 

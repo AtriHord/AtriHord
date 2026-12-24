@@ -6,6 +6,9 @@
 Serves web_files/, answers /api/settings with an empty schema and the module endpoints the way server.py does,
 through module_manager. Installs go into a temp folder; the "online repo" is this checkout's modules/ folder
 (served at /modules-src/), so the real signed index and the real public key are checked.
+
+No module code runs here. A module with server code waits for a restart, like on the real server; open
+/stub/restart to play that restart (what waits is put in place) and look at the page again.
 """
 import json
 import os
@@ -23,8 +26,15 @@ TMP = tempfile.mkdtemp(prefix="modstub-")
 mm.INSTALL_DIR = os.path.join(TMP, "installed")
 mm.PREVIOUS_DIR = os.path.join(mm.INSTALL_DIR, ".previous")
 mm.REMOVED_DIR = os.path.join(mm.INSTALL_DIR, ".removed")
+mm.SERVER_INSTALL_DIR = os.path.join(TMP, "server_modules")   # server parts, and what waits for a "restart"
 mm.BASE_URL = "http://127.0.0.1:%d/modules-src/" % PORT
 mm.SOURCE_DIR = os.path.join(TMP, "no-checkout")      # pretend the server has no local modules/ folder
+
+
+def overview():
+    ov = mm.overview(online=True)
+    ov["restart_needed"] = sorted(mm.pending())
+    return ov
 
 
 class H(SimpleHTTPRequestHandler):
@@ -57,7 +67,9 @@ class H(SimpleHTTPRequestHandler):
                     mm.online_index(force=True)
                 except mm.ModuleError:
                     pass
-            return self._json(200, mm.overview(online=True))
+            return self._json(200, overview())
+        if self.path == "/stub/restart":
+            return self._json(200, {"put in place": mm.apply_pending()})
         return super().do_GET()
 
     def do_POST(self):
@@ -70,7 +82,8 @@ class H(SimpleHTTPRequestHandler):
             got = mm.install_local(m.group(1)) if body.get("source") == "local" else mm.install_online(m.group(1))
         except mm.ModuleError as e:
             return self._json(400, {"error": str(e)})
-        return self._json(200, {"installed": got.get("version"), "overview": mm.overview(online=True)})
+        return self._json(200, {"installed": got.get("version"), "pending": m.group(1) in mm.pending(),
+                                "overview": overview()})
 
     def do_DELETE(self):
         m = re.fullmatch(r"/api/modules/([^/]+)", self.path)
@@ -80,7 +93,7 @@ class H(SimpleHTTPRequestHandler):
             mm.remove(m.group(1))
         except mm.ModuleError as e:
             return self._json(400, {"error": str(e)})
-        return self._json(200, {"removed": m.group(1), "overview": mm.overview(online=True)})
+        return self._json(200, {"removed": m.group(1), "overview": overview()})
 
 
 print("installs go to " + mm.INSTALL_DIR, flush=True)

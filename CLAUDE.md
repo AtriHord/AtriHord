@@ -44,6 +44,25 @@ reads it at start-up and reports it as `last_restart` (outcome `drained`,
 `deadline` or `forced`, and what was cut off). Check:
 `tests/server_checks/restart_check.py`.
 
+## Optional modules
+
+`modules/<id>/` is a module's source; `module_manager.py` installs it (CLI, `install.sh`, Settings → Modules):
+browser files to `web_files/js/modules/<id>/`, a `server/` folder of Python to `server_modules/<id>/`. Both are
+git-ignored. `module_host.py` loads the server parts at the end of `server.py` (`MODULES`) and hands each
+`register(core)` the door into the server: a module uses only what the `exports` dict there names (a rule for
+module code, not a sandbox: installed Python can do what Python can).
+Server code is put in place and loaded at start only: an install, update or removal of a module with a `server/`
+folder waits in `server_modules/.pending/` for a safe restart (browser-only modules are in place at once). Pages
+load modules through `web_files/js/modules.js`, or get their files as plain tags: a page marks the places with
+`<!--modules:head-->`, `<!--modules:before-->`, `<!--modules:after-->` and the server fills them with what the
+running modules name for that page in `module.json` `"pages"` (`MODULES.page_html`). A feature that moved out of
+`server.py` is a module like any other and is gone from a server that does not have it installed: watch together is
+`modules/party/` (check: `party_check.py`), the VR viewer `modules/vr/` (browser-only; `/vr.html` is a root page of
+the module, "View in VR" on the pages is `window.AtriVr` from its `vr-launch.js`). The signed online list is `modules/index2.json`; `modules/index.json`
+is the same without modules that have server code, for older installs (`tools/publish_modules.py` writes both).
+Design and phases: `SERVER_MODULES_PLAN.md`. Checks: `module_host_check.py`, `modules_server_check.py`,
+`module_manager_check.py`.
+
 ## Settings and the GPU
 
 The settings page is a destination of `media.html` (`#settings/<section>`,

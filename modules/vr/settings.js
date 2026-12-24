@@ -2,7 +2,7 @@
  * defaults, clamping, persistence and the settings panel's layout can be unit-tested. The panel itself is drawn by
  * ui.js; every option is a button whose id is "<row>:<value>". */
 import { WALL, clamp } from "./layout.js";
-import { clampDistance, DEFAULT_DISTANCE } from "../vr-logic.js";
+import { clampDistance, DEFAULT_DISTANCE } from "./vr-logic.js";
 
 export const SETTINGS_KEY = "atrihord.vr.settings";
 export const SPANS = WALL.SPANS;                    // degrees

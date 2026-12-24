@@ -1,6 +1,6 @@
 /* Watch together - the client core every unit shares (watch, music, gallery; flat and VR). A classic
- * script that sets globalThis.AtriParty, so pages load it with <script> and the VR modules with
- * import "../party.js". Server side: party.py and the WATCH TOGETHER section of server.py.
+ * script that sets globalThis.AtriParty, so pages load it with <script> (their module slots) and the VR
+ * modules with import "/js/modules/party/party.js". Server side: this module's server/ folder.
  *
  *   const party = AtriParty.create({ adapter, client: "flat" });   // or "vr"
  *   await party.start({ unit, item: {root, path, title?}, queue: [...], pos, playing });   // host: new room

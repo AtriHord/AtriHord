@@ -1798,31 +1798,51 @@ async function renderModules(view) {
       const buttons = [];
       const from = m.available ? 'online' : (m.local ? 'local' : null);
       const ver = m.available || m.local;
-      if (!m.installed && from) {
+      // A module with server code is not in place after an install: it waits for the next start of the server.
+      const p = m.pending;
+      const waitsIn = p && p.action === 'install';
+      const said = (o) => (o.pending ? `${m.name} ${o.installed}: starts with the next restart of the server`
+        : `${m.name} ${o.installed} installed`);
+      if (!m.installed && !waitsIn && from) {
         const b = h('button', { type: 'button', class: 'btn', text: `Install ${ver}` });
-        b.addEventListener('click', () => act(b, 'POST', `/api/modules/${m.id}/install`, { source: from },
-          (o) => `${m.name} ${o.installed} installed`));
+        b.addEventListener('click', () => act(b, 'POST', `/api/modules/${m.id}/install`, { source: from }, said));
         buttons.push(b);
       }
-      if (m.installed && (m.update || m.broken) && from) {
+      if ((m.installed || waitsIn) && (m.update || m.broken) && from) {
         const b = h('button', { type: 'button', class: 'btn', text: m.broken ? `Repair (${ver})` : `Update to ${ver}` });
-        b.addEventListener('click', () => act(b, 'POST', `/api/modules/${m.id}/install`, { source: from },
-          (o) => `${m.name} ${o.installed} installed`));
+        b.addEventListener('click', () => act(b, 'POST', `/api/modules/${m.id}/install`, { source: from }, said));
         buttons.push(b);
       }
-      if (m.installed || m.broken) {
+      // Also for a server part without its browser half, and for an install that only waits (Remove drops it).
+      if (m.installed || m.broken || waitsIn || (m.server_installed && !(p && p.action === 'remove'))) {
         const b = h('button', { type: 'button', class: 'btn btn-danger', text: 'Remove' });
         b.addEventListener('click', () => {
-          if (!window.confirm(`Remove the module "${m.name}"? Its feature disappears for everyone; it can be installed again.`)) return;
+          if (!window.confirm(`Remove the module "${m.name}"? Its feature disappears for everyone; it can be installed again.`
+            + (m.server_installed ? '\nIts server part keeps running until the next restart.' : ''))) return;
           act(b, 'DELETE', `/api/modules/${m.id}`, null, () => `${m.name} removed`);
         });
         buttons.push(b);
       }
-      const state = m.broken ? 'broken' : m.installed ? `installed ${m.installed}${m.update ? ' (update available)' : ''}` : 'not installed';
+      const upd = m.update ? ' (update available)' : '';
+      const state = m.broken ? 'broken'
+        : waitsIn ? `${m.installed ? `installed ${m.installed}, ` : ''}${p.version} waits for the next restart${upd}`
+        : p && p.action === 'remove' ? 'removed; its server part stops with the next restart'
+        : m.installed ? `installed ${m.installed}${upd}`
+        : m.server_installed ? `server part ${m.server_installed} without its browser files` : 'not installed';
+      // A module with a server part (SERVER_MODULES_PLAN.md): said before it is installed - also when it is an
+      // update that brings the first server code - and what the server is doing with it now.
+      const ss = m.server_state;
+      const serverNote = ss && ss.error ? `Server part not running: ${ss.error}`
+        : ss && ss.note ? `Server part: ${ss.note}`
+        : m.adds_server ? `Version ${ver} adds code that runs on the server; it starts with the restart after updating`
+        : ss && ss.running ? `Server part running (${ss.version})`
+        : m.server ? (m.installed && !p ? 'Runs code on the server'
+          : 'Runs code on the server: it starts with the restart after installing') : null;
       return h('tr', { class: m.installed ? null : 'is-muted' },
         h('td', { style: 'white-space: normal; min-width: 14rem' }, h('strong', {}, m.name),
-          h('div', { class: m.broken ? 'settings-error' : 'settings-help' }, m.broken || m.description)),
-        h('td', {}, state),
+          h('div', { class: m.broken ? 'settings-error' : 'settings-help' }, m.broken || m.description),
+          serverNote ? h('div', { class: ss && ss.error ? 'settings-error' : 'settings-help' }, serverNote) : null),
+        h('td', { style: 'white-space: normal' }, state),
         h('td', {}, m.size ? fmtBytes(m.size) : '-'),
         h('td', {}, h('div', { class: 'settings-row-actions' }, buttons)));
     });
@@ -1833,10 +1853,15 @@ async function renderModules(view) {
     });
     fill(box, h('h3', {}, 'Modules'),
       h('p', { class: 'settings-help' },
-        'Optional features that run in the browser. Installing one adds it for everyone on this server; ',
+        'Optional features. Most run in the browser only; one marked as server code also runs on this server, ',
+        'from the restart after it is installed. Installing one adds it for everyone on this server; ',
         'online modules come from ', h('code', {}, `${ov.repo} (${ov.branch})`),
         ' and are only installed when their signature and every file check out.'),
+      ov.error ? h('p', { class: 'settings-error' }, ov.error) : null,
       ov.online_error ? h('p', { class: 'settings-error' }, `Online repo: ${ov.online_error}`) : null,
+      (ov.restart_needed || []).length ? h('p', { class: 'settings-help' },
+        h('strong', {}, `Waiting for a restart of the server: ${ov.restart_needed.join(', ')}. `),
+        'Server code is put in place and loaded when the server starts.') : null,
       rows.length ? h('div', { class: 'settings-table-wrap' },
         h('table', { class: 'settings-table' },
           h('thead', {}, h('tr', {}, h('th', {}, 'Module'), h('th', {}, 'State'), h('th', {}, 'Size'), h('th', {}, ''))),

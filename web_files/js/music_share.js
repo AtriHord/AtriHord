@@ -273,31 +273,21 @@
   // probed once; when the module is not installed, or the browser cannot run
   // Web Audio (iOS: see above), there is no button. It listens on a tap after
   // the loudness gain, so it sees what is heard.
-  const VIS_DIR = '/api/public/assets/js/modules/visualizer/';
-  const VIS = { manifest: null, loading: null, tap: null };
-  function loadScript(src) {
-    return new Promise((ok, fail) => {
-      const sc = document.createElement('script');
-      sc.src = src;
-      sc.onload = ok;
-      sc.onerror = () => fail(new Error(src));
-      document.head.append(sc);
-    });
-  }
+  // Without modules.js (it did not load) there is simply no module: the page must still start.
+  const NO_MODULE = { probe: () => Promise.resolve(null), load: () => Promise.reject(new Error('modules.js is missing')) };
+  const VIS = { manifest: null, tap: null,
+    module: window.AtriModuleLoader
+      ? window.AtriModuleLoader.use('visualizer', { base: '/api/public/assets/js/modules/', signedOut: true })
+      : NO_MODULE };
   function visProbe() {
     if (IOS || !(window.AudioContext || window.webkitAudioContext)) return;
-    loadScript(VIS_DIR + 'module.js').then(() => {
-      VIS.manifest = (window.AtriModules && window.AtriModules.visualizer) || null;
-      if (VIS.manifest) { $('msVis').hidden = false; $('msVisStage').hidden = false; }
-    }, () => { /* not installed */ });
+    VIS.module.probe().then((m) => {
+      VIS.manifest = m;
+      if (m) { $('msVis').hidden = false; $('msVisStage').hidden = false; }
+    });
   }
   function visLoad() {
-    const m = VIS.manifest;
-    if (!VIS.loading) {
-      VIS.loading = m.files.reduce((p, f) => p.then(() => loadScript(VIS_DIR + f + '?v=' + encodeURIComponent(m.version))), Promise.resolve())
-        .catch((e) => { VIS.loading = null; throw e; });
-    }
-    return VIS.loading;
+    return VIS.module.load();
   }
   function visNote(text) {
     const sub = $('msNowSub');

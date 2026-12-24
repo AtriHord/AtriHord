@@ -7,9 +7,11 @@ copy of modules/ signed with a throwaway key. Covers: the RFC 8032 vectors, loca
 online install, and that a tampered file, a tampered index, a foreign key and hostile paths are all refused.
 """
 import base64
+import contextlib
 import functools
 import hashlib
 import http.server
+import io
 import json
 import os
 import shutil
@@ -62,6 +64,7 @@ tmp = tempfile.mkdtemp(prefix="modcheck-")
 mm.INSTALL_DIR = os.path.join(tmp, "installed")
 mm.PREVIOUS_DIR = os.path.join(mm.INSTALL_DIR, ".previous")
 mm.REMOVED_DIR = os.path.join(mm.INSTALL_DIR, ".removed")
+mm.SERVER_INSTALL_DIR = os.path.join(tmp, "server_modules")
 try:
     # local install / reinstall / remove
     m = mm.install_local("visualizer")
@@ -79,7 +82,8 @@ try:
     for bad, needle in [
         (dict(base, files=base["files"] + ["../../server.py"]), "bad file name"),
         (dict(base, files=base["files"] + ["/etc/passwd"]), "bad file name"),
-        (dict(base, files=base["files"] + ["evil.html"]), "not a .js file"),
+        (dict(base, files=base["files"] + ["evil.exe"]), "may carry"),
+        (dict(base, files=base["files"] + ["evil.py"]), "may carry"),
         (dict(base, files=[f for f in base["files"] if f != "module.js"]), "must be in the file list"),
         (dict(base, version="1.0"), "bad version"),
     ]:
@@ -91,11 +95,11 @@ try:
     seed = os.urandom(32)
     pub = ed.public_key(seed).hex()
 
-    def publish(index):
+    def publish(index, name="index.json"):
         raw = (json.dumps(index, indent=1, sort_keys=True) + "\n").encode()
-        with open(os.path.join(repo, "modules", "index.json"), "wb") as f:
+        with open(os.path.join(repo, "modules", name), "wb") as f:
             f.write(raw)
-        with open(os.path.join(repo, "modules", "index.json.sig"), "w") as f:
+        with open(os.path.join(repo, "modules", name + ".sig"), "w") as f:
             f.write(base64.b64encode(ed.sign(seed, raw)).decode())
         return raw
 
@@ -116,19 +120,20 @@ try:
     mm.BASE_URL = "http://127.0.0.1:%d/modules/" % srv.server_address[1]
     mm.PUBKEY_HEX = pub
 
+    # This repo has only index.json (format 1), like one published before server modules: it is still read.
     idx = mm.online_index(force=True)
-    check("visualizer" in idx["modules"], "signed index accepted")
+    check("visualizer" in idx["modules"], "signed index accepted (index.json, when there is no index2.json)")
     got = mm.install_online("visualizer")
     check(got["version"] == base["version"] and mm.installed()["visualizer"]["version"] == base["version"], "online install")
-    ov = mm.overview()
-    check(ov["modules"][0]["installed"] == base["version"] and not ov["modules"][0]["update"], "overview: installed, no update")
+    row = lambda: next(m for m in mm.overview()["modules"] if m["id"] == "visualizer")    # other modules have rows too
+    check(row()["installed"] == base["version"] and not row()["update"], "overview: installed, no update")
 
     # a newer version online shows as an update
     newer = json.loads(json.dumps(good))
     newer["modules"]["visualizer"]["version"] = "9.0.0"
     publish(newer)
     mm.online_index(force=True)
-    check(mm.overview()["modules"][0]["update"], "overview marks a newer online version as an update")
+    check(row()["update"], "overview marks a newer online version as an update")
     publish(good)
 
     # a file changed after signing -> refused, nothing replaced
@@ -161,21 +166,100 @@ try:
     publish(hostile)
     refused(lambda: mm.online_index(force=True), "a signed index with a hostile path", "bad file name")
 
+    # ---- a module with server code, from the online repo (SERVER_MODULES_PLAN.md) --------------------------------
+    sdir = os.path.join(repo, "modules", "srvmod")
+    os.makedirs(os.path.join(sdir, "server"))
+    smeta = {"id": "srvmod", "name": "Server module", "version": "1.0.0", "description": "test",
+             "files": ["module.json", "module.js", "server/__init__.py"]}
+    sfiles = {"module.json": json.dumps(smeta).encode(), "module.js": b"// manifest\n",
+              "server/__init__.py": b"def register(core):\n    pass\n"}
+    for rel, data in sfiles.items():
+        open(os.path.join(sdir, *rel.split("/")), "wb").write(data)
+    sentry = dict(smeta, sha256={r: hashlib.sha256(d).hexdigest() for r, d in sfiles.items()},
+                  sizes={r: len(d) for r, d in sfiles.items()})
+    with_server = {"format": 2, "generated": "test", "modules": {"visualizer": entry, "srvmod": sentry}}
+    # Server code in the old list is refused: an install from before server modules would refuse that whole list.
+    publish(dict(with_server, format=1))
+    refused(lambda: mm.online_index(force=True), "server files in a format 1 index", "format 1 index")
+    publish(good)
+    publish(with_server, "index2.json")
+    idx = mm.online_index(force=True)
+    check(idx["format"] == 2 and "srvmod" in idx["modules"], "index2.json is read when the repo has one; index.json stays as it was")
+    check(next(r for r in mm.overview()["modules"] if r["id"] == "srvmod")["server"], "overview: the offered module is server code")
+    mm.install_online("srvmod", index=idx)
+    spart = os.path.join(mm.SERVER_INSTALL_DIR, "srvmod", "server", "__init__.py")
+    check(mm.pending() == {"srvmod": {"action": "install", "version": "1.0.0", "server": True}}
+          and not os.path.exists(spart) and not os.path.exists(os.path.join(mm.INSTALL_DIR, "srvmod")),
+          "online install of server code: checked, stored, and waiting for the server's next start")
+    check(mm.apply_pending() == {"srvmod": None} and mm.pending() == {}, "the start puts it in place")
+    check(os.path.isfile(spart) and os.path.isfile(os.path.join(mm.INSTALL_DIR, "srvmod", "module.js"))
+          and not os.path.exists(os.path.join(mm.INSTALL_DIR, "srvmod", "server")),
+          "server files go to server_modules/, not under the web folder")
+    fp = mm.server_fingerprint("srvmod")
+    open(os.path.join(sdir, "server", "__init__.py"), "ab").write(b"import os\n")
+    refused(lambda: mm.install_online("srvmod", index=mm.online_index(force=True)), "a tampered server file", "does not match")
+    check(mm.server_fingerprint("srvmod") == fp and mm.pending() == {}, "a refused update leaves the server part alone and nothing waiting")
+    # module.json swapped for one that lists other files than the signed index does
+    open(os.path.join(sdir, "server", "__init__.py"), "wb").write(sfiles["server/__init__.py"])
+    other = json.dumps(dict(smeta, files=["module.json", "module.js"])).encode()
+    open(os.path.join(sdir, "module.json"), "wb").write(other)
+    lying = json.loads(json.dumps(with_server))
+    lying["modules"]["srvmod"]["sha256"]["module.json"] = hashlib.sha256(other).hexdigest()
+    lying["modules"]["srvmod"]["sizes"]["module.json"] = len(other)
+    publish(lying, "index2.json")
+    refused(lambda: mm.install_online("srvmod", index=mm.online_index(force=True)), "module.json and index disagree", "different files")
+    check(mm.pending() == {}, "... and nothing waits after the refusal")
+    os.remove(os.path.join(repo, "modules", "index2.json"))
+    os.remove(os.path.join(repo, "modules", "index2.json.sig"))
+
+    # ---- tools/publish_modules.py writes both lists ---------------------------------------------------------------
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import publish_modules
+    open(os.path.join(sdir, "module.json"), "wb").write(sfiles["module.json"])
+    keyfile = os.path.join(tmp, "signing.key")
+    open(keyfile, "w").write(seed.hex() + "\n")
+    real_source, real_argv = mm.SOURCE_DIR, sys.argv
+    mm.SOURCE_DIR, sys.argv = os.path.join(repo, "modules"), ["publish_modules.py", "--key", keyfile]
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            publish_modules.main()
+    finally:
+        mm.SOURCE_DIR, sys.argv = real_source, real_argv
+    full = json.load(open(os.path.join(repo, "modules", "index2.json")))
+    legacy = json.load(open(os.path.join(repo, "modules", "index.json")))
+    # what the folder holds, read here and not through module_manager: every module, and those an older install can
+    # take (nothing but .js files beside module.json)
+    folder = os.path.join(repo, "modules")
+    every = sorted(d for d in os.listdir(folder) if os.path.isfile(os.path.join(folder, d, "module.json")))
+    old_kind = [d for d in every
+                if all(f == "module.json" or f.endswith(".js")
+                       for f in json.load(open(os.path.join(folder, d, "module.json"), encoding="utf-8"))["files"])]
+    check(full["format"] == 2 and sorted(full["modules"]) == every and {"srvmod", "visualizer"} <= set(every),
+          "publish: index2.json lists every module")
+    check(legacy["format"] == 1 and sorted(legacy["modules"]) == old_kind
+          and "visualizer" in old_kind and "srvmod" not in old_kind,
+          "publish: index.json leaves out the modules with server code")
+    check(mm.online_index(force=True)["format"] == 2, "... and what it published is accepted")
+    os.remove(os.path.join(repo, "modules", "index2.json"))
+    check(mm.online_index(force=True)["format"] == 1, "... both lists")
+
     srv.shutdown()
 
-    # the real published index (if present) is signed by the key in module_manager.py
-    real = os.path.join(mm.SOURCE_DIR, "index.json")
-    if os.path.isfile(real):
-        import importlib
-        fresh = importlib.reload(mm)
+    # the real published lists (those present) are signed by the key in module_manager.py
+    import importlib
+    fresh = importlib.reload(mm)
+    for name in (fresh.LEGACY_INDEX_NAME, fresh.INDEX_NAME):
+        real = os.path.join(fresh.SOURCE_DIR, name)
+        if not os.path.isfile(real):
+            continue
         raw = open(real, "rb").read()
         sig = open(real + ".sig").read()
         fresh.check_index(raw, sig)
-        check(True, "modules/index.json verifies with the embedded public key")
+        check(True, "modules/%s verifies with the embedded public key" % name)
         for mid, ent in json.loads(raw)["modules"].items():
             for rel in ent["files"]:
                 data = open(os.path.join(fresh.SOURCE_DIR, mid, *rel.split("/")), "rb").read()
-                check(hashlib.sha256(data).hexdigest() == ent["sha256"][rel], "index is current for %s/%s (run tools/publish_modules.py)" % (mid, rel))
+                check(hashlib.sha256(data).hexdigest() == ent["sha256"][rel], "%s is current for %s/%s (run tools/publish_modules.py)" % (name, mid, rel))
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

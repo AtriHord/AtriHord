@@ -15,7 +15,7 @@
  *   scene.add(env.group); env.update(seconds); env.dispose();
  *   env.background: the clear colour this scene wants (a hex number), or null to keep the room's own
  *   env.stage: where the media screen stands in this place (settings.js normalizeStage), or none: the plain room's rules */
-import * as THREE from "../vendor/three.module.min.js";
+import * as THREE from "./vendor/three.module.min.js";
 import { rng, lin, pointLight, dirLight, createBuilder, bakedMaterial, twinkleMaterial, points, starField } from "./env_common.js";
 import { buildStation } from "./env_station.js";
 import { buildHub, buildBay } from "./env_station_places.js";
