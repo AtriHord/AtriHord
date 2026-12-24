@@ -219,7 +219,7 @@ both.
 | S4 **built** | 3D upconversion: `modules/stereo3d/` (`server/engine.py`, today's `stereo3d.py`; routes, settings, threads; `stereo3d.js`, `settings-3d.js`); core additions: settings of modules, GPU rows per module, events, `late_decorator`, threads after the modules | first GPU task and worker thread; `stereo_names.py` (which file names are 3D by nature) stays in the core |
 | Setup **built** | `module_setup.py`: `needs`, `setup/user.py`, `setup/root.sh`, `module_manager.py setup`; Settings → Modules shows what is missing | has to be there before the first `index2.json`; no module uses it yet |
 | S5 **built** | Smooth motion (interpolation): `modules/interp/` (`server/__init__.py`, `server/redo.py`, today's `interp_redo.py`; routes, share routes, settings, the redo after a cut; `interp.js`, `settings-interp.js`). First, on its own: `js/player-video.js` split out of `js/interp.js`: playing a video, the gear menu, "Stats for nerds" and the screen's rate belong to every video and stay in the core | first settings `check`; `_share_cached_source` stays in the core, the 3D module uses it too |
-| S6 | Upscaling | most entangled; depends on S4/S5 patterns |
+| S6 **built** | Upscaling: `modules/upscale/` (routes, share routes, settings, the job loop and the cache; `upscale.js`, `settings-upscale.js`). It provides `upscale.artwork`, `upscale.busy` and `upscale.lacks` to the watch site's artwork job, which stays in the core, and says what stays on removal (`upscale.leaves`) | most entangled; first use of `worker` / `worker_extra` to refuse work the GPU worker cannot do |
 | S7 | Auto-removal: move the existing feature as it is | like the others |
 | S8 | Auto-removal: generalized rules and the rule designer | new work, own design, see below |
 
@@ -249,6 +249,14 @@ block of `config.json` and the segments on the vision worker stay where they are
 their files, also for a viewer who had Smooth motion on; the gear is gone where its menu would be empty (watch, music
 and share pages) and holds only "Turn the picture" on the media page; no settings section, no GPU row,
 `/api/media/interp/*` is a 404, and a cut queues nothing for it.
+
+**Deploying S6.** Live upscaling is no longer part of `server.py`. On the host, before the safe restart that brings the
+new `server.py`: `venv/bin/python module_manager.py install upscale`. `server.py`, `gpu_control.py` and `web_files/` go
+together; the old `web_files/js/upscale.js` is no longer used and is deleted. The cache, the `live_upscale` block of
+`config.json`, `upscale_models.json`, `upscale_covers.json` and `upscale_cover_edges.json` stay where they are. An
+existing Caddy configuration keeps working (the script now comes from `/api/public/*`). Without the install: pictures and
+covers are shown as they are in the library, on the music page and on shared links; no settings section, no GPU row,
+`/api/media/upscale*` is a 404 (a POST a 405); the watch site makes no new 4K artwork and shows the copies it has.
 
 **Deploying the setup part.** `module_setup.py` is a new file next to `server.py`; `module_manager.py` and `module_host.py`
 import it at start, so the three go together.

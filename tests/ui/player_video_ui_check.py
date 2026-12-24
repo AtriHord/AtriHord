@@ -137,7 +137,7 @@ class Handler(BaseHTTPRequestHandler):
         m = re.match(r"js/modules/(\w+)/(.+)$", rel)
         full = os.path.normpath(os.path.join(WEB, rel))
         if m:
-            full = None if STATE["without"] else module_pages.file(m.group(1), m.group(2))
+            full = None if STATE["without"] and m.group(1) == "interp" else module_pages.file(m.group(1), m.group(2))
         if not full or not os.path.isfile(full) or not (m or full.startswith(WEB)):
             return self.send(404, b"not found", "text/plain")
         return self.file(full)
@@ -244,7 +244,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="player_video_")
     STATE["clip"], STATE["seg"] = make_media(tmp)
     STATE["catalog"] = catalog(tmp)
-    module_pages.install(stubbed=("interp",))
+    module_pages.install(stubbed=("interp", "upscale"))      # upscale: Smooth motion's settings stand behind its own
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     proc = subprocess.Popen(

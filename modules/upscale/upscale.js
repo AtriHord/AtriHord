@@ -1,7 +1,7 @@
 // Live upscaling in the preview, shared by the library (media.js) and the share
 // page (public_share.js). An image looked at for view_seconds - a music track's
 // cover at once - is upscaled on the GPU host until a zoom of zoom_factor on THIS
-// screen stays sharp ("Live upscaling" in server.py), then swapped in: decoded
+// screen stays sharp (server/__init__.py), then swapped in: decoded
 // off-screen first, then put into the same element, so its size, zoom and pan
 // stay where they are and nothing flashes. Something upscaled on an earlier
 // visit is swapped in on opening.

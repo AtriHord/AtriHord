@@ -12,6 +12,8 @@ import time
 BASE = os.environ.get("ATRIHORD_DIR") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SERVER = sys.argv[1]
 sys.path.insert(0, BASE)
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 
 tree = ast.parse(open(SERVER, encoding="utf-8").read())
 defs = {}
@@ -47,19 +49,22 @@ def load(name):
     resolve(lambda: exec(code, ns))
 
 
+import tempfile  # noqa: E402
+tmp = tempfile.TemporaryDirectory(prefix="upscale_ready_check_")
 load("app")
-ns["GPU"] = ns["gpu_control"].Control(lambda: {}, None, None)                # on, everything automatic
-load("media_upscale")
+# Live upscaling is an optional module (modules/upscale); GPU: on, everything automatic.
+up = module_part.load_beside(SERVER, "upscale", ns, load, tmp.name, CONFIG={}, GPU=ns["gpu_control"].Control(lambda: {}, None, None),
+                             worker_call=lambda path, timeout=3: {"state": "unavailable", "error": ""}).names
 created = time.time() - 120
-ns["get_authenticated_user"] = lambda: {"username": "alice", "role": "admin"}
-ns["root_visible_to"] = lambda user, root: True
-ns["plan_upscale"] = lambda root, path, w, h, **kw: ({"key": "k" * 40, "factor": 4, "model": "anime",
+up["get_authenticated_user"] = lambda: {"username": "alice", "role": "admin"}
+up["root_visible_to"] = lambda user, root: True
+up["plan_upscale"] = lambda root, path, w, h, **kw: ({"key": "k" * 40, "factor": 4, "model": "anime",
                                                "reason": "tag 1girl"}, None)
-ns["_touch_upscale"] = lambda key: {"factor": 4, "model": "anime", "reason": "tag 1girl", "out": [1600, 1200],
+up["_touch_upscale"] = lambda key: {"factor": 4, "model": "anime", "reason": "tag 1girl", "out": [1600, 1200],
                                     "seconds": 1.04, "created": created}
 with ns["app"].test_request_context("/api/media/upscale", method="POST",
                                     json={"root": "downloads", "path": "a/b.png", "need_w": 800, "need_h": 600}):
-    resp = resolve(lambda: ns["media_upscale"]())
+    resp = resolve(lambda: up["media_upscale"]())
 data = (resp[0] if isinstance(resp, tuple) else resp).get_json()
 want = {"status": "ready", "factor": 4, "model": "anime", "reason": "tag 1girl", "width": 1600, "height": 1200,
         "seconds": 1.04, "created": created}

@@ -333,21 +333,26 @@ infoRequestUrl = (f) =>
   `/api/public/share/${token}/info?path=${encodeURIComponent(f.path)}`
   + `&root=${encodeURIComponent(f.root || '')}`;
 
-// Live upscaling (js/upscale.js), through the share's own routes: the server
-// answers only for files this share covers, and only while Settings allow it
-// on shared links (public_share_upscale in server.py).
-upscaleRoutes.config = `/api/public/share/${token}/upscale/config`;
-upscaleRoutes.ask = `/api/public/share/${token}/upscale`;
-upscaleRoutes.quietWhenOff = true;
-upscaleRoutes.setModel = null;           // a visitor does not re-decide the library's models
-loadUpscaleConfig();
+// Live upscaling (modules/upscale), where the server has it, through the share's
+// own routes: the server answers only for files this share covers, and only
+// while Settings allow it on shared links (public_share_upscale there).
+if (typeof upscaleRoutes === 'object') {
+  upscaleRoutes.config = `/api/public/share/${token}/upscale/config`;
+  upscaleRoutes.ask = `/api/public/share/${token}/upscale`;
+  upscaleRoutes.quietWhenOff = true;
+  upscaleRoutes.setModel = null;           // a visitor does not re-decide the library's models
+  loadUpscaleConfig();
+}
+function upscaleShown(img, f) {
+  if (typeof startLiveUpscale === 'function') startLiveUpscale(img, f);
+}
 // Smooth motion (modules/interp), where the server has it: only what is cached already.
 if (typeof interpRoutes === 'object') {
   interpRoutes.config = `/api/public/share/${token}/interp/config`;
   interpRoutes.seg = `/api/public/share/${token}/interp/seg`;
   interpRoutes.cacheOnly = true;
 }
-// What the preview shows now, for upscale.js.
+// What the preview shows now, for the module upscale.
 let currentPreviewKey = '';
 
 function openPreview(f, previewList = activePreviewList, { push = true } = {}) {
@@ -371,7 +376,7 @@ function openPreview(f, previewList = activePreviewList, { push = true } = {}) {
   clearPreviewBody();
   currentPreviewEl = null;
   currentPreviewKey = `${f.root || ''} ${f.path}`;
-  resetLiveUpscale();
+  if (typeof resetLiveUpscale === 'function') resetLiveUpscale();
   setPreviewBackground('');
   modal.classList.remove('fullscreen-media');
 
@@ -385,7 +390,7 @@ function openPreview(f, previewList = activePreviewList, { push = true } = {}) {
       if (img.dataset.upscaled) return;
       applyMediaSizing(img, img.naturalWidth, img.naturalHeight);
       img.style.opacity = '1';
-      startLiveUpscale(img, f);
+      upscaleShown(img, f);
     });
     img.src = f.url;
     enableImageZoomPan(img);
@@ -430,8 +435,8 @@ function openPreview(f, previewList = activePreviewList, { push = true } = {}) {
       applyMediaSizing(cover, probe.naturalWidth, probe.naturalHeight);
       body.appendChild(wrapWithCustomControls(audio, { coverEl: cover }));
       // Upscaled like a picture, once it has its size on screen (see media.js).
-      if (cover.complete && cover.naturalWidth) startLiveUpscale(cover, f);
-      else cover.addEventListener('load', () => startLiveUpscale(cover, f), { once: true });
+      if (cover.complete && cover.naturalWidth) upscaleShown(cover, f);
+      else cover.addEventListener('load', () => upscaleShown(cover, f), { once: true });
     }, { once: true });
     probe.addEventListener('error', () => {
       body.appendChild(wrapWithCustomControls(audio, { audioOnly: true }));

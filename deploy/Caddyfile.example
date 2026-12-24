@@ -8,7 +8,7 @@ auth.example.org {
 media.example.org {
 	# Public share links must work without signing in: let them past the auth check. The server
 	# serves only the share viewer's own scripts without a login (see anon_allowed_files in server.py).
-	@public path /share/* /api/public/* /css/* /js/public_share.js /js/gallery.js /js/player.js /js/overlay-dismiss.js /js/upscale.js
+	@public path /share/* /api/public/* /css/* /js/public_share.js /js/gallery.js /js/player.js /js/overlay-dismiss.js
 	handle @public {
 		# Never let a visitor choose their own identity: strip anything that looks like the auth headers.
 		reverse_proxy 127.0.0.1:8000 {
