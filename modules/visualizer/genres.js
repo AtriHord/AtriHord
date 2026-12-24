@@ -439,6 +439,13 @@
     'String Lights':     'pop folk house',
     'Zen Garden':        'ambient folk cinematic',
     'Wave Scales':       'house folk synthwave',
+    'Afterburner':       'hard dnb trance',
+    'Flight Deck':       'trance synthwave cinematic',
+    'Convoy':            'cinematic synthwave techno',
+    'Airlock':           'industrial dubstep techno',
+    'Wormhole Transit':  'trance psy hard',
+    'Wormhole Mouth':    'cinematic ambient trance',
+    'Low Orbit':         'ambient cinematic synthwave',
   };
   const PENALTY = [0, 0.2, 0.4];
   const OWN = 'AtriHord - ';
