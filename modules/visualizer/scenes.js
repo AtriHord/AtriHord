@@ -1626,12 +1626,49 @@ float ${pre}F(vec2 x) {
   return v;
 }`;
 
-  // -- Rain Glass: drops run down a pane in three sizes, each with a trail of beads behind it; a drop belongs to one
-  //    band, swells with it and flares on its onset. Behind the glass, lights out of focus. q13 is the way run.
+  // -- Rain Glass: rain on a window pane at night. Behind the glass, lights out of focus. On it, drops in three
+  //    sizes run down, and small still droplets cling to it; a drop belongs to one band, swells with it and its rim
+  //    lights on the band's onset. q13 is the way run.
+  //    The look (owner, 2026-12-24: the scene "looks like semen" - it was filled balls, each with a thin tapering
+  //    tail that wiggled and travelled with it): water, not balls. A drop is a lens: it shows the lights behind
+  //    the glass upside down and small, with a rim of light on its lower edge and a glint; the rest of it is
+  //    clear. Behind a running drop stays a rivulet, as on a real pane (compared with photographs, 2026-12-24):
+  //    a long thread of water, most of the drop's width (the drop is the swelling at its end), that lies where the drop ran - straight runs and jogs to the side, fixed on the
+  //    glass, the drop follows them - and swells and narrows along its way. Drops and droplets are not quite
+  //    round.
   const f02RainComp = (C) => `
 ${f02H2('rg')}
-vec3 rgLayer(vec2 p, float n, float tt, float seed) {
+// the lights behind the glass: big discs out of focus and a second, finer set
+vec3 rgLights(vec2 p) {
+  vec3 acc = vec3(0.0);
+  for (int i = 0; i < 2; i++) {
+    float k = float(i);
+    vec2 bg = p * (2.2 + 2.3 * k) + vec2(q12 * (0.05 + 0.04 * k) + 5.7 * k, 3.1 * k);
+    float bh = rgH(floor(bg) + 31.0 + 17.0 * k);
+    float bd = length(fract(bg) - 0.5 - (vec2(fract(bh * 7.3), fract(bh * 13.7)) - 0.5) * 0.3);
+    float band = floor(bh * 3.0);
+    ${BAND_LVL}
+    acc += smoothstep(0.34, 0.2 + 0.08 * k, bd) * (0.1 + 0.3 * lvl + 0.25 * env) * (1.0 - 0.45 * k)
+      * step(0.3 + 0.2 * k, fract(bh * 5.3)) * ${BAND3};
+  }
+  return acc;
+}
+// a value 0..1 that wanders along t: it holds, then moves on
+float rgP(float t, float seed) {
+  return mix(rgH(vec2(floor(t), seed)), rgH(vec2(floor(t) + 1.0, seed)), smoothstep(0.2, 0.8, fract(t)));
+}
+// what a drop shows: d = the offset from its middle over its radius (y down), sd = how far out (1 = its edge),
+// at = where the lights it bends are, bandc and lit = its band and how much of it is there
+vec3 rgLens(vec2 d, float sd, vec2 at, vec3 bandc, float lit) {
+  vec3 col = rgLights(at) * 1.4 + bandc * 0.03;
+  col += bandc * smoothstep(0.6, 0.98, sd) * (0.12 + 0.88 * clamp(0.5 + 0.6 * d.y, 0.0, 1.0)) * lit;
+  col += (bandc * 0.5 + 0.3) * smoothstep(0.3, 0.1, length(d + vec2(0.3, 0.4))) * (0.5 + 0.5 * lit);
+  return col;
+}
+// the running drops of one size: xyz = their light, w = how much of the glass behind they cover
+vec4 rgLayer(vec2 p, float n, float tt, float seed) {
   vec2 g = vec2(p.x * n + seed * 7.3, p.y * n * 0.35);
+  float gy = g.y;                                                   // the place on the glass
   float cx = floor(g.x);
   float hc = rgH(vec2(cx, seed));
   g.y -= tt * (0.5 + 0.8 * hc) + hc * 17.0;
@@ -1639,28 +1676,57 @@ vec3 rgLayer(vec2 p, float n, float tt, float seed) {
   float h = rgH(vec2(cx + seed * 13.0, mod(row, 512.0)));
   float band = floor(h * 3.0);
   ${BAND_LVL}
+  vec3 bandc = ${BAND3};
   float fy = fract(g.y);
-  float ox = (fract(h * 7.31) - 0.5) * 0.45 + 0.05 * sin(g.y * 5.0 + h * 30.0);
+  // the way the water takes down this strip of glass: straight runs and jogs to the side, the same for every drop
+  float ps = hc * 61.0 + seed * 9.0;
+  float ox = (rgP(gy * 1.6, ps) - 0.5) * 0.3 + (rgP(gy * 5.3, ps + 3.0) - 0.5) * 0.1;
   float dx = fract(g.x) - 0.5 - ox;
   float dy = (fy - 0.78) / 0.35;
-  float s = 0.11 + 0.08 * fract(h * 3.7) + 0.07 * lvl + 0.1 * env;
-  float drop = smoothstep(s, s * 0.7, length(vec2(dx, dy * 0.8)));
-  float glint = smoothstep(s * 0.3, s * 0.1, length(vec2(dx + s * 0.3, dy * 0.8 + s * 0.35)));
+  float s = 0.1 + 0.07 * fract(h * 3.7) + 0.05 * lvl + 0.06 * env;
+  float lit = min(1.3, 0.3 + 0.6 * lvl + 0.7 * env);
+  // the drop, where the way is at its own height: taller than wide, a little lopsided
+  float gc = gy - (fy - 0.78);
+  float hx = fract(g.x) - 0.5 - (rgP(gc * 1.6, ps) - 0.5) * 0.3 - (rgP(gc * 5.3, ps + 3.0) - 0.5) * 0.1;
+  float sd = length(vec2(hx * 1.2, dy * (dy < 0.0 ? 0.5 : 0.85))) / s * (1.0 + 0.08 * sin(2.0 * atan(dy, hx) + h * 40.0));
+  float m = smoothstep(1.0, 0.85, sd);
+  vec3 col = rgLens(vec2(hx, dy) / s, sd, p - vec2(hx, dy) * (7.0 / n), bandc, lit);
+  // the rivulet it leaves: a long thread of water up the glass that swells and narrows on its way. It bends the
+  // lights behind it sideways; its edges and a line along it take the band's light
   float up = clamp(fy / 0.78, 0.0, 1.0);
-  float tw = s * 0.4 * up + 1e-4;
-  float trail = smoothstep(tw, tw * 0.4, abs(dx)) * step(fy, 0.78) * up * up * (0.55 + 0.45 * sin(dy * 7.0 + h * 20.0));
-  float there = step(0.4, fract(h * 5.3));
-  return there * (drop * (0.3 + 0.7 * lvl + 0.9 * env) + glint * 0.9 + trail * (0.18 + 0.4 * lvl + 0.3 * env)) * ${BAND3};
+  float tw = s * (0.5 + 0.22 * up) * (0.5 + 0.5 * rgP(gy * 7.0, ps + 7.0));
+  float u = dx / tw;
+  float tm = smoothstep(1.0, 0.8, abs(u)) * step(fy, 0.78) * smoothstep(0.0, 0.2, up);
+  vec3 tcol = rgLights(p - vec2(dx * 9.0 / n, 0.0)) * 1.3 + bandc * (0.03
+    + (smoothstep(0.5, 0.95, abs(u)) * 0.35 + smoothstep(0.35, 0.0, abs(u + 0.35)) * 0.25) * lit * (0.4 + 0.6 * up));
+  float there = step(0.58, fract(h * 5.3));
+  return there * vec4(m * col + (1.0 - m) * tm * tcol, m + (1.0 - m) * tm * 0.85);
+}
+// the still droplets
+vec4 rgStill(vec2 p) {
+  vec2 g = p * 15.0;
+  float h = rgH(floor(g) + 71.0);
+  float band = floor(h * 3.0);
+  ${BAND_LVL}
+  vec2 d = fract(g) - 0.5 - (vec2(fract(h * 7.3), fract(h * 13.7)) - 0.5) * 0.5;
+  float s = 0.05 + 0.17 * fract(h * 3.7) * fract(h * 3.7);
+  d *= vec2(0.85 + 0.4 * fract(h * 9.1), 0.7 + 0.3 * fract(h * 11.3));
+  d.y *= d.y < 0.0 ? 1.0 : 0.8 + 0.4 * fract(h * 17.9);
+  float sd = length(d) / s * (1.0 + 0.1 * sin(2.0 * atan(d.y, d.x) + h * 40.0));
+  float m = smoothstep(1.0, 0.8, sd) * step(0.4, fract(h * 5.3));
+  return m * vec4(rgLens(d / s, sd, p - d * 0.45, ${BAND3}, 0.25 + 0.6 * lvl + 0.6 * env), 1.0);
 }
 shader_body {
   ${f02P}
-  vec2 bg = p * 2.2 + vec2(q12 * 0.05, 0.0);
-  float bh = rgH(floor(bg) + 31.0);
-  float bd = length(fract(bg) - 0.5 - (vec2(fract(bh * 7.3), fract(bh * 13.7)) - 0.5) * 0.5);
-  float band = floor(bh * 3.0);
-  ${BAND_LVL}
-  vec3 ch = smoothstep(0.34, 0.2, bd) * (0.1 + 0.3 * lvl + 0.25 * env) * step(0.3, fract(bh * 5.3)) * ${BAND3};
-  ch += rgLayer(p, 5.0, q13, 1.0) + 0.8 * rgLayer(p, 8.0, q13 * 0.8, 2.0) + 0.6 * rgLayer(p, 13.0, q13 * 0.6, 3.0);
+  vec3 ch = rgLights(p);
+  vec4 l = rgStill(p);
+  ch = ch * (1.0 - l.w) + l.xyz * 0.8;
+  l = rgLayer(p, 12.0, q13 * 0.6, 3.0);
+  ch = ch * (1.0 - l.w) + l.xyz * 0.7;
+  l = rgLayer(p, 7.5, q13 * 0.8, 2.0);
+  ch = ch * (1.0 - l.w) + l.xyz * 0.85;
+  l = rgLayer(p, 4.5, q13, 1.0);
+  ch = ch * (1.0 - l.w) + l.xyz;
   ${tail(C, 'uv.y', '0.3 + 0.3 * uv.y')}
 }`;
 
@@ -5926,7 +5992,7 @@ shader_body {
     "Pulse Field": '2026-11-14 12:06',
     "Radar Sweep": '2026-12-13 12:17',
     "Rail Rush": '2026-12-13 12:17',
-    "Rain Glass": '2026-12-13 12:33',
+    "Rain Glass": '2026-12-24 15:50',
     "Reese Coil": '2026-12-21 23:13',
     "Ribbon Twirl": '2026-12-21 19:00',
     "Ring Tunnel": '2026-11-14 12:06',
