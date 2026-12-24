@@ -1,0 +1,44 @@
+{
+  "id": "watch",
+  "name": "Watch site",
+  "version": "1.0.0",
+  "description": "Movies and series out of your libraries, at /watch or on a host name of its own: artwork, cast and ratings from TMDb and IMDb, continue watching for every account, and a button that skips intros and outros.",
+  "install_default": true,
+  "hosts": {
+    "watch": "watch.html"
+  },
+  "root_pages": [
+    "watch.html"
+  ],
+  "files": [
+    "module.json",
+    "module.js",
+    "watch.html",
+    "watch.js",
+    "watch.css",
+    "settings-watch.js",
+    "settings-watch.css",
+    "server/__init__.py",
+    "server/watch_library.py",
+    "server/watch_metadata.py",
+    "server/watch_skip.py"
+  ],
+  "pages": {
+    "watch.html": {
+      "head": [
+        "watch.css"
+      ],
+      "after": [
+        "watch.js"
+      ]
+    },
+    "media.html": {
+      "head": [
+        "settings-watch.css"
+      ],
+      "before": [
+        "settings-watch.js"
+      ]
+    }
+  }
+}

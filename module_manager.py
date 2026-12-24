@@ -77,6 +77,10 @@ BROWSER_TYPES = (".js", ".css", ".html", ".webp", ".txt")       # .txt: the lice
 # the module that the server also serves at /<name>, to every signed-in account, where it has no page of that name.
 PAGE_RE = re.compile(r"^[a-z0-9_-]{1,40}\.html$")
 PAGE_SLOTS = {"head": ".css", "before": ".js", "after": ".js"}
+# "hosts": {"watch": "watch.html"} makes a root page a site: it is the front page of the hosts an admin gives it
+# (watch.* until then) and has the short path /watch (module_host.py). Not a name whose addresses the server uses.
+HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$")
+HOST_TAKEN = ("api", "app", "css", "downloads", "js", "login", "logout", "party", "share")
 MAX_FILES = 64
 MAX_MODULE_BYTES = 8 * 1024 * 1024
 MAX_INDEX_BYTES = 512 * 1024
@@ -157,6 +161,10 @@ def check_manifest(m, expect_id=None):
     if (not isinstance(root_pages, list) or len(root_pages) > 8
             or any(not isinstance(n, str) or n not in browser or not PAGE_RE.match(n) for n in root_pages)):
         raise ModuleError("%s: root_pages must list .html files at the top of the module" % mid)
+    hosts = m.get("hosts", {})
+    if (not isinstance(hosts, dict) or len(hosts) > 1
+            or any(not isinstance(n, str) or not HOST_RE.match(n) or n in HOST_TAKEN or p not in root_pages for n, p in hosts.items())):
+        raise ModuleError("%s: hosts must be one name with one of the root_pages, like {\"watch\": \"watch.html\"}" % mid)
     return m
 
 

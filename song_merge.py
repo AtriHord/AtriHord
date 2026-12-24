@@ -61,6 +61,8 @@ import unicodedata
 
 import numpy as np
 
+import chromaprint
+
 TRASH_DIR_NAME = ".trash"
 MUSIC_DIR = "youtube_music"
 # The sound, as song_content_dedup.py measures it (calibrated 2026-09-20 on
@@ -243,34 +245,11 @@ FP_MIN_COVER = 0.88
 TONE_MAX_DB = 2.5            # per octave band: copies of one master 0-2 dB, a bass boost 4-12
 _POP = np.array([bin(i).count("1") for i in range(256)], dtype=np.uint8)
 _BANDS = [40, 80, 160, 320, 640, 1280, 2560, 5120, 10240]
-_cp = None
-
-
-def _chromaprint():
-    global _cp
-    if _cp is None:
-        import ctypes
-        try:
-            lib = ctypes.CDLL("libchromaprint.so.1")
-        except OSError:
-            _cp = False
-            return _cp
-        lib.chromaprint_new.restype = ctypes.c_void_p
-        lib.chromaprint_new.argtypes = [ctypes.c_int]
-        lib.chromaprint_start.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
-        lib.chromaprint_feed.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
-        lib.chromaprint_finish.argtypes = [ctypes.c_void_p]
-        lib.chromaprint_get_raw_fingerprint.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.POINTER(ctypes.c_uint32)),
-                                                       ctypes.POINTER(ctypes.c_int)]
-        lib.chromaprint_free.argtypes = [ctypes.c_void_p]
-        lib.chromaprint_dealloc.argtypes = [ctypes.c_void_p]
-        _cp = lib
-    return _cp
 
 
 def fingerprint(path):
     """The track's raw Chromaprint (uint32 array), or None."""
-    lib = _chromaprint()
+    lib = chromaprint.library()
     if not lib:
         return None
     import ctypes
@@ -370,7 +349,7 @@ def same(path_a, path_b, dur_a=0.0, dur_b=0.0):
     if apart > MAX_APART_S:
         return {"same": False, "loudness": 0.0, "attacks": 0.0, "apart": round(apart, 2)}
     fa = fingerprint(path_a)
-    if fa is None and _chromaprint():
+    if fa is None and chromaprint.library():
         return None
     if fa is not None:
         fb = fingerprint(path_b)

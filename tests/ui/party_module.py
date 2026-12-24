@@ -11,14 +11,20 @@ ROOT = module_pages.ROOT
 module_file = module_pages.file                     # (module_id, relative_name): any installed module's browser file
 
 
-def load(app, base_dir, exports, restart=None, also=()):
+def load(app, base_dir, exports, restart=None, also=(), stubbed=()):
     """Install modules/party of this checkout into a temp folder and load it into `app` the way server.py does.
-    `also`: browser-only modules to install beside it, e.g. ("vr",).
+    `also`: browser-only modules to install beside it, e.g. ("vr",). `stubbed`: modules whose server part is put in place
+    but not loaded: their pages and scripts are there, the caller answers their requests.
     Returns (host, module): the module_host.Host and the loaded module object (PARTY, party_start, ... are its attributes)."""
     module_pages.temp_install(("party",) + tuple(also), "party_module_")
-    module_host = module_pages.imports()[0]
+    module_host, mm = module_pages.imports()
     host = module_host.Host(app, base_dir, exports=exports, restart=restart, cache_s=0)
     host.load_all()
+    for mid in stubbed:
+        mm.install_local(mid)
+    mm.apply_pending()
+    for mid in stubbed:
+        host.loaded[mid] = {"version": mm.server_installed()[mid]["version"], "error": None, "fingerprint": None}
     if not host.running("party"):
         error = host.loaded.get("party", {}).get("error") or host.notes.get("party") or "it was not found"
         raise RuntimeError("the party module did not load: %s" % error)

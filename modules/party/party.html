@@ -13,7 +13,8 @@
 </head>
 <body class="ah pv">
   <!-- /party/<token> for someone who is not signed in: sees and hears the room, controls nothing.
-       party_view.js. A signed-in browser never gets this page; it is sent to the unit's own. -->
+       party_view.js. A signed-in browser is sent to the unit's own page, and gets this one only when
+       that page is a module this server does not have. -->
   <header class="pv-top">
     <h1>Watch together</h1>
     <span class="ah-badge" id="pvStatus" role="status">Connecting…</span>

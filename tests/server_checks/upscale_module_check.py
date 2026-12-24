@@ -38,7 +38,6 @@ os.makedirs(os.environ["MEDIA_AI_DIR"])
 
 import module_part                      # noqa: E402
 import gpu_control                      # noqa: E402
-import watch_metadata                   # noqa: E402
 from PIL import Image                   # noqa: E402
 
 ok = True
@@ -126,8 +125,7 @@ ns.update(CONFIG_FILE=os.path.join(TMP, "config.json"), BASE_DIR=TMP, get_authen
           load_shares=lambda: [{"id": "tok", "kind": "folder", "path": "shared", "root": "downloads"}],
           get_root=lambda root_id: {"id": root_id, "path": LIB} if root_id == "downloads" else None,
           root_visible_to=lambda user, root: root == "downloads", media_dimensions_map=lambda: {})
-for name in ("app", "CONFIG", "DEFAULT_CONFIG", "SETTINGS_SCHEMA", "watch_meta_settings_get", "watch_meta_upscale", "watch_art",
-             "_meta_upscale_job"):
+for name in ("app", "CONFIG", "DEFAULT_CONFIG", "SETTINGS_SCHEMA"):
     load(name)
 app = ns["app"]
 
@@ -136,7 +134,7 @@ EXPORTS = next(kw.value for n in tree.body if isinstance(n, ast.Assign) and n.ta
                for kw in n.value.keywords if kw.arg == "exports")
 routes = [d.args[0].value for f in defs.values() if isinstance(f, ast.FunctionDef) for d in f.decorator_list
           if isinstance(d, ast.Call) and getattr(d.func, "attr", "") == "route" and "upscale" in str(d.args[0].value)]
-check("server.py has no upscaling route of its own but the watch site's artwork", routes == ["/api/watch/meta/upscale"], routes)
+check("server.py has no upscaling route of its own", routes == [], routes)
 check("... no default and no section", "live_upscale" not in ns["DEFAULT_CONFIG"]
       and "live_upscale" not in [s["id"] for s in ns["SETTINGS_SCHEMA"]])
 
@@ -153,7 +151,10 @@ check("the GPU settings have no row for it", "upscale" not in
       [t["id"] for t in gpu_control.TASKS if not t.get("module") or Nobody.running(t["module"])]
       and "upscale" in gpu_control.TASK_IDS)
 
-# ---- the watch site's artwork
+# ---- the watch site's artwork (modules/watch), on a host of its own that has no upscaling
+watch_part = module_part.load_beside(SERVER, "watch", ns, load, TMP, GPU=gpu_control.Control(lambda: {}, None, None))
+watch = watch_part.names
+watch_metadata = watch["watch_metadata"]
 ART = os.path.join(TMP, "art", "show1")
 os.makedirs(ART)
 for name, data in (("poster.jpg", b"master"), ("poster.up.webp", b"4K copy")):
@@ -167,16 +168,15 @@ meta_cache = types.SimpleNamespace(path=lambda owner, name: os.path.join(TMP, "a
 todo = [("show1", "poster.jpg", "photo", (1000, 1500))]
 watch_metadata.pending_upscales = lambda *a: (list(todo), 3)
 watch_metadata.summary = lambda *a: {}
-ns.update(watch_metadata=watch_metadata, _meta_store=store, _meta_cache=meta_cache, _meta_creds=lambda: {},
-          _meta_catalog=lambda: {"shows": {"show1": {"root": "downloads"}}},
-          _meta_imdb=types.SimpleNamespace(updated=lambda: None),
-          GPU=gpu_control.Control(lambda: {}, None, None))
-status, data = call(ns, "watch_meta_settings_get", "/api/watch/meta/settings")
+watch.update(_meta_store=store, _meta_cache=meta_cache, _meta_creds=lambda: {},
+             _meta_catalog=lambda: {"shows": {"show1": {"root": "downloads"}}},
+             _meta_imdb=types.SimpleNamespace(updated=lambda: None))
+status, data = call(watch, "watch_meta_settings_get", "/api/watch/meta/settings")
 check("the watch settings answer, and say there is no upscaling", status == 200 and data["upscale"] is None, (status, data))
-check("... its button is gone too", call(ns, "watch_meta_upscale", "/api/watch/meta/upscale", method="POST")[0] == 404)
-check("... and the hourly round starts no job", resolve(lambda: ns["_meta_upscale_job"]()) is False)
+check("... its button is gone too", call(watch, "watch_meta_upscale", "/api/watch/meta/upscale", method="POST")[0] == 404)
+check("... and the hourly round starts no job", watch["_meta_upscale_job"]() is False)
 with app.test_request_context("/api/watch/art/show1/poster.jpg"):
-    resp = resolve(lambda: ns["watch_art"]("show1", "poster.jpg"))
+    resp = watch["watch_art"]("show1", "poster.jpg")
     resp.direct_passthrough = False
     body = resp.get_data()
     resp.close()
@@ -186,6 +186,7 @@ check("a 4K copy made earlier is still what the watch site shows", resp.status_c
 part = module_part.load_beside(SERVER, "upscale", ns, load, TMP, worker_call=fake_worker_call)
 up, host = part.names, part.host
 ns["MODULES"] = host
+watch_part.host.provided.update({name: host.get(name) for name in ("upscale.artwork", "upscale.busy", "upscale.lacks")})
 ns["CONFIG"]["live_upscale"].update(cache_dir=CACHE)
 up["worker_upscale_limit_px"] = lambda refresh=False: 256_000_000
 exported = {k.value for k in EXPORTS.keys}
@@ -376,7 +377,7 @@ def round_of_artwork():
 
 round_of_artwork()
 check("the watch artwork waits, no picture is marked as failed", state["waiting"] and not failed, (state, failed))
-status, data = call(ns, "watch_meta_settings_get", "/api/watch/meta/settings")
+status, data = call(watch, "watch_meta_settings_get", "/api/watch/meta/settings")
 said.append(data["upscale"]["gpu_off"])
 check("... and its settings say why", data["upscale"]["enabled"] and data["upscale"]["pending"] == 1
       and "not installed on the GPU worker" in (data["upscale"]["gpu_off"] or ""), data["upscale"])
@@ -385,7 +386,7 @@ round_of_artwork()
 check("... the same when one of its two models is missing", state["waiting"] and not failed, (state, failed))
 worker_has(upscale={"ok": True, "missing": [], "models": ALL})
 check("with everything there it does not wait, and nothing is said", host.get("upscale.busy")() is False
-      and call(ns, "watch_meta_settings_get", "/api/watch/meta/settings")[1]["upscale"]["gpu_off"] is None)
+      and call(watch, "watch_meta_settings_get", "/api/watch/meta/settings")[1]["upscale"]["gpu_off"] is None)
 ask("shared/two.png")
 check("somebody's own picture goes before the artwork", host.get("upscale.busy")() is True)
 forget()

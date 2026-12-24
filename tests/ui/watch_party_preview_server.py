@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """watch.html with watch together, locally: the real web_files/, the real party module (modules/party)
-the real VR viewer (modules/vr) and the real watch_library.py over a small fixture library of generated clips. Needs Flask,
+the real VR viewer (modules/vr) and the real page and watch_library.py of the watch module (modules/watch) over a small fixture library of generated clips. Needs Flask,
 ffmpeg and ffprobe (without a local Flask the pure-Python one in the repo's venv/ is used).
 
     python tests/ui/watch_party_preview_server.py [port] [state dir]     # default 8895, a temp dir
@@ -28,8 +28,8 @@ from flask import Flask, Response, jsonify, redirect, request, send_file, send_f
 
 import module_pages  # noqa: E402
 import party_module  # noqa: E402
-import watch_library as wl  # noqa: E402
 
+wl = module_pages.server_file("watch", "watch_library")
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8895
 STATE = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else tempfile.mkdtemp(prefix="watch_party_")
 MEDIA = os.path.join(STATE, "media")
@@ -98,7 +98,8 @@ exports = {"__name__": "server_helpers", "app": app, "os": os, "jsonify": jsonif
 wanted = {"send_media_file", "reject_cross_site_writes", "add_security_headers"}
 exec(compile(ast.Module(body=[n for n in ast.parse(SRC).body if isinstance(n, ast.FunctionDef) and n.name in wanted],
                         type_ignores=[]), SERVER, "exec"), exports)
-host, _ = party_module.load(app, STATE, exports, restart=Restart(), also=("vr",))
+# modules/watch is put in place for its page and scripts; its server part is not loaded, /api/watch/* is answered below.
+host, _ = party_module.load(app, STATE, exports, restart=Restart(), also=("vr",), stubbed=("watch",))
 
 
 @app.route("/api/watch/library")
@@ -148,9 +149,9 @@ def party_files(name):
     return resp
 
 
-@app.route("/js/modules/vr/<path:name>")
-def vr_files(name):
-    path = party_module.module_file("vr", name)
+@app.route("/js/modules/<any(vr, watch):mid>/<path:name>")
+def module_files(mid, name):
+    path = party_module.module_file(mid, name)
     if not path:
         return "404 Not Found", 404
     resp = send_file(path, mimetype=module_pages.content_type(path))
@@ -166,8 +167,16 @@ def vr_page():
 
 
 @app.route("/")
+@app.route("/watch")
+@app.route("/watch.html")
+def watch_page():
+    resp = Response(party_module.page_html(host, host.root_pages()["watch.html"]), mimetype="text/html")
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 @app.route("/<path:name>")
-def web(name="watch.html"):
+def web(name):
     resp = send_from_directory(os.path.join(ROOT, "web_files"), name)
     if name.endswith(".html"):
         resp.close()                                    # found; sent with its module slots filled

@@ -138,13 +138,6 @@ dialog.settings-card .btn { width: auto; padding: 8px 18px; border-radius: 999px
 }
 .settings-toast.is-error { background: var(--down); }
 
-/* the watch folder picker */
-.watch-crumbs { margin: 10px 0; font-size: 0.88rem; color: var(--muted); }
-.watch-crumb { padding: 0; border: 0; background: none; color: var(--accent-hover); font: inherit; cursor: pointer; }
-.watch-dir-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; max-height: 320px; overflow: auto; }
-.watch-dir { width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); color: var(--ink); font: inherit; font-size: 0.85rem; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
-.watch-dir:hover { background: var(--surface-hover); }
-
 /* GPU */
 .gpu-switch { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
 .gpu-switch-label { display: block; margin: 0 0 4px; font-size: 1rem; font-weight: 600; color: var(--ink); }

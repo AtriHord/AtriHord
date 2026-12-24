@@ -78,6 +78,11 @@ try:
     refused(lambda: mm.install_local("../etc"), "a path as module id", "bad module id")
 
     # manifest rules
+    site = {"id": "site", "name": "Site", "version": "1.0.0", "description": "", "files": ["module.json", "module.js", "site.html", "server/__init__.py"], "root_pages": ["site.html"]}
+    check(mm.check_manifest(dict(site, hosts={"site": "site.html"}))["hosts"] == {"site": "site.html"}, "hosts: one name for a root page")
+    for bad in ({"site": "other.html"}, {"Site": "site.html"}, {"a.b": "site.html"}, {"": "site.html"}, {"-a": "site.html"}, {"api": "site.html"},
+                {"share": "site.html"}, {"a": "site.html", "b": "site.html"}, ["site"], "site", None, {"site": ["site.html"]}):
+        refused(lambda: mm.check_manifest(dict(site, hosts=bad)), "hosts %r" % (bad,), "hosts must be")
     base = mm.read_manifest(os.path.join(mm.SOURCE_DIR, "visualizer"))
     for bad, needle in [
         (dict(base, files=base["files"] + ["../../server.py"]), "bad file name"),

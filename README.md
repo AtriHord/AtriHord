@@ -60,6 +60,14 @@ a per-user API token (`X-API-Key`; create it with `api_token.py`).
 3. Put Caddy in front: `deploy/Caddyfile.example` (forward auth to Authelia, public share links let through) and
    the Authelia rule in `deploy/authelia-access-control.example.yml`.
 
+**The watch site** is at `/watch`, and it is the front page of every host whose name begins with `watch.`. Settings →
+Watch → Addresses changes that: any host name can be its front page, also on another domain, and `watch.*` can be
+deleted. For a new address set up its DNS name, add it to the reverse proxy and to Authelia's rule (the examples show
+where), and set `MEDIA_PUBLIC_URL` so that the sites link to each other. On another domain Authelia needs a sign-in site
+in that domain, which goes into `MEDIA_AUTH_URL` behind the first one; people sign in there once more, and what their
+browser keeps (volume, theme, player settings) starts afresh. A new address shows only a different front page: the whole
+library can be reached on every host, for whoever may see it.
+
 Anything that can reach port 8000 directly can forge the headers if its address is in `MEDIA_PROXY_IPS`: keep the
 server on `127.0.0.1` (or a private network) and list only the proxy.
 
@@ -133,7 +141,7 @@ Environment (see `deploy/atrihord.env.example`): `MEDIA_BIND`, `MEDIA_PORT`, `ME
 
 `server.py` (Flask app) and its modules (`media_*`, `music_*`, `song_*`, ...), `web_files/` (HTML/JS/CSS; the
 UI is `media.html`, the settings are its `#settings`), `vision/` (GPU worker, upscaler, 3D, `vidinterp` smooth motion),
-`modules/` (optional features: watch together, the VR viewer, 2D→3D conversion, Smooth motion in the video player, the music visualizer),
+`modules/` (optional features: the watch site, watch together, the VR viewer, 2D→3D conversion, Smooth motion in the video player, the music visualizer),
 `pixiv_follow_sync.py` (daemon that keeps followed Pixiv artists up to date), `tests/server_checks/`.
 `WHAT_BELONGS_WHERE.md` explains how the review/categorisation rules treat content.
 

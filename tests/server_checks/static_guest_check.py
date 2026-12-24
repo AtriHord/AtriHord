@@ -67,7 +67,7 @@ for rel, text in files.items():
     open(full, "w").write(text)
 
 for n in ("app", "GUEST_ALLOWED_FILES", "guest_script_ok", "media_page_response", "module_page_html",
-          "module_page_response", "module_root_page", "module_asset_ok",
+          "module_page_response", "module_root_page", "module_site_page", "module_asset_ok",
           "FILTER_OPTIONS_PLACEHOLDER", "serve_static", "is_admin"):
     load(n)
 ns["WEB_FILES_DIR"] = WEB
@@ -98,7 +98,6 @@ mm.SERVER_INSTALL_DIR = os.path.join(tmp, "server_modules")
 HOST = module_host.Host(ns["app"], tmp, exports={}, log=lambda line: None, cache_s=0)
 HOST.load_all()
 ns["MODULES"] = HOST
-ns["is_watch_host"] = lambda: False
 USER = {"cur": None}
 ns["get_authenticated_user"] = lambda: USER["cur"]
 ns["is_music_host"] = lambda: False

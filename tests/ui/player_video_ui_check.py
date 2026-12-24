@@ -27,7 +27,8 @@ ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 WEB = os.path.join(ROOT, "web_files")
 sys.path.insert(0, ROOT)
 import module_pages  # noqa: E402
-import watch_library as wl  # noqa: E402
+
+wl = module_pages.server_file("watch", "watch_library")
 
 FPS, SECONDS, MADE_FPS, SHARE = 30, 12, 120, "tok"
 STATE = {"lock": threading.Lock(), "log": [], "results": [], "done": threading.Event(), "without": False,
@@ -143,7 +144,10 @@ class Handler(BaseHTTPRequestHandler):
         return self.file(full)
 
     def page(self, name, public=False):
-        html = module_pages.page_html(name, open(os.path.join(WEB, name), encoding="utf-8").read(), public=public,
+        path = os.path.join(WEB, name) if os.path.isfile(os.path.join(WEB, name)) else module_pages.root_page(name)
+        if not path:
+            return self.send(404, b"not found", "text/plain")
+        html = module_pages.page_html(name, open(path, encoding="utf-8").read(), public=public,
                                       without=("interp",) if STATE["without"] else ())
         html = re.sub(r"<script[^>]*src=\"https?://[^>]*></script>|<link[^>]*href=\"https?://[^>]*>", "", html)
         self.send(200, html.replace("<head>", "<head>" + HOOK, 1).encode(), "text/html; charset=utf-8")
@@ -244,7 +248,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="player_video_")
     STATE["clip"], STATE["seg"] = make_media(tmp)
     STATE["catalog"] = catalog(tmp)
-    module_pages.install(stubbed=("interp", "upscale"))      # upscale: Smooth motion's settings stand behind its own
+    module_pages.install(stubbed=("interp", "upscale", "watch"))      # upscale: Smooth motion's settings stand behind its own
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     proc = subprocess.Popen(
