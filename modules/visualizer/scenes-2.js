@@ -10,6 +10,8 @@
 // In a composite: p = from the centre, the shorter side of the screen is 1, y runs down. q10 / q15 / q16 are the
 // kick / snare / hat envelopes, q29 / q27 / q28 the low / mid / high levels (0..1), q11..q14, q17, q30, q31 are the
 // scene's own. A scene without waves and shapes has no use for the tunnel's q1..q5 either: Sky Burst takes them.
+// What a scene keeps from frame to frame lives in variables of its own on `a` - never under a name MilkDrop sets
+// itself every frame (sx, sy, dx, dy, cx, cy, rot, zoom, warp, decay): those start over each frame.
 (function () {
   'use strict';
   const { TAU, preset, tail, SHORT, BAND3, BAND_LVL, STARS, CLEAR_WARP } = window.VisPresets.kit;
@@ -364,6 +366,436 @@ shader_body {
   ${tail(C, 'uv.y', '0.4')}
 }`;
 
+  // -- Afterburner: the stern of a ship seen from the side, flying left; the stars slide past (q13). Its three engines
+  //    are the bands (mids above, the low end in the middle, highs below). A plume is as long as its band is loud
+  //    and narrows and widens along its length, with a bright diamond in every narrow place, as in a real exhaust;
+  //    every onset sends a bulge of light down it. The hull has windows (mids) and running lights (q17, the hats).
+  const burnerComp = (C) => `
+${H1('abH')}
+shader_body {
+  ${P}
+  float hw = 0.5 * aspect.x / ${SHORT}, hh = 0.5 * aspect.y / ${SHORT};
+  float x0 = -0.54 * hw;                                                     // where the bells end
+  float dy = min(0.54 * hh, 0.36);                                           // from one engine to the next
+  vec3 lv = vec3(q29, q27, q28);
+  vec3 ch = vec3(0.0), lit = vec3(0.0);
+  float solid = 0.0;
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    float band = i == 1 ? 0.0 : (i == 0 ? 1.0 : 2.0);
+    ${BAND_LVL}
+    vec3 b3 = ${BAND3};
+    float r0 = i == 1 ? 0.075 : 0.054;
+    vec2 d = vec2(p.x - x0, p.y - (fi - 1.0) * dy);
+    float x = max(d.x, 0.0);
+    float len = 0.4 + 1.1 * lvl + 0.2 * env;                                // how far the plume reaches
+    float k = x / (r0 * (2.4 + 1.2 * lvl));                                  // counted in diamonds
+    float damp = exp(-0.25 * k);
+    float w = r0 * (0.8 + 0.22 * cos(${TAU} * k) * damp) * (1.0 - 0.45 * x / len) + 0.02 * x;
+    float yy = d.y + 0.12 * r0 * sin(x * 30.0 - q12 * (3.0 + fi) + fi * 2.1) * smoothstep(0.15, 0.8, x / len);
+    float fade = pow(max(0.0, 1.0 - x / len), 1.2) * step(0.0, d.x);
+    float t2 = yy * yy / (w * w);
+    float core = exp(-t2 * t2);                                              // the sheath, with an edge
+    float hot = exp(-t2 / 0.12);
+    float dia = pow(0.5 - 0.5 * cos(${TAU} * k), 4.0) * damp;
+    float push = env * step(0.0, d.x) * exp(-pow((x - 0.03 - 0.85 * len * (1.0 - env)) / (0.03 + 0.5 * r0), 2.0));
+    ch += (fade * (core * 0.5 + hot * 0.5) * (0.35 + 1.1 * lvl + 0.5 * env) + push * core * 1.4
+        + smoothstep(0.0, 0.15, d.x) * exp(-d.y * d.y / (0.012 + 0.12 * x * x)) * pow(max(0.0, 1.0 - x / (len * 1.5)), 2.0) * (0.03 + 0.2 * lvl)) * b3
+        + fade * hot * (0.25 + 1.4 * dia) * (0.12 + 0.5 * lvl + 0.25 * env);   // in every channel: the middle and its diamonds burn white
+    float bx = -d.x;                                                         // into the bell
+    float sb = max(max(-bx, bx - 0.11), abs(d.y) - r0 * (1.25 - 0.65 * clamp(bx / 0.11, 0.0, 1.0)));
+    float body = 1.0 - smoothstep(0.0, px, sb);
+    solid = max(solid, body);
+    lit += ((1.0 - smoothstep(0.0025, 0.0025 + px, abs(sb))) * (0.3 + 0.7 * lvl + 0.6 * env)
+         + body * exp(-bx / 0.03) * (0.12 + 0.7 * lvl + 0.4 * env)) * b3;
+  }
+  // the hull: its edge, a seam, the glow of the engines on its stern, two rows of windows, the running lights
+  float xb = x0 - 0.1, hgt = dy + 0.115;
+  float sdh = max(max(p.x - xb, abs(p.y) - hgt), (p.x - xb + abs(p.y) - hgt + 0.09) * 0.7071);
+  float hull = 1.0 - smoothstep(0.0, px, sdh);
+  lit += (1.0 - smoothstep(0.0025, 0.0025 + px, abs(sdh))) * (0.1 + 0.35 * lv);
+  float wx = p.x * 44.0;
+  float win = step(0.42, abH(floor(wx) * 1.7 + step(0.0, p.y) * 31.0)) * smoothstep(0.2, 0.3, fract(wx))
+      * (1.0 - smoothstep(0.006, 0.006 + px, abs(abs(p.y) - (0.5 * dy + 0.05)))) * (1.0 - smoothstep(xb - 0.07, xb - 0.05, p.x));
+  float rid = floor(p.x / 0.1 + 0.5);
+  vec2 rd = vec2(p.x - rid * 0.1, abs(p.y) - (hgt - 0.024));
+  float rl = exp(-dot(rd, rd) / 0.00003) * (1.0 - smoothstep(xb - 0.12, xb - 0.08, p.x))
+      * (0.2 + 0.5 * q28 + (0.3 + q16) * pow(0.5 + 0.5 * cos(${TAU} * (rid / 6.0 - q17)), 4.0));
+  vec3 heat = exp((p.x - xb) / 0.06) * (0.03 + 0.3 * lv * vec3(exp(-p.y * p.y / 0.012), exp(-(p.y + dy) * (p.y + dy) / 0.012), exp(-(p.y - dy) * (p.y - dy) / 0.012)));
+  vec3 inner = heat + (1.0 - smoothstep(0.0015, 0.0015 + px, abs(abs(p.y) - 0.5 * dy))) * (0.04 + 0.08 * lv)
+      + vec3(0.0, win * (0.16 + 0.5 * q27 + 0.6 * q15 * step(0.7, abH(floor(wx) * 5.1 + 2.0))), rl);
+  solid = max(solid, hull);
+  ch = ch * (1.0 - solid) + lit + hull * inner;
+  float star = 0.0;
+  for (int i = 0; i < 2; i++) {                                              // the stars, the farther ones slower
+    vec2 sg = vec2(p.x - q13 * (i == 0 ? 1.0 : 0.45), p.y) * (i == 0 ? 30.0 : 52.0);
+    float sh = fract(sin(dot(floor(sg) + float(i) * 37.0, vec2(12.9898, 78.233))) * 43758.5453);
+    vec2 sp = fract(sg) - 0.5 - (vec2(fract(sh * 7.3), fract(sh * 13.7)) - 0.5) * 0.7;
+    star += step(0.86, sh) * smoothstep(0.1, 0.0, length(sp)) * (0.22 + 0.3 * q28 + 0.8 * q16 * fract(sh * 31.0));
+  }
+  star *= 1.0 - solid;
+  ${STAR_TAIL(C, 'uv.y', '0.3')}
+}`;
+
+  // On a console (drawn into `con`): a dial for every band, `dx` apart at the height `cy`, that fills with the band's
+  // level and whose middle lights on its onsets; and a row of lamps under the console's edge (edge(x): its height at
+  // x) that runs with the hats (q17).
+  const DIALS = (dx, cy, R) => `for (int i = 0; i < 3; i++) {
+    float band = float(i);
+    ${BAND_LVL}
+    vec2 g = p - vec2((band - 1.0) * ${dx}, ${cy});
+    float gr = length(g), R = ${R};
+    float sweep = (atan(g.x, -g.y) / 2.356 + 1.0) * 0.5;                     // 0..1 around the dial, the gap at the bottom
+    float arc = (1.0 - smoothstep(0.22 * R, 0.22 * R + px, abs(gr - 0.66 * R))) * step(0.0, sweep) * step(sweep, 1.0);
+    float full = 1.0 - smoothstep(lvl * 0.95 + 0.02, lvl * 0.95 + 0.07, sweep);
+    con += ((1.0 - smoothstep(0.002, 0.002 + px, abs(gr - R))) * (0.2 + 0.4 * lvl + 0.4 * env) + arc * (0.1 + 1.1 * full * (0.5 + 0.5 * lvl))
+         + exp(-gr * gr / (R * R * 0.05)) * (0.12 + 1.2 * env)) * ${BAND3};
+  }`;
+  const LAMPS = (edge, where) => `float lid = floor(p.x / 0.05 + 0.5);
+  vec2 ld = vec2(p.x - lid * 0.05, p.y - (${edge('(lid * 0.05)')}) - 0.022);
+  con.b += ${where || '1.0'} * exp(-dot(ld, ld) / 0.00003) * (0.2 + 0.5 * q28 + (0.3 + q16) * pow(0.5 + 0.5 * cos(${TAU} * (lid / 7.0 - q17)), 4.0));`;
+
+  // -- Flight Deck: the view from the pilot's seat. Stars come out of the point the ship flies toward (q13: how far
+  //    it has flown); each belongs to a band, is as bright as that band is loud and stretches on its onsets. The
+  //    kick rocks the ship (q30), which the line of the horizon and the marker on the arc above it show.
+  //    On the console each band has a dial that fills with its level, and a row of lamps runs with the hats (q17).
+  const deckComp = (C) => `
+${H1('fdH')}
+shader_body {
+  ${P}
+  float hw = 0.5 * aspect.x / ${SHORT}, hh = 0.5 * aspect.y / ${SHORT};
+  vec3 lv = vec3(q29, q27, q28);
+  vec2 nose = vec2(0.0, -0.22 * hh);
+  float roll = q30 + 0.05 * sin(q12 * 0.4);
+  vec2 v = p - nose - vec2(0.06 * sin(q12 * 0.31), 0.035 * sin(q12 * 0.23));
+  v = vec2(cos(roll) * v.x - sin(roll) * v.y, sin(roll) * v.x + cos(roll) * v.y);
+  float r = length(v), an = atan(v.y, v.x) / ${TAU};
+  vec3 ch = vec3(exp(-r * r / 0.06) * (0.06 + 0.3 * q29), exp(-v.y * v.y / 0.015) * exp(-r * 1.2) * (0.04 + 0.16 * q27), 0.0);
+  for (int i = 0; i < 2; i++) {
+    float fl = float(i);
+    float n = i == 0 ? 64.0 : 96.0;
+    float fa = an * n;
+    float id = floor(fa);
+    float h = fdH(id * 1.37 + fl * 71.3), h2 = fdH(id * 3.11 + fl * 13.7 + 5.0);
+    float band = floor(h2 * 3.0);
+    ${BAND_LVL}
+    float t = fract(h + q13 * (0.35 + 0.65 * fract(h2 * 7.0)));              // 0 far ahead .. 1 past the window
+    float rs = 1.25 * t * t + 0.01;
+    float sl = (0.05 + 0.16 * lvl + 0.35 * env) * t * (0.3 + t);             // the streak behind the star
+    float lat = (fract(fa) - 0.5 - 0.6 * (fract(h * 9.0) - 0.5)) * ${TAU} / n * r;
+    float off = max(max(rs - sl - r, r - rs), 0.0);
+    float wd = 0.0008 + 0.0022 * t + 0.4 * px;
+    float head = clamp((r - rs + sl) / max(sl, 1e-4), 0.0, 1.0);
+    ch += exp(-(lat * lat + off * off) / (wd * wd)) * (0.3 + 0.7 * head) * smoothstep(0.0, 0.25, t) * (0.35 + lvl + 0.8 * env) * ${BAND3};
+  }
+  // the head-up display: a ring on the nose, the horizon, the arc of the bank with its marker
+  vec2 u = p - nose;
+  float ur = length(u);
+  float hud = max(1.0 - smoothstep(0.002, 0.002 + px, abs(ur - 0.075)), 1.0 - smoothstep(0.0015, 0.0015 + px, abs(ur - 0.012)));
+  float hz = -2.5 * roll;
+  float ha = u.x * cos(hz) + u.y * sin(hz), hc = u.y * cos(hz) - u.x * sin(hz);
+  hud = max(hud, (1.0 - smoothstep(0.0015, 0.0015 + px, abs(hc))) * smoothstep(0.47 * hw, 0.25 * hw, abs(ha)) * 0.7);
+  hud = max(hud, (1.0 - smoothstep(0.0015, 0.0015 + px, abs(ur - 0.19))) * smoothstep(1.0, 0.7, abs(atan(u.x, -u.y))) * 0.8);
+  vec2 mk = u - 0.19 * vec2(sin(-4.0 * roll), -cos(-4.0 * roll));
+  ch.g += (hud + exp(-dot(mk, mk) / 0.00006)) * (0.22 + 0.6 * q27 + 0.35 * q15);
+  // the canopy: the console below, the frame above, a strut on either side
+  float xn = p.x / hw;
+  float sdc = hh * (0.56 - 0.12 * xn * xn) - p.y;
+  float sdt = p.y + hh * (0.94 - 0.1 * xn * xn);
+  vec2 sa = vec2(0.36 * hw, 0.6 * hh), sb = vec2(0.66 * hw, -1.05 * hh);
+  vec2 pa = vec2(abs(p.x), p.y) - sa, ba = sb - sa;
+  float sdf = min(min(sdc, sdt), length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0)) - 0.026);
+  float canopy = 1.0 - smoothstep(0.0, px, sdf);
+  vec3 con = (1.0 - smoothstep(0.002, 0.002 + px, abs(sdf))) * (0.07 + 0.3 * lv);
+  ${DIALS('0.44 * hw', '0.8 * hh', '0.074')}
+  ${LAMPS((x) => `hh * (0.56 - 0.12 * pow(${x} / hw, 2.0))`)}
+  ch = ch * (1.0 - canopy) + con;
+  ${tail(C, 'uv.x', '0.25 + 0.3 * uv.y')}
+}`;
+
+  // -- Convoy: ships cross from left to right in four lanes, the far ones small and fast. The scouts in the two far
+  //    lanes belong to the highs, the cruisers to the mids, the freighters in front to the low end: a lane moves on
+  //    with its band (q17, q14, q11), faster when it is loud, with a push on every onset. The drive of a ship burns
+  //    as long as its band is loud, its outline and its windows glow with the level.
+  const convoyComp = (C) => `
+${H1('cvH')}
+float cvBox(vec2 q, vec2 c, vec2 h) { vec2 d = abs(q - c) - h; return max(d.x, d.y); }
+// the hull of a ship (0 a freighter, 1 a cruiser, 2 a scout) from the side, the stern at -1, the bow at 1: < 0 inside
+float cvHull(vec2 q, float kind) {
+  if (kind < 0.5) {                                                          // a spine, three holds, the head, the engines
+    float xr = q.x + 0.1 - 0.42 * clamp(floor((q.x + 0.1) / 0.42 + 0.5), -1.0, 1.0);
+    float head = max(cvBox(q, vec2(0.8, -0.06), vec2(0.19, 0.16)), (q.x - 0.99 + abs(q.y + 0.06) - 0.04) * 0.7071);
+    return min(min(cvBox(q, vec2(0.0, -0.04), vec2(0.97, 0.06)), cvBox(vec2(xr, q.y), vec2(0.0, 0.13), vec2(0.17, 0.19))),
+               min(head, cvBox(q, vec2(-0.9, -0.04), vec2(0.1, 0.17))));
+  }
+  if (kind < 1.5) {                                                          // a wedge, the bridge with its mast, a keel, the engines
+    float wedge = max(cvBox(q, vec2(0.0), vec2(1.0, 0.15)), (abs(q.y) * 3.2 + q.x - 1.0) * 0.298);
+    float bridge = min(cvBox(q, vec2(-0.35, -0.23), vec2(0.15, 0.1)), cvBox(q, vec2(-0.4, -0.4), vec2(0.014, 0.1)));
+    return min(min(wedge, bridge), min(cvBox(q, vec2(-0.15, 0.19), vec2(0.3, 0.05)), cvBox(q, vec2(-0.93, 0.0), vec2(0.08, 0.21))));
+  }
+  float dart = max((abs(q.y) * 9.0 + q.x - 1.0) * 0.11, -1.0 - q.x);         // a dart with swept wings
+  return min(dart, max(max((q.x + 1.3 * abs(q.y) + 0.1) * 0.61, -0.85 - q.x), abs(q.y) - 0.5));
+}
+shader_body {
+  ${P}
+  float hh = 0.5 * aspect.y / ${SHORT};
+  float n1 = 0.5 + 0.5 * sin(p.x * 2.1 + q12 * 0.2 + 1.7 * sin(p.y * 2.7 - q12 * 0.13));
+  float n2 = 0.5 + 0.5 * sin(p.y * 3.1 - p.x * 1.3 + 2.0 * sin(p.x * 1.9 + q12 * 0.11));
+  vec3 ch = vec3(n1 * n1 * (0.05 + 0.2 * q29), n2 * n2 * n1 * (0.03 + 0.14 * q27), 0.0);
+  float cover = 0.0;
+  for (int i = 0; i < 4; i++) {                                              // from the farthest lane to the nearest
+    float fi = float(i);
+    float band = i < 2 ? 2.0 : (i == 2 ? 1.0 : 0.0);
+    ${BAND_LVL}
+    vec3 b3 = ${BAND3};
+    float s = i == 0 ? 0.05 : (i == 1 ? 0.04 : (i == 2 ? 0.125 : 0.25));     // half the length of a ship
+    float spd = i == 1 ? 0.5 : 1.0;
+    float trav = (band < 0.5 ? q11 : (band < 1.5 ? q14 : q17)) * spd;
+    float cw = 6.4 * s;                                                      // a ship and the room around it
+    float xx = p.x - trav + fi * 0.37;
+    float j = floor(xx / cw);
+    float h = cvH(mod(j, floor(64.0 * spd / cw + 0.5)) * 1.37 + fi * 9.1);
+    if (fract(h * 13.0) < 0.22) continue;                                    // some places in a lane are empty
+    float y0 = (i == 0 ? -0.7 : (i == 1 ? -0.38 : (i == 2 ? 0.0 : 0.55))) * hh + (fract(h * 7.0) - 0.5) * (i == 3 ? 0.08 : 0.2) * hh;
+    vec2 q = vec2(xx - (j + 0.5) * cw - (h - 0.5) * 0.5 * s, p.y - y0) / s;
+    if (abs(q.y) > 0.9) continue;
+    float e1 = px / s;
+    float d = cvHull(q, band);
+    float body = 1.0 - smoothstep(0.0, e1, d);
+    float wl = max(0.012, 0.7 * e1);
+    float rim = 1.0 - smoothstep(wl, wl + e1, abs(d));
+    float ex = -1.0 - q.x, ey = q.y + (band < 0.5 ? 0.04 : 0.0);             // behind the stern
+    float eh = band < 0.5 ? 0.15 : (band < 1.5 ? 0.18 : 0.12);
+    float drive = step(0.0, ex) * exp(-ey * ey / (eh * eh * 0.5)) * pow(max(0.0, 1.0 - ex / (0.4 + 1.2 * lvl + 0.6 * env)), 1.5) * (0.35 + 1.2 * lvl + env)
+                + exp(-(ex * ex + ey * ey) / (eh * eh * 1.5)) * (0.25 + 0.8 * lvl + 0.8 * env);
+    float wx = q.x * (band < 0.5 ? 15.0 : 9.0);
+    float win = band > 1.5 ? 0.0 : step(0.35, cvH(floor(wx) * 3.3 + j * 7.7)) * step(0.3, fract(wx)) * (1.0 - step(0.028, abs(q.y + 0.035))) * step(abs(q.x), 0.8);
+    vec2 nv = q - (band < 0.5 ? vec2(0.8, -0.27) : vec2(-0.4, -0.53));       // the lamp on the mast
+    float lamp = band > 1.5 ? 0.0 : exp(-dot(nv, nv) / 0.002) * (0.2 + 0.5 * q28 + 0.5 * (0.5 + 0.5 * sin(q12 * 4.0 + j * 2.0)));
+    ch = ch * (1.0 - body) + (rim * (0.3 + 0.8 * lvl + 0.5 * env) + body * win * (0.2 + 0.6 * lvl + 0.7 * env * step(0.6, cvH(floor(wx) * 1.9 + 3.0)))
+       + (1.0 - body) * drive) * b3 + vec3(0.0, 0.0, lamp);
+    cover = max(cover, body);
+  }
+  ${STARS('1.0', 'star')}
+  star *= 1.0 - cover;
+  ${STAR_TAIL(C, 'uv.x', '0.3')}
+}`;
+
+  // -- Airlock: the two halves of a door in a ship's wall, with teeth that close into each other. The low end
+  //    opens it (q30: how far), the kick tugs at it; behind it lie the stars and the rim of a planet. The wheel on
+  //    each half turns on by a notch with every snare (q14, the eased count), a beacon on either side of the frame
+  //    sweeps with the hats (q17), and lights run toward the door along the floor with the mids (q11).
+  const airlockComp = (C) => `shader_body {
+  ${P}
+  float hw = 0.5 * aspect.x / ${SHORT}, hh = 0.5 * aspect.y / ${SHORT};
+  float dw = min(0.6 * hw, 0.5), dh = min(0.62 * hh, 0.42);                  // half the door
+  vec2 d = p - vec2(0.0, -0.12 * hh);
+  float fb = max(abs(d.x) - dw, abs(d.y) - dh);                              // the opening in the wall: < 0 inside
+  float o = q30 * dw * 0.92;
+  float zig = 0.03 * clamp((abs(fract(d.y / (0.5 * dh) + 0.25) - 0.5) - 0.25) * 7.0, -1.0, 1.0);
+  float dl = d.x + o - zig, dr = o + zig - d.x;                              // < 0 inside the left / the right half
+  float dm = min(dl, dr);
+  // what lies outside: the planet below, its air, the stars
+  float pl = length(d - vec2(0.25 * dw, 0.2 * dh + 1.2)) - 1.1;
+  vec3 ch = vec3(exp(-max(pl, 0.0) / 0.05) * (0.1 + 0.4 * q29) + exp(-d.x * d.x / 0.1) * (0.04 + 0.15 * q29), 0.0, exp(-abs(pl) / 0.006) * (0.3 + 0.5 * q28));
+  ${STARS('step(0.0, pl)', 'star')}
+  // the door: the light on its teeth, two ribs, the wheels
+  float door = 1.0 - smoothstep(0.0, px, dm);
+  vec3 dcol = vec3((1.0 - smoothstep(0.003, 0.003 + px, abs(dm) * 0.8)) * (0.35 + 0.9 * q29 + 0.6 * q10) + exp(dm / 0.04) * (0.05 + 0.3 * q29 + 0.25 * q10), 0.0, 0.0);
+  dcol += (1.0 - smoothstep(0.0015, 0.0015 + px, abs(abs(d.y) - 0.72 * dh))) * (0.05 + 0.1 * vec3(q29, q27, q28));
+  float side = dl < dr ? -1.0 : 1.0;
+  vec2 e = d - vec2(side * (0.5 * dw + o), 0.0);
+  float er = length(e), rw = 0.34 * min(dw, dh);
+  float spoke = er * abs(sin(mod(atan(e.y, e.x) + side * q14 * 0.5236, 1.0472) - 0.5236));
+  float wheel = max(max(1.0 - smoothstep(0.003, 0.003 + px, abs(er - rw)), 1.0 - smoothstep(0.003, 0.003 + px, abs(er - 0.28 * rw))),
+                    (1.0 - smoothstep(0.0025, 0.0025 + px, spoke)) * step(0.28 * rw, er) * step(er, rw));
+  dcol.g += wheel * (0.2 + 0.7 * q27 + 0.5 * q15);
+  ch = mix(ch, dcol, door);
+  // the wall around it: the light of the open door on it, the beacons; below, the floor with its two rails
+  float fy = dh + 0.04;
+  vec3 wall = vec3(exp(-max(fb, 0.0) / 0.15) * (0.02 + 0.1 * q29) * q30, 0.0, 0.0);
+  if (d.y > fy) {
+    float t = clamp((d.y - fy) / (1.12 * hh - fy), 0.0, 1.0);
+    float spill = o + 0.03 + t * (0.3 + 0.8 * o);
+    float rail = 1.0 - smoothstep(0.002, 0.002 + px, abs(abs(d.x) - (dw + 0.04 + 0.4 * t)) * 0.9);
+    wall = vec3(exp(-d.x * d.x / (spill * spill)) * (1.0 - 0.6 * t) * (0.06 + 0.5 * q29 + 0.3 * q10) * (0.25 + 0.75 * q30),
+                rail * (0.12 + 0.5 * q27 * (0.4 + 0.6 * pow(0.5 + 0.5 * cos(${TAU} * (t * 1.5 + q11)), 3.0))), 0.0);
+  } else {
+    for (int i = 0; i < 2; i++) {
+      float sd = i == 0 ? -1.0 : 1.0;
+      vec2 b = d - vec2(sd * (dw + 0.1), 0.02 - dh);
+      float bl = length(b);
+      wall.b += exp(-bl * bl / 0.0002) * (0.5 + q28 + q16)
+              + pow(0.5 + 0.5 * cos(atan(b.y, b.x) - sd * q17), 6.0) * exp(-bl / 0.2) * (0.1 + 0.5 * q28 + 0.5 * q16);
+    }
+  }
+  wall.g += max(1.0 - smoothstep(0.003, 0.003 + px, abs(fb)), 1.0 - smoothstep(0.002, 0.002 + px, abs(fb - 0.04))) * (0.18 + 0.5 * q27 + 0.3 * q15);
+  float inside = 1.0 - smoothstep(0.0, px, fb);
+  ch = mix(wall, ch, inside);
+  star *= inside * (1.0 - door);
+  ${STAR_TAIL(C, 'uv.x', '0.35')}
+}`;
+
+  // -- Wormhole Transit: through a wormhole, seen from the deck. The tube bends ahead (q12) and turns (q14); light
+  //    drifts along its walls in filaments (mids, low end) and in streaks that belong to the bands, each as bright as
+  //    its band is loud and longer on its onsets. q13 / q5: how far the ship has come. Every kick sends a ring of
+  //    light toward the ship (q11), and the way out glows ahead with the low end. Below the one wide window the
+  //    console has a light bar, a third of it for each band, and a row of lamps (q17).
+  const transitComp = (C) => `
+${H2('wtH')}
+shader_body {
+  ${P}
+  float hw = 0.5 * aspect.x / ${SHORT}, hh = 0.5 * aspect.y / ${SHORT};
+  vec3 lv = vec3(q29, q27, q28);
+  vec2 nose = vec2(0.0, -0.2 * hh);
+  vec2 v = p - nose;
+  float r0 = dot(v, v);                                                      // the far parts of the tube lie off to the side
+  v -= 0.13 * exp(-r0 / 0.06) * vec2(sin(q12), cos(0.7 * q12)) + 0.08 * exp(-r0 / 0.35) * vec2(cos(0.6 * q12 + 1.0), sin(0.8 * q12));
+  float r = length(v);
+  float z = 0.3 / max(r, 0.02);                                              // how far down the tube
+  float an = atan(v.y, v.x) / ${TAU} + 0.05 * z + q14;
+  float zf = z + q5, open = smoothstep(0.0, 0.35, r);
+  vec3 ch = vec3(0.0);
+  ch.g += pow(0.5 + 0.5 * sin(an * ${TAU * 3} + zf + 2.0 * sin(0.5 * zf + an * ${TAU * 2})), 3.0) * open * (0.06 + 0.32 * q27);
+  ch.r += pow(0.5 + 0.5 * sin(an * ${TAU * 5} - zf + 2.0 * sin(zf - an * ${TAU})), 4.0) * open * (0.06 + 0.32 * q29)
+        + pow(0.5 + 0.5 * cos(3.0 * log(z) + q11), 20.0) * smoothstep(0.05, 0.3, r) * (0.04 + 0.15 * q29 + 0.4 * q10)
+        + exp(-r * r / 0.012) * (0.25 + 0.6 * q29);
+  ch.b += exp(-r * r / 0.0015) * (0.3 + 0.5 * q28);
+  for (int i = 0; i < 2; i++) {
+    float fl = float(i);
+    float n = i == 0 ? 40.0 : 56.0, per = i == 0 ? 1.0 : 0.5;                // streaks around the tube; cells along it
+    float fa = fract(an + fl * 0.37) * n;
+    float zc = (z + q13) * per + fl * 0.5;
+    float h = wtH(vec2(floor(fa), mod(floor(zc), 256.0)) + fl * 71.0);
+    float band = floor(fract(h * 13.7) * 3.0);
+    ${BAND_LVL}
+    float lat = (fract(fa) - 0.5 - 0.5 * (fract(h * 7.3) - 0.5)) * ${TAU} / n * r;
+    float off = max(abs(fract(zc) - 0.5) - 0.1 - 0.12 * lvl - 0.25 * env, 0.0) / per * r / z;
+    float wd = 0.0008 + 0.004 * r + 0.4 * px;
+    ch += step(0.38, h) * exp(-(lat * lat + off * off) / (wd * wd)) * smoothstep(0.03, 0.2, r) * (0.3 + lvl + 0.8 * env) * ${BAND3};
+  }
+  // the deck: one wide window with its corners cut; below it the console
+  vec2 wq = vec2(abs(p.x), abs(p.y + 0.2 * hh));
+  float sdw = max(max(wq.x - 0.9 * hw, wq.y - 0.72 * hh), (wq.x / hw + wq.y / hh - 1.38) / sqrt(1.0 / (hw * hw) + 1.0 / (hh * hh)));
+  float canopy = smoothstep(-px, 0.0, sdw);
+  vec3 con = (1.0 - smoothstep(0.002, 0.002 + px, abs(sdw))) * (0.07 + 0.3 * lv);
+  float bq = abs(p.x) / (0.7 * hw);
+  float band = min(floor(bq * 3.0), 2.0);
+  ${BAND_LVL}
+  float sdb = max(abs(p.x) - 0.7 * hw, abs(p.y - 0.77 * hh) - 0.014);
+  con += (1.0 - smoothstep(0.0, px, sdb)) * (0.1 + 0.8 * lvl + 1.2 * env * exp(-pow((fract(bq * 3.0) - 1.0 + env) / 0.15, 2.0))) * ${BAND3}
+       + (1.0 - smoothstep(0.0015, 0.0015 + px, abs(sdb - 0.012))) * (0.1 + 0.2 * lv);
+  ${LAMPS(() => '0.52 * hh', 'step(abs(p.x), 0.6 * hw)')}
+  ch = ch * (1.0 - canopy) + con;
+  ${tail(C, 'uv.x', '0.25 + 0.3 * uv.y')}
+}`;
+
+  // -- Wormhole Mouth: a wormhole from outside: a ball in space with another sky in it. The sky of the far side, with
+  //    its galaxy (mids) and its many stars (highs), shows as in a glass ball and turns slowly (q14); our own stars
+  //    are bent around the mouth into arcs. The low end swells it, the kick sends a faint ring outward, a glint runs
+  //    around its rim with the hats (q17). A small ship, a turning wheel, circles in front of it.
+  const mouthComp = (C) => `
+${H2('wmH')}
+// the stars of a sky at u: x = how bright, y = a number of its own for every star
+vec2 wmStars(vec2 u, float sc, float rare) {
+  vec2 sg = u * sc;
+  float sh = wmH(floor(sg));
+  vec2 sp = fract(sg) - 0.5 - (vec2(fract(sh * 7.3), fract(sh * 13.7)) - 0.5) * 0.7;
+  return vec2(step(rare, sh) * smoothstep(0.12, 0.0, length(sp)), fract(sh * 31.0));
+}
+shader_body {
+  ${P}
+  float hw = 0.5 * aspect.x / ${SHORT}, hh = 0.5 * aspect.y / ${SHORT};
+  vec2 c = vec2(0.03 * sin(q12 * 0.5), 0.02 * cos(q12 * 0.37));
+  vec2 v = p - c;
+  float r = length(v);
+  float R = 0.27 + 0.06 * q29 + 0.015 * q10;
+  vec3 ch = vec3(0.0);
+  float star = 0.0;
+  if (r > R) {                                                               // our sky, bent around the mouth
+    vec2 u = c + v * (1.0 - 0.62 * R * R / (r * r)) + vec2(q13, 0.0);
+    vec2 st = wmStars(u, 34.0, 0.84);
+    star = st.x * (0.25 + 0.3 * q28 + 0.8 * q16 * st.y);
+    float neb = 0.5 + 0.5 * sin(u.x * 2.3 + 1.6 * sin(u.y * 2.9 + 1.0));
+    ch.r += neb * neb * (0.04 + 0.14 * q29) + exp(-(r - R) / 0.12) * (0.05 + 0.3 * q29)
+          + q10 * q10 * exp(-pow((r - R - 0.5 * (1.0 - q10)) / 0.02, 2.0)) * 0.5;
+  } else {                                                                   // the far side
+    vec2 s = v / R;
+    float zc = sqrt(max(1.0 - dot(s, s), 0.0));
+    vec2 w = s / (0.3 + zc);
+    w = vec2(cos(q14) * w.x - sin(q14) * w.y, sin(q14) * w.x + cos(q14) * w.y);
+    vec2 g = w - vec2(0.25, -0.15);
+    float gr = length(g);
+    float arm = pow(0.5 + 0.5 * cos(2.0 * atan(g.y, g.x) - 7.0 * log(gr + 0.06) + q12), 2.0) * exp(-gr * 1.6);
+    vec2 st = wmStars(w + 3.7, 22.0, 0.72);
+    ch = vec3(exp(-gr * gr / 0.4) * (0.1 + 0.4 * q29), arm * (0.15 + 0.9 * q27 + 0.3 * q15) + exp(-gr * gr / 0.02) * (0.3 + 0.5 * q27),
+              st.x * (0.3 + 0.9 * q28 + 1.2 * q16 * st.y)) * (0.55 + 0.45 * zc);
+  }
+  float rimd = abs(r - R);
+  ch.b += (exp(-rimd / 0.005) * 0.9 + exp(-rimd / 0.03) * 0.25) * (0.55 + 0.45 * pow(0.5 + 0.5 * cos(atan(v.y, v.x) * 3.0 - q17), 3.0)) * (0.3 + 0.8 * q28 + 0.4 * q16);
+  vec2 e = p - c - vec2(0.62 * hw * cos(0.15 * q12 + 2.6), 0.36 * hh * sin(0.15 * q12 + 2.6));
+  float er = length(e), ea = atan(e.y, e.x) + 3.0 * q14;
+  ch.g += max(1.0 - smoothstep(0.002, 0.002 + px, abs(er - 0.028)), (1.0 - smoothstep(0.0015, 0.0015 + px, er * min(abs(sin(ea)), abs(cos(ea))))) * step(er, 0.028))
+        * (0.4 + 0.6 * q27 + 0.4 * q15);
+  ch.b += exp(-er * er / 0.00004) * (0.4 + q16);
+  ${STAR_TAIL(C, 'uv.x', '0.3')}
+}`;
+
+  // -- Low Orbit: from the deck of a ship that circles a planet by night. The sun stands at the planet's rim and
+  //    grows with the low end; over the rim hangs an aurora (mids) and the thin line of the air (highs). The lights
+  //    of the towns below belong to the bands and come toward the ship (q13). The kick banks the ship a little
+  //    (q30). On the console: the dials and the lamps of the Flight Deck.
+  const orbitComp = (C) => `
+${H2('loH')}
+shader_body {
+  ${P}
+  float hw = 0.5 * aspect.x / ${SHORT}, hh = 0.5 * aspect.y / ${SHORT};
+  vec3 lv = vec3(q29, q27, q28);
+  vec2 v = vec2(cos(q30) * p.x - sin(q30) * p.y, sin(q30) * p.x + cos(q30) * p.y);
+  float rp = 2.6;
+  vec2 pc = vec2(0.0, rp - 0.12 * hh);                                       // the middle of the planet, far below
+  float alt = length(v - pc) - rp;                                           // how high above its rim (below it: < 0)
+  float sx = 0.42 * hw;
+  float ds = length(v - vec2(sx, pc.y - sqrt(rp * rp - sx * sx) - 0.02 * q29));
+  float day = smoothstep(-0.03, 0.005, alt);
+  vec3 ch = vec3(exp(-ds * ds / 0.0006) * 0.6 * day);
+  ch.r += (exp(-ds * ds / (0.003 + 0.012 * q29)) * (0.5 + 0.8 * q29 + 0.3 * q10) + exp(-ds / 0.25) * (0.06 + 0.25 * q29)) * day
+        + exp(-max(alt, 0.0) / 0.04) * step(0.0, alt) * (0.08 + 0.3 * q29)
+        + exp(-abs(alt) / 0.012) * exp(-abs(v.x - sx) / (0.5 * hw)) * (0.2 + 0.6 * q29)
+        + step(alt, 0.0) * exp(alt / 0.06) * exp(-abs(v.x - sx) / (0.6 * hw)) * (0.08 + 0.35 * q29);
+  ch.b += exp(-abs(alt - 0.004) / 0.004) * (0.3 + 0.5 * q28);
+  float la = atan(v.x - pc.x, pc.y - v.y) * rp;                              // along the rim
+  ch.g += (0.4 + 0.6 * pow(0.5 + 0.5 * sin(la * 46.0 + 3.0 * sin(la * 7.0 + q12)), 2.0)) * (0.3 + 0.7 * pow(0.5 + 0.5 * sin(la * 3.1 - 0.3 * q12), 2.0))
+        * smoothstep(0.004, 0.02, alt) * exp(-alt / (0.03 + 0.03 * q27)) * (0.08 + 0.8 * q27 + 0.4 * q15);
+  float star = 0.0;
+  if (alt < 0.0) {                                                           // the towns on the night side
+    vec2 cg = vec2(v.x, 1.0) * (5.0 / (0.02 - alt)) + vec2(0.0, 40.0 * q13);
+    vec2 ci = floor(cg);
+    float hc = loH(vec2(ci.x, mod(ci.y, 256.0)));
+    float town = step(0.45, loH(vec2(floor(cg.x / 6.0), mod(floor(cg.y / 12.0), 2560.0)) + 9.0));
+    vec2 cf = fract(cg) - 0.5 - (vec2(fract(hc * 7.3), fract(hc * 13.7)) - 0.5) * 0.6;
+    float band = floor(fract(hc * 5.0) * 3.0);
+    ${BAND_LVL}
+    ch += smoothstep(0.22, 0.06, length(cf)) * step(mix(0.95, 0.4, town), hc) * smoothstep(0.0, 0.05, -alt)
+        * (0.2 + 0.8 * lvl + 0.8 * env * fract(hc * 31.0)) * ${BAND3};
+  } else {
+    vec2 sg = v * 38.0 + 100.0;
+    float sh = loH(floor(sg));
+    vec2 sp = fract(sg) - 0.5 - (vec2(fract(sh * 7.3), fract(sh * 13.7)) - 0.5) * 0.7;
+    star = step(0.84, sh) * smoothstep(0.1, 0.0, length(sp)) * (0.22 + 0.3 * q28 + 0.8 * q16 * fract(sh * 31.0)) * smoothstep(0.0, 0.05, alt);
+  }
+  // the deck: the console, the brow above, a post in the middle, the walls at the sides
+  float xn = p.x / hw;
+  float sdf = min(min(hh * (0.62 - 0.05 * xn * xn) - p.y, p.y + 0.86 * hh), min(abs(p.x) - 0.013, 0.94 * hw - abs(p.x)));
+  float canopy = 1.0 - smoothstep(0.0, px, sdf);
+  vec3 con = (1.0 - smoothstep(0.002, 0.002 + px, abs(sdf))) * (0.07 + 0.3 * lv);
+  ${DIALS('0.44 * hw', '0.82 * hh', '0.07')}
+  ${LAMPS((x) => `hh * (0.62 - 0.05 * pow(${x} / hw, 2.0))`)}
+  ch = ch * (1.0 - canopy) + con;
+  star *= 1.0 - canopy;
+  ${STAR_TAIL(C, 'uv.x', '0.25 + 0.3 * uv.y')}
+}`;
+
   const PHASES = (b, k) => `a.g1 = (a.g1 + ${b} + ${b} * a.q29 + ${k} * a.ke) % 6283.1853; a.g2 = (a.g2 + ${b} + ${b} * a.q27 + ${k} * a.se) % 6283.1853; a.g3 = (a.g3 + ${b} + ${b} * a.q28 + ${k} * 0.8 * a.he) % 6283.1853; a.q11 = a.g1; a.q14 = a.g2; a.q17 = a.g3;`;
 
   function build(D) {
@@ -400,13 +832,13 @@ shader_body {
         'a.q11 = a.g1; a.q14 = a.g2; a.q17 = a.g3;',
         'a.c1 = (a.c1 + a.kick) % 64; a.c2 = (a.c2 + a.snare) % 64; a.c3 = (a.c3 + a.hat) % 64; a.q30 = a.c1; a.q31 = a.c2; a.q12 = a.c3;',
       ]),
-      scene('String Lights', lightsComp, 'a.t1=0;a.t2=0;a.t3=0;a.g1=0;a.g2=0;a.g3=0;a.sv=0;a.sx=0;', [
+      scene('String Lights', lightsComp, 'a.t1=0;a.t2=0;a.t3=0;a.g1=0;a.g2=0;a.g3=0;a.sv=0;a.lean=0;', [
         'a.t1 += a.kick; a.t2 += a.snare; a.t3 += 0.5 * a.hat;',
         'if (a.t1 > 4096) { a.t1 -= 4096; a.g1 -= 4096; } if (a.t2 > 4096) { a.t2 -= 4096; a.g2 -= 4096; } if (a.t3 > 4096) { a.t3 -= 4096; a.g3 -= 4096; }',
         'a.g1 += (a.t1 - a.g1) * 0.18; a.g2 += (a.t2 - a.g2) * 0.18; a.g3 += (a.t3 - a.g3) * 0.18;',
         'a.q11 = a.g1; a.q14 = a.g2; a.q17 = a.g3;',
         // the swing of the strings: pushed by the kick, pulled back by a spring
-        'a.sv += 0.09 * a.kick - 0.04 * a.sx - 0.1 * a.sv; a.sx += a.sv; a.q30 = a.sx;',
+        'a.sv += 0.09 * a.kick - 0.04 * a.lean - 0.1 * a.sv; a.lean += a.sv; a.q30 = a.lean;',
       ]),
       scene('Zen Garden', zenComp, 'a.tr=0;a.av=0;', [
         'a.tr = (a.tr + 0.0004 + 0.0006 * Math.min(1.5, a.energy)) % 186; a.q13 = a.tr;',
@@ -415,6 +847,49 @@ shader_body {
       scene('Wave Scales', scalesComp, 'a.tr=0;a.g1=0;a.g2=0;a.g3=0;', [
         'a.tr = (a.tr + 0.0003 + 0.0004 * Math.min(1.5, a.energy)) % 48; a.q13 = a.tr;',
         PHASES('0.02', '0.35'),
+      ]),
+      scene('Afterburner', burnerComp, 'a.av=0;a.tr=0;a.g3=0;', [
+        'a.av = (a.av + 0.03 + 0.05 * Math.min(1.5, a.energy)) % 6283.1853; a.q12 = a.av;',
+        'a.tr = (a.tr + 0.0008 + 0.002 * Math.min(1.5, a.energy) + 0.003 * a.ke) % 256; a.q13 = a.tr;',
+        'a.g3 = (a.g3 + 0.004 + 0.006 * a.q28 + 0.03 * a.he) % 64; a.q17 = a.g3;',
+      ]),
+      scene('Flight Deck', deckComp, 'a.av=0;a.tr=0;a.g3=0;a.sv=0;a.lean=0;a.sd=1;', [
+        'a.av = (a.av + 0.01 + 0.01 * a.q27) % 6283.1853; a.q12 = a.av;',
+        'a.tr = (a.tr + 0.003 + 0.007 * Math.min(1.5, a.energy) + 0.012 * a.ke) % 4096; a.q13 = a.tr;',
+        // the roll of the ship: every kick leans it to the other side, and it comes back by itself
+        'if (a.kick) { a.sd = -a.sd; a.sv = 0.09 * a.sd; } a.sv *= 0.97; a.lean += (a.sv - a.lean) * 0.1; a.q30 = a.lean;',
+        'a.g3 = (a.g3 + 0.004 + 0.006 * a.q28 + 0.03 * a.he) % 64; a.q17 = a.g3;',
+      ]),
+      scene('Convoy', convoyComp, 'a.av=0;a.g1=0;a.g2=0;a.g3=0;', [
+        'a.av = (a.av + 0.008 + 0.008 * a.q27) % 6283.1853; a.q12 = a.av;',
+        'a.g1 = (a.g1 + 0.0004 + 0.0008 * a.q29 + 0.004 * a.ke) % 64; a.g2 = (a.g2 + 0.0008 + 0.0014 * a.q27 + 0.005 * a.se) % 64; a.g3 = (a.g3 + 0.0018 + 0.003 * a.q28 + 0.006 * a.he) % 64;',
+        'a.q11 = a.g1; a.q14 = a.g2; a.q17 = a.g3;',
+      ]),
+      scene('Airlock', airlockComp, 'a.op=0.05;a.t2=0;a.g2=0;a.g3=0;a.gm=0;', [
+        'a.op += (Math.min(1, 0.05 + 0.85 * a.q29 + 0.3 * a.ke) - a.op) * 0.07; a.q30 = a.op;',
+        'a.t2 += a.snare; if (a.t2 > 4096) { a.t2 -= 4096; a.g2 -= 4096; } a.g2 += (a.t2 - a.g2) * 0.15; a.q14 = a.g2;',
+        'a.g3 = (a.g3 + 0.015 + 0.03 * a.q28 + 0.2 * a.he) % 6283.1853; a.q17 = a.g3;',
+        'a.gm = (a.gm + 0.003 + 0.006 * a.q27 + 0.03 * a.se) % 64; a.q11 = a.gm;',
+      ]),
+      scene('Wormhole Transit', transitComp, 'a.tr=0;a.fp=0;a.av=0;a.rl=0;a.g1=0;a.g3=0;', [
+        'a.dz = 0.012 + 0.035 * Math.min(1.5, a.energy) + 0.07 * a.ke;',
+        'a.tr = (a.tr + a.dz) % 512; a.q13 = a.tr; a.fp = (a.fp + a.dz) % 6283.1853; a.q5 = a.fp;',
+        'a.av = (a.av + 0.006 + 0.006 * a.q27) % 6283.1853; a.q12 = a.av;',
+        'a.rl = (a.rl + 0.0004 + 0.0012 * a.q27 + 0.002 * a.se) % 64; a.q14 = a.rl;',
+        'a.g1 = (a.g1 + 0.03 + 0.05 * a.q29 + 0.3 * a.ke) % 6283.1853; a.q11 = a.g1;',
+        'a.g3 = (a.g3 + 0.004 + 0.006 * a.q28 + 0.03 * a.he) % 64; a.q17 = a.g3;',
+      ]),
+      scene('Wormhole Mouth', mouthComp, 'a.av=0;a.tr=0;a.rl=0;a.g3=0;', [
+        'a.av = (a.av + 0.01 + 0.01 * a.q27) % 6283.1853; a.q12 = a.av;',
+        'a.tr = (a.tr + 0.0002 + 0.0003 * Math.min(1.5, a.energy)) % 256; a.q13 = a.tr;',
+        'a.rl = (a.rl + 0.002 + 0.004 * a.q27 + 0.01 * a.se) % 6283.1853; a.q14 = a.rl;',
+        'a.g3 = (a.g3 + 0.02 + 0.03 * a.q28 + 0.2 * a.he) % 6283.1853; a.q17 = a.g3;',
+      ]),
+      scene('Low Orbit', orbitComp, 'a.av=0;a.tr=0;a.g3=0;a.sv=0;a.lean=0;a.sd=1;', [
+        'a.av = (a.av + 0.008 + 0.01 * a.q27) % 6283.1853; a.q12 = a.av;',
+        'a.tr = (a.tr + 0.0015 + 0.003 * Math.min(1.5, a.energy) + 0.004 * a.ke) % 256; a.q13 = a.tr;',
+        'if (a.kick) { a.sd = -a.sd; a.sv = 0.03 * a.sd; } a.sv *= 0.98; a.lean += (a.sv - a.lean) * 0.06; a.q30 = a.lean;',
+        'a.g3 = (a.g3 + 0.004 + 0.006 * a.q28 + 0.03 * a.he) % 64; a.q17 = a.g3;',
       ]),
     ];
   }
@@ -425,8 +900,15 @@ shader_body {
     'Jelly Drift': '2026-12-24 13:30',
     'Contour Map': '2026-12-24 13:30',
     'Circuit Traces': '2026-12-24 13:30',
-    'String Lights': '2026-12-24 13:30',
+    'String Lights': '2026-12-24 15:40',
     'Zen Garden': '2026-12-24 13:30',
     'Wave Scales': '2026-12-24 13:30',
+    'Afterburner': '2026-12-24 15:40',
+    'Flight Deck': '2026-12-24 15:40',
+    'Convoy': '2026-12-24 15:40',
+    'Airlock': '2026-12-24 15:40',
+    'Wormhole Transit': '2026-12-24 15:40',
+    'Wormhole Mouth': '2026-12-24 15:40',
+    'Low Orbit': '2026-12-24 15:40',
   });
 })();
