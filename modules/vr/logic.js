@@ -17,9 +17,13 @@ export const SOURCE_KINDS = ["home", "folder", "recent", "favorites", "search", 
 const VIDEO_EXTS = [".mp4", ".webm", ".mkv", ".mov", ".avi", ".m4v"];
 const PICTURE_EXTS = [".jpg", ".jpeg", ".jfif", ".png", ".webp", ".bmp", ".gif"];
 
+// Can this server convert to 3D? The 2D to 3D module's stereo3d.js on the page says so; without it nothing asks
+// /api/media/3d/* and everything is shown in 2D.
+export const has3d = () => typeof window !== "undefined" && !!window.Stereo3d;
+
 const str = (v) => (typeof v === "string" ? v : (typeof v === "number" && Number.isFinite(v) ? String(v) : ""));
 
-// "video" | "picture" | null, from a file name (the same sets as js/stereo3d.js).
+// "video" | "picture" | null, from a file name (the same sets as the 2D to 3D module's stereo3d.js).
 export function mediaKindOf(path) {
   const name = str(path);
   const dot = name.lastIndexOf(".");

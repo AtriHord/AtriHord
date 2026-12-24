@@ -552,7 +552,8 @@
         ["VRAM in use", w.vram_allocated_mb != null ? nf.format(w.vram_allocated_mb) + " MB" : "-"]], wn);
     }
 
-    const st = d.stereo || {};
+    if (!d.stereo) return;                   // the 3D module's part: not there without it
+    const st = d.stereo;
     const sw = st.worker || {};
     const q = st.queue || {};
     const qtext = q.state === "ok" ? (Object.entries(q.counts || {}).map(([k, n]) => nf.format(n) + " " + k).join(", ") || "nothing")

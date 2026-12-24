@@ -1,7 +1,7 @@
 """Smooth motion made again for a video that was cut.
 
 User, 2026-10-18: "when a video is intro/outro is cut for non-new downloads, re-do
-the interpolation and 3D work." (The 3D half lives in stereo3d.py, LANE_REDO.)
+the interpolation and 3D work." (The 3D half is modules/stereo3d, LANE_REDO.)
 
 The vision worker keeps interpolated segments per source key
 sha256(root, path, size, int(mtime)) and variant (rate, max height, bitrate).

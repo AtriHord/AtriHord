@@ -27,7 +27,9 @@ AUTO, OFF = "auto", "off"
 
 # The jobs that really use the GPU, in the order the settings page lists them; the ids
 # are vision/gpus.py's. "effect": waits = done later by itself, unavailable = the feature is
-# missing until then, partly = it works with less. No job runs on the CPU instead.
+# missing until then, partly = it works with less. No job runs on the CPU instead. "module": the optional module
+# (modules/<id>/) that brings the feature. The list and the stored choices do not depend on what is installed - the
+# worker keeps the same ones - but the settings page leaves out a job whose module is not running (view).
 TASKS = [
     {"id": "index", "label": "Tags, faces, captions and text",
      "what": "The indexer's passes over new pictures and videos, and the check for videos filmed sideways.",
@@ -52,7 +54,7 @@ TASKS = [
      "what": "In-between frames for the video player, including the video encoding they need.",
      "effect": "unavailable",
      "when_off": "Videos play at their own frame rate, and the player says why."},
-    {"id": "stereo", "label": "2D to 3D",
+    {"id": "stereo", "label": "2D to 3D", "module": "stereo3d",
      "what": "Conversion of videos and pictures for VR, including the video encoding.",
      "effect": "waits",
      "when_off": "The queue is kept. A running conversion stops, keeps its finished parts and goes on later. "
@@ -91,10 +93,12 @@ def policy_refusal(policy, task):
 class Control:
     """config_fn() -> the live CONFIG; save_fn(gpu dict) stores a new setting; call_fn(method, body)
     asks the worker's /v1/gpu -> {"state": ok | unreachable | not_configured | refused | unavailable,
-    "data", "error"}; on_change() runs after a setting was stored."""
+    "data", "error"}; on_change() runs after a setting was stored; module_on(id) says whether the
+    optional module that brings a job is running."""
 
-    def __init__(self, config_fn, save_fn, call_fn, on_change=lambda: None, clock=time.time):
+    def __init__(self, config_fn, save_fn, call_fn, on_change=lambda: None, clock=time.time, module_on=lambda mid: True):
         self.config_fn, self.save_fn, self.call_fn, self.on_change, self.clock = config_fn, save_fn, call_fn, on_change, clock
+        self.module_on = module_on
         self.lock = threading.Lock()            # one conversation with the worker at a time
         self.write_lock = threading.RLock()     # read, change, save: the loop must not write an old switch back
         self.last = {"state": "unasked", "data": None, "error": "", "at": 0.0}
@@ -226,6 +230,10 @@ class Control:
         in_step = self.in_step()
         rows = []
         for task in TASKS:
+            task = dict(task)
+            module = task.pop("module", None)
+            if module and not self.module_on(module):
+                continue
             choice = policy["tasks"][task["id"]]
             theirs = (data.get("tasks") or {}).get(task["id"]) or {}
             why = self.refusal(task["id"])

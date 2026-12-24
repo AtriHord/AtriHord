@@ -1,4 +1,4 @@
-# Server-side modules: design (owner's decisions 2026-12-24; phase S1, the foundation, is built)
+# Server-side modules: design (owner's decisions 2026-12-24; phases S1 to S4 are built)
 
 Owner, 2026-12-24: the next optional modules are **3D upconversion, upscaling, interpolation, auto-removal of bulk
 downloaded media, Party and VR**, and modules may carry server code. This replaces "a module never runs code on the
@@ -56,7 +56,8 @@ server's process and is trusted like `server.py` itself, which is what the signa
 | `blueprint()` → Flask blueprint, attached after `register` returned and after it registered cleanly on a scratch app; the same name gives the same blueprint; rooted in the module's `server/` folder | the module's routes |
 | `need("require_admin")` | a name `server.py` exports to modules: the `exports` dict where `MODULES` is made. A feature that moves into a module adds the names it needs there; nothing else is reachable |
 | `provide(name, value)` / `get(name)` | the places where the core (or another module) calls into a feature: `MODULES.get("upscale.ready")` is `None` when the module is off and the caller skips the feature |
-| `on(event, fn)` | what the server announces with `MODULES.emit(event, ...)`, e.g. a finished download. Listeners run in the announcing thread; one that raises is logged and stops nothing. Emit points are added to `server.py` as features need them |
+| `on(event, fn)` | what the server announces with `MODULES.emit(event, ...)`, e.g. a finished download. Listeners run in the announcing thread; one that raises is logged and stops nothing. Emit points are added to `server.py` as features need them (`modules_emit`). There are `favorite.changed` (username, root id, path, on, favourited at), `settings.changed` ({key: value} of what was saved) and `gpu.changed` |
+| `settings(section, fields, defaults, after, read, check)` | the module's fields on the settings page, in a section of its own or in one that exists; see below |
 | `on_start(fn)` | run by the real server only (`__main__`): start worker threads here |
 | `on_shutdown(fn)` | run by `handle_shutdown_signal` |
 | `restart_probe(label, fn)`, `on_restart_exit(label, fn)`, `hold_while_draining()` | safe restart (`graceful_restart.py`) |
@@ -69,6 +70,35 @@ module-level `routes = module_host.Routes()`; the names it uses of `server.py` a
 does `core.bind(globals(), NAMES)`, `routes.attach(core.blueprint())` and hands its start, shutdown and restart hooks
 to `core`. `tools/module_names.py <file>` lists names the file uses without defining, importing or asking for them.
 Each name in `NAMES` is added to the `exports` dict in `server.py`; `modules_server_check.py` fails when one is missing.
+
+A decorator of the server is needed while the module file is still being imported, before `bind()` has run:
+`require_admin = module_host.late_decorator(globals(), "require_admin")` at the top stands in for it and looks the
+real one up at each request (a view whose guard is not there refuses). The name stays in `NAMES`.
+
+**What `server.py` asks of a module.** `module_running(id)`, `module_feature(name)` (what a running module provides,
+else `None`: the caller then goes without the feature) and `modules_emit(event, ...)`. All three look `MODULES` up when
+called, so code that runs before the end of the file may use them. The background threads of `server.py` start after
+`MODULES.load_all()` (section "background threads"), so no thread asks a module that is not loaded yet.
+
+**Settings of a module.** `core.settings({"id": "stereo3d", "title": "2D to 3D"}, FIELDS, defaults={"stereo3d": {...}})`
+adds a section; with the id of an existing section as the first argument the fields go into that one. `after` says
+behind which section (or field) they go; one that is not there means last. The fields are drawn, checked and saved like
+the server's own (`SETTINGS_SCHEMA`, `DEFAULT_CONFIG` and `CONFIG` are filled in place); `check` may refuse a value that
+only the module can judge, `read` gives a value that is not simply in `config.json`. The feature's block leaves
+`DEFAULT_CONFIG` and the merge list of `load_config()` in the same edit (`modules_server_check.py` fails when only one of
+the two is done: the next start would overwrite `config.json` with defaults). `config.json` keeps the block while the
+module is gone.
+
+What a section shows besides its form is the module's own script: it pushes `{id, title, group, about, after,
+render(view, kit)}` to `window.AtriSettingsSections` from the `before` slot of `media.html`; `next-settings.js` puts it
+into the list and hands `render` its drawing helpers (`KIT`).
+
+**A task on the GPU.** Its row in `gpu_control.TASKS` stays in the core, because the worker needs the whole list; the row
+names the module (`"module": "stereo3d"`) and the GPU settings leave it out while that module is not running.
+
+**What stays on the disk.** Removing a module deletes no data. One that keeps something large provides
+`"<id>.leaves"`, a function that returns a sentence naming it, its size and its folder; Settings → Modules shows it in
+the question before removing.
 
 **What the pages get of a module.** Features like watch together are wired into pages with plain `<script>` tags, in
 an order the page scripts rely on. That stays: a page marks where modules may add files with `<!--modules:head-->`
@@ -89,8 +119,6 @@ A share page (`public_share_page`) fills its marks with public files only, from 
 A module that is not installed, or whose server part is not running, adds nothing: the marks are comments and the
 page scripts find no `AtriPartyUI` / `AtriVr`, which they handle. Guests (role guest) may load a module's `.css` and
 `.webp` like its scripts; a module's `.html` is served by the module's own route.
-
-Not built yet, added with the first feature that needs it: settings sections (`SETTINGS_SCHEMA`), GPU task ids.
 
 In the browser, `web_files/js/modules.js` is the one loader (`AtriModuleLoader.use(id).probe()` / `.load()`); the music
 page and the music share page use it for the visualizer. A module that has server files counts as installed only
@@ -127,7 +155,7 @@ both.
 | S1 **built**, reviewed | `module_host.py`, server parts in `module_manager.py`, `MODULES` + `/api/modules/enabled` in server.py, `modules.js`; visualizer on the shared loader; Settings → Modules shows server state | foundation, no feature moves |
 | S2 **built** | Party: `modules/party/` (server part, `rooms.py`, the client, both guest pages); page slots, `public`, `Routes`, `bind`, `web_path` | 4 outside mentions; proves blueprint, guest pages, restart hook, page slots |
 | S3 **built** | VR: `modules/vr/` (the viewer, three.js, `vr.html`, the share page's VR, the watch VR entry), browser-only; `esm`, `root_pages`, public page slots; "View in VR" split out of `stereo3d.js` into `vr-launch.js` (`window.AtriVr`) | VR no longer needs the 3D script; `vr_share.py` (the Samba share for Skybox) is another feature and stays |
-| S4 | 3D upconversion | first GPU task and worker thread |
+| S4 **built** | 3D upconversion: `modules/stereo3d/` (`server/engine.py`, today's `stereo3d.py`; routes, settings, threads; `stereo3d.js`, `settings-3d.js`); core additions: settings of modules, GPU rows per module, events, `late_decorator`, threads after the modules | first GPU task and worker thread; `stereo_names.py` (which file names are 3D by nature) stays in the core |
 | S5 | Interpolation | share routes through `provide` |
 | S6 | Upscaling | most entangled; depends on S4/S5 patterns |
 | S7 | Auto-removal: move the existing feature as it is | like the others |
@@ -142,6 +170,14 @@ from the checkout only (Settings → Modules offers it as local) until `tools/pu
 
 **Deploying S3.** `module_manager.py install vr` on the host, before or after the restart (browser-only: in place at
 once). Without it the VR buttons stay hidden, `/vr.html` is a 404 and shared previews offer no VR.
+
+**Deploying S4.** 3D conversion is no longer part of `server.py`. On the host, before the safe restart that brings the
+new `server.py`: `venv/bin/python module_manager.py install stereo3d` and `install vr` again (VR 1.1.0 finds the 3D
+script at its new place; 1.0.0 shows everything in 2D on `/vr.html`). `stereo_names.py` is a new file next to
+`server.py` and is imported at start; the old `stereo3d.py` there is no longer used. The queue
+(`stereo3d_queue.json`), the cache and the `stereo3d` block of `config.json` stay where they are. Without the install:
+no 3D button, no 3D section, `/api/media/3d/*` is a 404 (a POST a 405), nothing is converted, and the "3D only" filter
+finds only the files that are 3D by nature.
 
 Every phase changes `server.py` and is a **gated deploy**. S1 needs `module_host.py` deployed together with
 `server.py` and `module_manager.py`: `server.py` imports it at start. Before the first module with server code is
@@ -192,9 +228,14 @@ Still open, with recommendations:
 - `python tests/server_checks/party_check.py <staged server.py>`: as before, now against the module: installed into
   temp folders, loaded by `module_host` with the server's names faked, the real `send_media_file`, security headers,
   CSRF guard and write counter from the staged file; plus what the guest pages and the three page slots need.
+- `tests/server_checks/module_part.py` loads one module for a harness as the server would, with what `server.py` exports
+  taken from the harness. `stereo3d_check.py` and `favorites3d_check.py` run the 3D module that way; `settings_server_check`,
+  `worker_status_check`, `gpu_setting_check` and `trim_redo_check` each also run without it.
+- `py -3 tests/ui/stereo3d_ui_check.py`: the real pages and the VR app in headless Chrome with the 3D module, and once
+  without it (`--only without3d`; the other parts have names too and can run side by side).
 - `py -3 tests/server_checks/module_manager_check.py`: now also the two lists, an online install of server code, a
   tampered server file, a `module.json` that disagrees with the signed index, and what `publish_modules.py` writes.
 - All three run under `run_all.sh` (the first two print its `PASS` / `ALL PASS` lines).
 - By hand, in a browser: the loader against fake modules (load order, not installed, a server part that runs, one
   that is off, a signed-out page), and Settings → Modules through `tests/ui/modules_settings_stub.py` with a test
-  module that has server code (install waits, `/stub/restart`, remove). There is no automated check for the pages.
+  module that has server code (install waits, `/stub/restart`, remove). There is no automated check for these two.

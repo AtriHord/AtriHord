@@ -39,7 +39,8 @@ def cut(start, end):
 
 
 ENDPOINTS = cut("# Optional modules (MODULE_SYSTEM_PLAN.md", "# -------------------------------------------------------------------\n# Settings (web_files")
-HOST = cut("# ===== server parts of the optional modules", "RESTART.announce_up()")
+HOST = cut("# ===== server parts of the optional modules", "# ===== background threads ====")
+ASK = cut("def module_running(mid):", "pipeline_stats = {")
 
 # What server.py hands to modules: the keys of the exports dict where MODULES is made, and the name each stands for.
 EXPORTS = {}
@@ -128,6 +129,14 @@ def register(core):
         return jsonify({"root": bp.root_path})
 
     core.restart_probe("echo jobs", lambda: [])
+    core.settings({"id": "echo", "title": "Echo"}, [{"key": "echo.loud", "type": "bool", "label": "Loud"}],
+                  defaults={"echo": {"loud": False}})
+    core.provide("echo.heard", heard)
+    core.provide("echo.leaves", lambda: KEPT[0])
+    core.on("settings.changed", lambda saved: heard.append(saved))
+
+heard = []
+KEPT = ["3 files are kept in /srv/echo."]
 '''
 
 # Its first blueprint is fine; the second cannot be registered (two views, one endpoint name). Flask says so only
@@ -149,9 +158,12 @@ def boot():
     ns = {"app": app, "os": os, "jsonify": jsonify, "request": request, "module_manager": mm, "module_host": module_host,
           "require_admin": require_admin, "get_authenticated_user": get_authenticated_user, "is_admin": is_admin,
           "BASE_DIR": tmp, "WEB_FILES_DIR": os.path.join(tmp, "web"), "SHUTTING_DOWN": None, "RESTART": FakeRestart(),
-          "login_redirect_for": None, "resolve_media_path": None, "send_media_file": None}
+          "login_redirect_for": None, "resolve_media_path": None, "send_media_file": None,
+          "SETTINGS_SCHEMA": [{"id": "general", "title": "General", "fields": []}], "DEFAULT_CONFIG": {}, "CONFIG": {},
+          "SETTINGS_READERS": {}, "SETTINGS_CHECKS": []}
     for name in EXPORTS.values():           # the rest of what server.py exports: not used by the modules of this check
         ns.setdefault(name, None)
+    exec(compile(ASK, "server.py:asking modules", "exec"), ns)
     exec(compile(ENDPOINTS, "server.py:modules", "exec"), ns)
     exec(compile(HOST, "server.py:module host", "exec"), ns)
     return app.test_client(), ns
@@ -245,6 +257,10 @@ try:
     check("the overview shows it installed and running, nothing waiting",
           row["installed"] == "1.0.0" and row["pending"] is None and row["server_state"]["running"]
           and row["server_state"]["restart"] is None and ov["restart_needed"] == [], row)
+    check("the overview carries what the module leaves behind when it is removed", row["leaves"] == "3 files are kept in /srv/echo.", row)
+    sys.modules["atri_module_echo"].KEPT.clear()
+    row = next(m for m in c.get("/api/modules").get_json()["modules"] if m["id"] == "echo")
+    check("... and a module that fails at saying it can still be removed: the note is empty", row["leaves"] == "", row)
     check("the unreachable online repo is reported, not fatal", "offline" in (ov["online_error"] or ""), ov["online_error"])
     defined = set()
     for node in ast.parse(SRC).body:
@@ -297,6 +313,49 @@ try:
     check("... and none of its routes is attached, the first blueprint's included",
           c.get("/api/echo/one").status_code == 404 and c.get("/api/echo/two").status_code == 404
           and not [n for n in ns["app"].blueprints if n.startswith("module_echo")], sorted(ns["app"].blueprints))
+
+    # ---- what server.py asks of the modules ---------------------------------------------------------------------------
+    ask = {}
+    exec(compile(ASK, "server.py:asking modules", "exec"), ask)
+    ask["modules_emit"]("settings.changed", {})
+    check("before MODULES is made no module runs, nothing is provided and an event goes nowhere",
+          ask["module_running"]("echo") is False and ask["module_feature"]("echo.heard") is None)
+    write_module("3.0.0", MODULE)
+    mm.install_local("echo")
+    c, ns = boot()
+    ask["MODULES"] = ns["MODULES"]
+    ask["modules_emit"]("settings.changed", {"a": 1})
+    check("with it: running, provided, and the event is heard", ask["module_running"]("echo") is True
+          and ask["module_running"]("other") is False and ask["module_feature"]("echo.heard") == [{"a": 1}]
+          and ask["module_feature"]("echo.nothing") is None)
+    check("a module's settings land in the server's own schema, defaults and config",
+          [s["id"] for s in ns["SETTINGS_SCHEMA"]] == ["general", "echo"] and ns["DEFAULT_CONFIG"] == {"echo": {"loud": False}}
+          and ns["CONFIG"] == {"echo": {"loud": False}})
+    check("saving settings asks the modules' checks and tells the modules afterwards",
+          "for keys, problems in SETTINGS_CHECKS:" in cut("def put_settings():", "if errors:")
+          and 'modules_emit("settings.changed", dict(clean))' in cut("def put_settings():", "ENVIRONMENT_SETTINGS")
+          and "SETTINGS_READERS[key]()" in cut("def settings_values():", "def _coerce_setting"))
+    check("a changed GPU setting and a changed favourite are announced", 'modules_emit("gpu.changed")' in cut("def _gpu_changed():", "GPU = gpu_control")
+          and "_favorite_listeners.append(_announce_favorite)" in SRC
+          and 'modules_emit("favorite.changed", username, root_id, rel_path, on, stamp)' in SRC)
+    check("no background thread starts before the modules are loaded",
+          SRC.index("MODULES.load_all()") < SRC.index("\nstart_pipeline_workers()\n") < SRC.index("RESTART.announce_up()")
+          and all(SRC.index("MODULES.load_all()") < SRC.index("\n%s\n" % line)
+                  for line in ("_song_covers.start()", "_video_trim.start()", "_interp_redo.start()", "TOOL_UPDATER.start()"))
+          and not [n.lineno for n in ast.parse(SRC[:SRC.index("MODULES = module_host.Host(")]).body
+                   if isinstance(n, ast.Expr) and ".start()" in (ast.get_source_segment(SRC, n) or "").split("\n")[-1]])
+
+    # ---- load_config merges only blocks that have defaults ------------------------------------------------------------
+    # cfg[key].update() on a key DEFAULT_CONFIG no longer has raises, load_config takes the file for unreadable and
+    # writes the defaults over the user's config.json: a feature's defaults and its key here leave together.
+    tree = ast.parse(SRC)
+    defaults = next(n.value for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "DEFAULT_CONFIG")
+    default_keys = {k.value for k in defaults.keys}
+    loader = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "load_config")
+    merged = [ast.literal_eval(n.comparators[0]) for n in ast.walk(loader)
+              if isinstance(n, ast.Compare) and isinstance(n.ops[0], ast.In) and isinstance(n.comparators[0], ast.Tuple)]
+    check("every block load_config merges has its defaults in DEFAULT_CONFIG", len(merged) == 1 and merged[0]
+          and set(merged[0]) <= default_keys, sorted(set(merged[0] if merged else ()) - default_keys))
 
     # ---- the rest of the wiring, read from the source -----------------------------------------------------------------
     main = SRC[SRC.rindex('if __name__ == "__main__":'):]

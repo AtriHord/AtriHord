@@ -30,7 +30,7 @@ import { createXrHost, createPreviewHost, optionalFeaturesFor, requestImmersiveS
 import { createStereoScreen, MEDIA_TIMEOUT_MS } from "./stereo-screen.js";
 import { createPanel, drawDock, drawLines, drawSettings, drawScenes, drawDepthRow, createPanelHit, drawScaleSlider, fitText, FONT, roundRect } from "./ui.js";
 import {
-  normalizeContext, itemDisplay, sourceTitle, dockLayout, hitButton, dockPose, DOCK, hudLines,
+  has3d, normalizeContext, itemDisplay, sourceTitle, dockLayout, hitButton, dockPose, DOCK, hudLines,
   loadVrState, saveVrState, baseName, DecoderReport, requestHighestRate,
   tracksRows, applyTracksChoice, tracksOffered,
 } from "./logic.js";
@@ -64,6 +64,7 @@ const DR = { w: 1.4, h: 0.12, px: 1600 };            // the Depth row under the 
 const STAGE_MOVE_S = 0.3;                            // the screen glides this long to another place's distance
 
 async function fetchStatus(item) {
+  if (!has3d()) return { state: "none" };
   try {
     const q = new URLSearchParams({ root: item.root || "", path: item.path });
     const res = await fetch(`/api/media/3d/status?${q}`);
@@ -651,7 +652,7 @@ async function runVr(context, opts, token) {
       if (st) { it.status = st; wall.refreshItem(i); }
     }
   }
-  if (!bare) {
+  if (!bare && has3d()) {
     getJson(listUrl).then((data) => {
       if (ended) return;
       for (const e of (data && data.items) || []) if (e && e.sbs_url && e.path !== undefined) threeD.set(`${e.root || ""}|${e.path}`, doneStatus(e));
@@ -724,7 +725,7 @@ async function runVr(context, opts, token) {
   }
 
   // ---- auto convert on view
-  const auto = bare || opts.autoConvert === false ? null : createAutoConvert({
+  const auto = bare || opts.autoConvert === false || !has3d() ? null : createAutoConvert({
     pollMs: opts.autoPollMs || AUTO.pollMs,
     post: async (body) => {
       const res = await fetch("/api/media/3d/view", {
@@ -862,6 +863,7 @@ async function runVr(context, opts, token) {
   // Bare mode (P7 viewer): walks the list of finished conversions.
   async function goNext() {
     if (busyNav) return;
+    if (!has3d()) { status("No other converted item."); return; }
     busyNav = true;
     try {
       const res = await fetch(listUrl);

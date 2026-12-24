@@ -45,7 +45,7 @@ import image_dedup
 import recent_media_store
 import song_covers
 import beatsaber_levels
-import stereo3d
+import stereo_names
 import video_trim
 import interp_redo
 import tool_updater
@@ -270,35 +270,6 @@ DEFAULT_CONFIG = {
     "gpu": json.loads(json.dumps(gpu_control.DEFAULTS)),
     # New share links expire after this many days; 0 = never.
     "shares": {"default_expiry_days": 0},
-    # 2D -> 3D conversion on the vision worker (stereo3d.py). On demand: nothing converts
-    # until "Convert to 3D" or (later) a favourite asks. Pictures are never resolution-capped.
-    "stereo3d": {
-        "enabled": True,
-        # "" = ~/.cache/atrihord-3d (or MEDIA_3D_CACHE). Never created here, never /data2 or the app dir.
-        "cache_dir": "",
-        "cache_max_gb": 150,
-        # Videos only: the longer side of each eye, in pixels (2160 = the headset panel).
-        "max_eye_long_side": 2160,
-        "divergence": 2.0,
-        "convergence": 0.5,
-        # Bitrate cap of the side-by-side stream by eye resolution.
-        "mbps_1080": 30,
-        "mbps_1440": 50,
-        "mbps_2160": 80,
-        # Favourites of admins are converted in the background (hook and backfill: later phase).
-        "favorites_auto": True,
-        "favorites_backfill_days": 7,
-        # Folders whose videos and pictures are all converted and never leave the cache - one per
-        # line, "Downloads / youtube/Some channel" or a bare path for every library.
-        "permanent_folders": [],
-        "max_attempts": 2,
-        # The VR app asks for 3D when it opens a picture/video without one (POST /api/media/3d/view):
-        # view_auto off = never; view_auto_admin_only = only admins' views count.
-        "view_auto": True,
-        "view_auto_admin_only": False,
-        # Queued "viewing" items per user; a newer view demotes the oldest to the manual lane.
-        "viewing_max_per_user": 3
-    }
 }
 
 DEFAULT_PREFS = {"advanced_mode": False}
@@ -314,7 +285,7 @@ def load_config():
             for key, value in loaded.items():
                 if key in ("pipeline_wait_seconds", "youtube_playlist_sleep", "live_upscale",
                            "dimensions_backfill", "shares", "song_covers",
-                           "twitter_stitch", "image_dedup", "song_merge", "stereo3d", "video_trim",
+                           "twitter_stitch", "image_dedup", "song_merge", "video_trim",
                            "character_blacklist", "interpolation", "gpu") and isinstance(value, dict):
                     cfg[key].update(value)
                 else:
@@ -365,6 +336,27 @@ import graceful_restart  # noqa: E402
 RESTART = graceful_restart.RestartCoordinator(
     exit_fn=lambda: os.kill(os.getpid(), signal.SIGTERM), state_dir=BASE_DIR,
     log=lambda msg: print(msg, flush=True))
+
+
+# What this file asks of the optional modules (module_host.py). MODULES is made at the end of the file, so it is
+# looked up when something is asked; before that, and without a module that answers, a feature is simply not there.
+def module_running(mid):
+    modules = globals().get("MODULES")
+    return modules is not None and modules.running(mid)
+
+
+def module_feature(name):
+    """What a running module provides under this name (core.provide), or None."""
+    modules = globals().get("MODULES")
+    return modules.get(name) if modules is not None else None
+
+
+def modules_emit(event, *args):
+    """Tell the modules that listen (core.on). A listener that fails is logged there and stops nothing here."""
+    modules = globals().get("MODULES")
+    if modules is not None:
+        modules.emit(event, *args)
+
 
 pipeline_stats = {
     cat: {
@@ -3040,7 +3032,6 @@ def worker_loop(category):
 # at the very END of this module - see start_pipeline_workers().
 load_state()
 
-threading.Thread(target=stats_sampler_loop, daemon=True).start()
 
 def stop_rate_limited_downloads(sleepers):
     """For (task, process) pairs asleep on a rate limit: interrupts instead of killing, because gallery-dl
@@ -3171,8 +3162,6 @@ def _restart_probe_threads():
 
 def _restart_probe_misc():
     out = []
-    if _stereo3d_stepping.is_set():
-        out.append("3D dispatcher step (upload or collect)")
     if genre_map_building():
         out.append("genre map build")
     run_lock = getattr(TOOL_UPDATER, "_run_lock", None)
@@ -3196,7 +3185,6 @@ RESTART.add_probe("background jobs", _restart_probe_threads)
 RESTART.add_probe("other", _restart_probe_misc)
 RESTART.on_exit("share stats", lambda: flush_share_stats())
 RESTART.on_exit("upscale index", _restart_flush_upscale_index)
-RESTART.on_exit("3D queue", lambda: stereo3d_service().flush())
 
 
 @app.before_request
@@ -5802,12 +5790,13 @@ def three_d_filter(args):
     change all the time, and a query share stores those filters."""
     if (args.get("stereo") or "").strip().lower() not in ("1", "true", "yes"):
         return None
-    return stereo3d_service().ready_paths()
+    ready = module_feature("stereo3d.ready_paths")
+    return ready() if ready is not None else frozenset()
 
 
 def is_three_d(ready, root_id, rel_path):
     """Converted already, or stereo by nature."""
-    return (root_id, rel_path) in ready or stereo3d.is_native_3d(rel_path)
+    return (root_id, rel_path) in ready or stereo_names.is_native_3d(rel_path)
 
 
 def filters_active(filters):
@@ -5973,10 +5962,17 @@ def _measure_dimensions_loop():
 FAVORITES_FILE = os.path.join(BASE_DIR, "favorites.json")
 _favorites_lock = threading.Lock()
 _favorites = {"loaded": False, "data": {}}
-# Functions called after every change: fn(username, root_id, rel_path, on, favourited_at). A list
-# the 3D code registers into (below), so set_favorite itself depends on nothing else - the harnesses
-# that load it out of the AST (stitch_check, favorites_check) neither need nor pull in the 3D side.
+# Functions called after every change: fn(username, root_id, rel_path, on, favourited_at). A list, so
+# set_favorite itself depends on nothing else - the harnesses that load it out of the AST (stitch_check,
+# favorites_check) need no modules. The one entry tells the optional modules (2D -> 3D listens).
 _favorite_listeners = []
+
+
+def _announce_favorite(username, root_id, rel_path, on, stamp):
+    modules_emit("favorite.changed", username, root_id, rel_path, on, stamp)
+
+
+_favorite_listeners.append(_announce_favorite)
 
 
 def _favorites_data():
@@ -6000,7 +5996,7 @@ def user_favorites(username):
 def set_favorite(username, root_id, rel_path, on):
     """Adds or removes one favourite; returns how many the account has. Every way a
     favourite comes or goes passes through here, which is where an admin's favourite
-    video or picture reaches the 3D queue (a _favorite_listeners entry, after the lock)."""
+    video or picture reaches the 3D module's queue (a _favorite_listeners entry, after the lock)."""
     stamp = None
     with _favorites_lock:
         data = _favorites_data()
@@ -9004,9 +9000,10 @@ def _gpu_changed():
         _worker_call_cache.clear()
     _interp_worker.update(at=0.0, status=None)
     _worker_status_cache.update(at=0.0, data=None)
+    modules_emit("gpu.changed")
 
 
-GPU = gpu_control.Control(lambda: CONFIG, _gpu_save, _gpu_worker_call, _gpu_changed)
+GPU = gpu_control.Control(lambda: CONFIG, _gpu_save, _gpu_worker_call, _gpu_changed, module_on=module_running)
 
 
 @app.route("/api/settings/gpu", methods=["GET"])
@@ -9041,25 +9038,6 @@ def vision_worker_status():
     if got["state"] == "ok":
         return {"reachable": True, **got["data"]}
     return {"reachable": False}
-
-
-def stereo_queue_counts():
-    """The server's own 3D queue (stereo3d_queue.json) by state, read from the
-    file. Never through the service: that would start its dispatcher on a host
-    that does not use 3D. {"state": "none"} when there is no queue file."""
-    try:
-        with open(STEREO3D_QUEUE_FILE, encoding="utf-8") as fh:
-            data = json.load(fh) or {}
-    except FileNotFoundError:
-        return {"state": "none", "counts": {}, "total": 0}
-    except (OSError, ValueError) as exc:
-        return {"state": "unreadable", "error": str(exc)[:200], "counts": {}, "total": 0}
-    counts = {}
-    for item in (data.get("items") or []) if isinstance(data, dict) else []:
-        if isinstance(item, dict):
-            key = str(item.get("state") or "unknown")
-            counts[key] = counts.get(key, 0) + 1
-    return {"state": "ok", "counts": counts, "total": sum(counts.values())}
 
 
 _worker_status_cache = {"at": 0.0, "data": None}
@@ -9099,25 +9077,27 @@ def media_worker_status():
         worker = {"state": got["state"], "error": got.get("error", "")}
     tagger_id = (worker.get("tagger") or {}).get("id") or None
 
-    stereo_got = worker_call("/v1/stereo/status")
-    if stereo_got["state"] == "ok":
-        d = stereo_got["data"]
-        gate = d.get("gate") if isinstance(d.get("gate"), dict) else {}
-        run = d.get("running") if isinstance(d.get("running"), dict) else None
-        stereo_worker = {
-            "state": "ok" if d.get("available") else "unavailable",
-            "missing": d.get("missing") or [], "paused": d.get("paused"),
-            "running": ({k: run.get(k) for k in ("label", "kind", "files", "running_s", "state")}
-                        if run else None),
-            "counts": d.get("counts") or {}, "waiting": len(d.get("waiting") or []),
-            "held": len(d.get("held") or []),
-            "gate": {"open": gate.get("open"), "reason": gate.get("reason")},
-            "disk_free_gb": d.get("disk_free_gb"), "min_free_gb": d.get("min_free_gb"),
-        }
-    else:
-        stereo_worker = {"state": stereo_got["state"], "error": stereo_got.get("error", "")}
-    stereo = {"enabled": bool(stereo3d_settings().get("enabled")),
-              "worker": stereo_worker, "queue": stereo_queue_counts()}
+    # The 3D module's part; without the module there is none, and the worker is not asked about it.
+    stereo, stereo_here = None, module_feature("stereo3d.worker_status")
+    if stereo_here is not None:
+        stereo_got = worker_call("/v1/stereo/status")
+        if stereo_got["state"] == "ok":
+            d = stereo_got["data"]
+            gate = d.get("gate") if isinstance(d.get("gate"), dict) else {}
+            run = d.get("running") if isinstance(d.get("running"), dict) else None
+            stereo_worker = {
+                "state": "ok" if d.get("available") else "unavailable",
+                "missing": d.get("missing") or [], "paused": d.get("paused"),
+                "running": ({k: run.get(k) for k in ("label", "kind", "files", "running_s", "state")}
+                            if run else None),
+                "counts": d.get("counts") or {}, "waiting": len(d.get("waiting") or []),
+                "held": len(d.get("held") or []),
+                "gate": {"open": gate.get("open"), "reason": gate.get("reason")},
+                "disk_free_gb": d.get("disk_free_gb"), "min_free_gb": d.get("min_free_gb"),
+            }
+        else:
+            stereo_worker = {"state": stereo_got["state"], "error": stereo_got.get("error", "")}
+        stereo = dict(stereo_here(), worker=stereo_worker)
 
     tagging = {"model": tagger_id, "counted": "model" if tagger_id else "any stamp",
                "done": None, "total": None}
@@ -9127,7 +9107,9 @@ def media_worker_status():
     except Exception as exc:
         print(f"[Warning] worker status: tag progress unavailable: {exc}")
 
-    data = {"at": now, "indexer": indexer, "worker": worker, "stereo": stereo, "tagging": tagging}
+    data = {"at": now, "indexer": indexer, "worker": worker, "tagging": tagging}
+    if stereo is not None:
+        data["stereo"] = stereo
     _worker_status_cache.update({"at": now, "data": data})
     return jsonify(data)
 
@@ -12676,433 +12658,14 @@ def media_interp_download():
     })
 
 
-# -------------------------------------------------------------------
-# 2D -> 3D conversion (stereo3d.py): the queue, the 3D cache and /api/media/3d/*
-# -------------------------------------------------------------------
-# Nothing converts by itself: "Convert to 3D" (admins) and, later, favourites put
-# files in the queue; a dispatcher thread hands them to the vision worker's
-# /v1/stereo/* routes one job at a time and pulls the results into a cache of
-# its own (stereo3d.cache_dir, evicted least recently watched first). The logic
-# lives in stereo3d.py; this is its settings, routes and threads.
-
-STEREO3D_QUEUE_FILE = os.path.join(BASE_DIR, "stereo3d_queue.json")
-_stereo3d = {"svc": None, "admins": (0.0, frozenset())}
-_stereo3d_lock = threading.Lock()
-
-
-def stereo3d_settings():
-    merged = json.loads(json.dumps(DEFAULT_CONFIG["stereo3d"]))
-    merged.update(CONFIG.get("stereo3d") or {})
-    return merged
-
-
-def _stereo3d_admin_names():
-    """Names of the admin accounts, read at most once a minute."""
-    at, names = _stereo3d["admins"]
-    if time.time() - at > 60:
-        names = frozenset(u["username"] for u in load_users() if is_admin(u))
-        _stereo3d["admins"] = (time.time(), names)
-    return names
-
-
-def stereo3d_is_favourite(root_id, rel_path):
-    """True when any admin has the file favourited - the favourites that count for the 3D cache."""
-    admins = _stereo3d_admin_names()
-    root_id = root_id or DEFAULT_ROOT_ID
-    with _favorites_lock:
-        for name, roots in _favorites_data().items():
-            if name in admins and rel_path in (roots.get(root_id) or {}):
-                return True
-    return False
-
-
-_stereo3d_pin = {"entries": None, "at": 0.0, "rules": []}
-
-
-def stereo3d_permanent_rules():
-    """named_folder_rules of stereo3d.permanent_folders, re-read at most once a minute
-    (eviction asks once per cache entry)."""
-    entries = tuple(stereo3d_settings().get("permanent_folders") or ())
-    if entries != _stereo3d_pin["entries"] or time.time() - _stereo3d_pin["at"] > 60:
-        _stereo3d_pin.update(entries=entries, at=time.time(), rules=named_folder_rules(entries))
-    return _stereo3d_pin["rules"]
-
-
-def stereo3d_in_permanent_folder(root_id, rel_path):
-    root_id = root_id or DEFAULT_ROOT_ID
-    rel_path = (rel_path or "").strip("/")
-    for rid, folder in stereo3d_permanent_rules():
-        if (rid is None or rid == root_id) and (rel_path == folder or rel_path.startswith(folder + "/")):
-            return True
-    return False
-
-
-def stereo3d_permanent_files():
-    """(mtime, root, path) of every video and picture in the permanent folders; dot folders
-    (the trash) are skipped."""
-    out, seen = [], set()
-    roots = {r["id"]: r["path"] for r in get_all_roots()}
-    for rid, folder in stereo3d_permanent_rules():
-        for root_id in ([rid] if rid else list(roots)):
-            base = roots.get(root_id)
-            start = resolve_media_path(root_id, folder) if base else None
-            if not start or not os.path.isdir(start):
-                continue
-            for dirpath, dirs, files in os.walk(start):
-                dirs[:] = [d for d in dirs if not d.startswith(".")]
-                for name in files:
-                    if name.startswith(".") or stereo3d.kind_of(name) is None:
-                        continue
-                    full = os.path.join(dirpath, name)
-                    rel = os.path.relpath(full, base).replace(os.sep, "/")
-                    if (root_id, rel) in seen:
-                        continue
-                    seen.add((root_id, rel))
-                    try:
-                        if os.path.getsize(full) > 0:      # not a ban tombstone
-                            out.append((os.path.getmtime(full), root_id, rel))
-                    except OSError:
-                        pass
-    return out
-
-
-def stereo3d_service():
-    with _stereo3d_lock:
-        if _stereo3d["svc"] is None:
-            # Never the app's own disk: /data2 is a thin pool that filled up once.
-            # A permanent folder counts as a favourite (queued in that lane, never pulled out by an
-            # unfavourite) and is pinned: eviction never touches it.
-            _stereo3d["svc"] = stereo3d.Service(
-                STEREO3D_QUEUE_FILE, stereo3d_settings, resolve_media_path, vision_worker_address,
-                lambda r, p: stereo3d_in_permanent_folder(r, p) or stereo3d_is_favourite(r, p),
-                forbidden_dirs=(BASE_DIR, "/data2"), pinned_fn=stereo3d_in_permanent_folder,
-                turn_fn=lambda r, p: turn_of(r, p)[0],
-                gpu_off_fn=lambda: GPU.refusal("stereo"), worker_holds_fn=GPU.supported)
-        return _stereo3d["svc"]
-
-
-# --- Favourites -> 3D --------------------------------------------------------
-# An ADMIN's favourite video or picture is queued in the favourites lane (behind
-# every "Convert to 3D" request, newest first); removing it takes a still-waiting
-# item back out unless another admin keeps it. Audio, folders and everybody else's
-# favourites are ignored. Favourites that already exist are queued by a backfill
-# (stereo3d.favorites_backfill_days, 7 by default, 0 = off) at start-up and when
-# one of its settings changes; it is idempotent, and a file the cache evicted for
-# space stays out until the cache grows (stereo3d.py, Service.backfill).
-
-def stereo3d_favorite_changed(username, root_id, rel_path, on, favourited_at=None):
-    """Called by set_favorite after its lock is released. Never raises: favouriting must
-    work whatever the 3D side is doing."""
-    try:
-        if stereo3d.kind_of(rel_path) is None:
-            return
-        if username not in _stereo3d_admin_names():
-            return
-        svc = stereo3d_service()
-        if on:
-            svc.favourite_added(root_id, rel_path, username, favourited_at)
-        else:
-            svc.favourite_removed(root_id, rel_path)
-    except Exception as exc:
-        print(f"[Warning] 3D favourites hook: {exc}", flush=True)
-
-
-_favorite_listeners.append(stereo3d_favorite_changed)
-
-
-def stereo3d_admin_favourites():
-    """(favourited at, root, path) of every favourite of every admin account."""
-    admins = frozenset(u["username"] for u in load_users() if is_admin(u))
-    with _favorites_lock:
-        return [(ts, root, path) for name, roots in _favorites_data().items() if name in admins
-                for root, paths in roots.items() for path, ts in paths.items()]
-
-
-def _stereo3d_backfill_signature():
-    cfg = stereo3d_settings()
-    return (bool(cfg.get("enabled")), bool(cfg.get("favorites_auto")), cfg.get("favorites_backfill_days"),
-            cfg.get("cache_max_gb"))
-
-
-_stereo3d_backfill_wake = threading.Event()
-
-
-def _stereo3d_backfill_loop():
-    """Runs the backfill once after start-up and again whenever its settings change (the
-    settings page wakes it; otherwise it looks every 30 seconds) - never as a tight loop."""
-    time.sleep(45)
-    last = None
-    pin_last, pin_at = None, 0.0
-    while True:
-        try:
-            pin_sig = (tuple(stereo3d_settings().get("permanent_folders") or ()),
-                       bool(stereo3d_settings().get("enabled")))
-            changed = pin_sig != pin_last
-            if not pin_sig[0] and changed:
-                # The last permanent folder came off the list: no scan runs, so prune the queue here
-                # (user 2026-10-30: the removed Series folder's episodes still sat in the queue).
-                pin_last = pin_sig
-                n = stereo3d_service().drop_unpinned()
-                if n:
-                    print(f"[Info] stereo3d: permanent folders emptied: {n} waiting item(s) left the queue", flush=True)
-            if pin_sig[0] and (changed or time.time() - pin_at > 3600):
-                pin_last, pin_at = pin_sig, time.time()
-                res = stereo3d_service().pin_scan(stereo3d_permanent_files())
-                if res.get("status") == "ok" and (res["queued"] or changed):
-                    print(f"[Info] stereo3d: permanent folders: {res['files']} files, {res['queued']} queued, "
-                          f"{res['cached']} cached, {res['duplicate']} already waiting", flush=True)
-        except Exception as exc:
-            print(f"[Warning] 3D permanent folders: {exc}", flush=True)
-        try:
-            sig = _stereo3d_backfill_signature()
-            if sig != last:
-                res = stereo3d_service().backfill(stereo3d_admin_favourites())
-                last = sig
-                if res.get("status") == "ok":
-                    print(f"[Info] stereo3d: favourites backfill, last {res['days']:g} days: {res['window']} files, "
-                          f"{res['queued']} queued, {res['cached']} cached, {res['duplicate']} already waiting, "
-                          f"{res['evicted']} evicted for space", flush=True)
-        except Exception as exc:
-            print(f"[Warning] 3D favourites backfill: {exc}", flush=True)
-        _stereo3d_backfill_wake.wait(30)
-        _stereo3d_backfill_wake.clear()
-
-
-_stereo3d_stepping = threading.Event()   # set while a dispatcher step (maybe an upload) runs
-
-
-def _stereo3d_loop():
-    """Ten seconds a tick while something is queued or running, a minute otherwise."""
-    while True:
-        delay = 60
-        # Between two steps nothing is in transfer: a job on the worker carries
-        # on there and the next process polls it (the queue file has it).
-        RESTART.hold_while_draining()
-        try:
-            svc = stereo3d_service()
-            _stereo3d_stepping.set()
-            try:
-                svc.step()
-            finally:
-                _stereo3d_stepping.clear()
-            svc.redo_spool(os.path.join(BASE_DIR, "stereo3d_redo_spool.json"))
-            delay = 10 if svc.busy() else 60
-        except Exception as exc:
-            print(f"[Warning] 3D conversion dispatcher: {exc}", flush=True)
-            delay = 30
-        time.sleep(delay)
-
-
-def _stereo3d_maintenance_loop():
-    """Saves the watched clock every five minutes, runs the cache upkeep hourly."""
-    ticks = 0
-    while True:
-        try:
-            svc = stereo3d_service()
-            if ticks % 12 == 0:
-                svc.maintenance()
-            else:
-                svc.flush()
-        except Exception as exc:
-            print(f"[Warning] 3D cache maintenance: {exc}", flush=True)
-        ticks += 1
-        time.sleep(300)
-
-
-def _stereo3d_clean_path(root_id, rel_path):
-    if not isinstance(root_id, str) or not isinstance(rel_path, str):
-        return None, None
-    rel_path = rel_path.strip("/").replace("\\", "/")
-    return (root_id.strip() or DEFAULT_ROOT_ID), (rel_path or None)
-
-
-@app.route("/api/media/3d/list", methods=["GET"])
-def media_3d_list():
-    """Every finished conversion in a library the viewer may see, newest first - what a
-    3D player needs: stream URLs for the side-by-side and the depth map (range requests)."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    mine = user_favorites(user["username"])
-    rows = stereo3d_service().list_entries(
-        lambda root: root_visible_to(user, root),
-        lambda root, path: path in mine.get(root or DEFAULT_ROOT_ID, {}))
-    return jsonify({"enabled": bool(stereo3d_settings().get("enabled")), "items": rows})
-
-
-@app.route("/api/media/3d/status", methods=["GET"])
-def media_3d_status():
-    """?root=&path= : none | queued (position) | converting (phase, progress, eta) | held | failed | done."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    root_id, rel_path = _stereo3d_clean_path(request.args.get("root", ""), request.args.get("path", ""))
-    if not rel_path:
-        return jsonify({"error": "path is required"}), 400
-    if not root_visible_to(user, root_id):
-        return jsonify({"error": "Forbidden"}), 403
-    return jsonify(stereo3d_service().status_for(root_id, rel_path))
-
-
-_STEREO3D_VIEW_RATE_PER_MIN = 30
-_stereo3d_view_hits = {}
-_stereo3d_view_lock = threading.Lock()
-
-
-def _stereo3d_view_retry_after(username, now=None):
-    """Per-user limit of view requests per minute: 0 = allowed (and counted), else seconds to wait."""
-    now = time.time() if now is None else now
-    with _stereo3d_view_lock:
-        hits = [t for t in _stereo3d_view_hits.get(username, ()) if now - t < 60]
-        if len(hits) >= _STEREO3D_VIEW_RATE_PER_MIN:
-            _stereo3d_view_hits[username] = hits
-            return max(1, int(math.ceil(60 - (now - hits[0]))))
-        hits.append(now)
-        _stereo3d_view_hits[username] = hits
-        if len(_stereo3d_view_hits) > 500:
-            for name in [n for n, h in _stereo3d_view_hits.items() if not h or now - h[-1] >= 60]:
-                del _stereo3d_view_hits[name]
-        return 0
-
-
-@app.route("/api/media/3d/view", methods=["POST"])
-def media_3d_view():
-    """Body {root, path, leave?}: the VR app opened (or left) a picture/video. Any signed-in role that can
-    see the root. Opening one without a finished 3D version queues it in the viewing lane (ahead of manual
-    and favourites); leave:true demotes it to the end of the manual lane unless it already started.
-    -> the same answer as /api/media/3d/status."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    cfg = stereo3d_settings()
-    if not cfg.get("enabled", True):
-        return jsonify({"error": "3D conversion is turned off"}), 409
-    if not cfg.get("view_auto", True):
-        return jsonify({"error": "Automatic 3D conversion on view is turned off"}), 403
-    if cfg.get("view_auto_admin_only", False) and not is_admin(user):
-        return jsonify({"error": "Forbidden"}), 403
-    data = request.get_json(silent=True)
-    data = data if isinstance(data, dict) else {}
-    root_id, rel_path = _stereo3d_clean_path(data.get("root") or DEFAULT_ROOT_ID, data.get("path"))
-    if not rel_path:
-        return jsonify({"error": "path is required"}), 400
-    if not root_visible_to(user, root_id):
-        return jsonify({"error": "Forbidden"}), 403
-    if stereo3d.kind_of(rel_path) is None:
-        return jsonify({"error": "only videos and pictures can be made 3D"}), 400
-    if stereo3d.is_native_3d(rel_path):
-        # Already stereo: a 2D -> 3D conversion would only cost GPU hours on both eyes as one picture.
-        status = stereo3d_service().status_for(root_id, rel_path)
-        return jsonify(status if status.get("state") == "done" else {"state": "unsupported"})
-    wait = _stereo3d_view_retry_after(user["username"])
-    if wait:
-        resp = jsonify({"error": "Too many requests", "retry_after_s": wait})
-        resp.status_code = 429
-        resp.headers["Retry-After"] = str(wait)
-        return resp
-    svc = stereo3d_service()
-    if data.get("leave"):
-        svc.leave(root_id, rel_path, user["username"])
-    else:
-        svc.view(root_id, rel_path, user["username"])
-    return jsonify(svc.status_for(root_id, rel_path))
-
-
-@app.route("/api/media/3d/convert", methods=["POST"])
-@require_admin
-def media_3d_convert():
-    """Body {items: [{root, path}, ...]}: queues them in the manual lane, in the order given.
-    A favourite already waiting moves up to the manual lane."""
-    data = request.get_json(silent=True) or {}
-    items = data.get("items")
-    if not isinstance(items, list) or not items or len(items) > 500:
-        return jsonify({"error": "items: 1 to 500 of {root, path}"}), 400
-    clean = []
-    for it in items:
-        root_id, rel_path = (None, None)
-        if isinstance(it, dict):
-            root_id, rel_path = _stereo3d_clean_path(it.get("root") or DEFAULT_ROOT_ID, it.get("path"))
-        if not rel_path:
-            return jsonify({"error": "every item needs a root and a path"}), 400
-        clean.append({"root": root_id, "path": rel_path})
-    user = get_authenticated_user()
-    results = stereo3d_service().request_many(clean, stereo3d.LANE_MANUAL, user["username"])
-    counts = {}
-    for r in results:
-        counts[r["status"]] = counts.get(r["status"], 0) + 1
-    return jsonify({"results": results, "counts": counts})
-
-
-@app.route("/api/media/3d/queue", methods=["DELETE"])
-@require_admin
-def media_3d_queue_delete():
-    """?key=<key> (or body {key}) drops one item, a running job included; ?all=1 empties the queue."""
-    data = request.get_json(silent=True) or {}
-    key = request.args.get("key") or data.get("key")
-    svc = stereo3d_service()
-    if request.args.get("all") in ("1", "true") or data.get("all") is True:
-        return jsonify({"removed": svc.clear_queue()})
-    if not isinstance(key, str) or not key:
-        return jsonify({"error": "key or all=1 is required"}), 400
-    return jsonify({"removed": 1 if svc.cancel(key) else 0})
-
-
-@app.route("/api/media/3d/retry", methods=["POST"])
-@require_admin
-def media_3d_retry():
-    """Body {key} puts one failed item back in the queue, {all: true} every failed one."""
-    data = request.get_json(silent=True) or {}
-    key = data.get("key")
-    if not data.get("all") and not isinstance(key, str):
-        return jsonify({"error": "key or all is required"}), 400
-    return jsonify({"retried": stereo3d_service().retry(None if data.get("all") else key)})
-
-
-@app.route("/api/media/3d/file", methods=["GET"])
-def media_3d_file():
-    """?key=&name=sbs.mp4|depth.mp4|sbs.jpg|depth.png|meta.json - range requests work. A play
-    start (no Range, or from byte 0) is what the cache's watched clock counts."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    name = request.args.get("name", "")
-    if name not in stereo3d.FILE_NAMES:
-        return jsonify({"error": "unknown file"}), 400
-    svc = stereo3d_service()
-    folder, entry = svc.entry_files(request.args.get("key", ""))
-    if not entry or name not in stereo3d.RESULT_NAMES[entry["kind"]]:
-        return jsonify({"error": "Not found"}), 404
-    if not root_visible_to(user, entry.get("root")):
-        return jsonify({"error": "Forbidden"}), 403
-    if name.startswith("sbs."):
-        svc.note_play(request.args["key"], request.headers.get("Range"))
-    mime = {"mp4": "video/mp4", "jpg": "image/jpeg", "png": "image/png", "json": "application/json"}[name.rsplit(".", 1)[1]]
-    resp = send_file(os.path.join(folder, name), mimetype=mime, conditional=True, max_age=0)
-    if request.args.get("download") in ("1", "true"):
-        resp.headers["Content-Disposition"] = content_disposition_header(stereo3d.download_name(entry, name), True)
-    return resp
-
-
-@app.route("/api/settings/3d", methods=["GET"])
-@require_admin
-def settings_3d():
-    """The 3D card on the settings page: queue with progress, the worker's answer, cache size."""
-    return jsonify(stereo3d_service().overview())
-
-
-@app.route("/api/settings/3d/cache", methods=["DELETE"])
-@require_admin
-def settings_3d_cache_clear():
-    return jsonify({"removed": stereo3d_service().clear_cache()})
-
-
 # Optional modules (MODULE_SYSTEM_PLAN.md, module_manager.py): feature folders installed into
 # web_files/js/modules/<id>/. Online installs come from the signed index of the GitHub repo; module_manager checks the
 # signature and every file's hash before anything is written, and swaps a module in with one rename.
 # A module may carry server code (SERVER_MODULES_PLAN.md): module_manager lets an install, update or removal of such
 # a module wait, and MODULES (module_host.py, made at the end of this file) puts it in place and loads it at the next
 # start. Installing or removing one here therefore only changes what the next restart does; each row's "pending" and
-# "server_state" say what waits and what is running.
+# "server_state" say what waits and what is running. A module that keeps something on the disk says so before it is
+# removed: "leaves" is what it provides as "<id>.leaves" (a function without arguments that returns a sentence).
 def modules_overview_now():
     modules = globals().get("MODULES")
     state = modules.state() if modules is not None else {}
@@ -13113,6 +12676,12 @@ def modules_overview_now():
               "repo": module_manager.REPO, "branch": module_manager.BRANCH}
     for row in ov["modules"]:
         row["server_state"] = state.get(row["id"])
+        leaves = module_feature(row["id"] + ".leaves")
+        try:
+            row["leaves"] = (leaves() if leaves is not None else "") or ""
+        except Exception as e:                       # never in the way of removing it
+            row["leaves"] = ""
+            print(f"[Warning] module {row['id']}: what it leaves behind: {e}", flush=True)
     ov["restart_needed"] = sorted(mid for mid, st in state.items() if st["restart"])
     return ov
 
@@ -13234,6 +12803,10 @@ INDEXER_DEFAULTS = {"pipeline": ["tags"], "pass_budget_s": 1800, "batch_size": 8
                     "prioritise_faces": False, "auto_recluster": True, "roots": []}
 _settings_write_lock = threading.Lock()
 
+# What the optional modules add (core.settings) goes into these three, DEFAULT_CONFIG and CONFIG, in place, when a
+# module is loaded: their sections and fields are the page's like any other.
+SETTINGS_READERS = {}       # key -> fn(): a value that is not simply what config.json holds
+SETTINGS_CHECKS = []        # (keys, fn): fn({key: new value}) -> {key: problem}, asked when one of the keys is saved
 SETTINGS_SCHEMA = [
     {"id": "general", "title": "General", "fields": [
         {"key": "max_recent_media_items", "type": "int", "min": 100, "max": 50000,
@@ -13516,57 +13089,6 @@ SETTINGS_SCHEMA = [
         {"key": "live_upscale.cache_dir", "type": "text", "label": "Cache folder",
          "help": "Empty = on the media disk beside the downloads. Avoid /data2: it is a thin pool."},
     ]},
-    {"id": "stereo3d", "title": "2D to 3D", "fields": [
-        {"key": "stereo3d.enabled", "type": "bool", "label": "Allow 3D conversion",
-         "help": "Videos and pictures become side-by-side 3D (plus a depth map) on the vision worker, one job at "
-                 "a time, when its GPU is free. Nothing converts on its own: admins start it with Convert to 3D."},
-        {"key": "stereo3d.cache_max_gb", "type": "int", "min": 10, "max": 5000, "unit": "GB",
-         "label": "3D cache size limit",
-         "help": "Over this, the least recently watched conversions go first; favourites of admins last."},
-        {"key": "stereo3d.max_eye_long_side", "type": "select", "options": [1440, 2160, 2560, 3840],
-         "labels": {"1440": "1440 px", "2160": "2160 px (the headset panel)", "2560": "2560 px", "3840": "3840 px"},
-         "label": "Largest video, per eye (long side)",
-         "help": "Videos only: a bigger source is scaled down to this on its longer side. Pictures are never "
-                 "scaled, so they stay zoomable. A change re-converts a video on its next request."},
-        {"key": "stereo3d.divergence", "type": "float", "min": 1, "max": 5, "step": 0.1,
-         "label": "3D strength (divergence)",
-         "help": "How far the eyes' views are pushed apart. A change re-converts a file on its next request."},
-        {"key": "stereo3d.convergence", "type": "float", "min": 0, "max": 1, "step": 0.05,
-         "label": "Screen depth (convergence)",
-         "help": "Which depth sits on the screen plane. A change re-converts a file on its next request."},
-        {"key": "stereo3d.mbps_1080", "type": "int", "min": 5, "max": 300, "unit": "Mbit/s",
-         "label": "Video bitrate cap, 1080p eyes"},
-        {"key": "stereo3d.mbps_1440", "type": "int", "min": 5, "max": 300, "unit": "Mbit/s",
-         "label": "Video bitrate cap, 1440p eyes"},
-        {"key": "stereo3d.mbps_2160", "type": "int", "min": 5, "max": 300, "unit": "Mbit/s",
-         "label": "Video bitrate cap, 2160p eyes",
-         "help": "Between these sizes the cap follows the eye's pixel count."},
-        {"key": "stereo3d.favorites_auto", "type": "bool", "label": "Prepare new favourites",
-         "help": "An admin's favourite video or picture is queued for conversion behind manual requests."},
-        {"key": "stereo3d.favorites_backfill_days", "type": "int", "min": 0, "max": 3650, "unit": "days",
-         "label": "Prepare favourites from the last",
-         "help": "Existing favourites this recent are queued too, newest first. 0 = only new ones."},
-        {"key": "stereo3d.permanent_folders", "type": "lines",
-         "label": "Permanent 3D folders",
-         "help": "One folder per line, as the info panel names it (Downloads / youtube/Some channel), or just "
-                 "the path to count it in every library. Every video and picture in these folders and their "
-                 "subfolders is converted in the background, newest first, behind your own requests, and is "
-                 "never evicted - so the cache size above has to hold them. New files are picked up within "
-                 "the hour."},
-        {"key": "stereo3d.view_auto", "type": "bool", "label": "Convert what is viewed in VR",
-         "help": "Opening a picture or video in the VR app that has no 3D version queues it ahead of manual "
-                 "requests and favourites; the next visit is 3D. The 2D site never does this."},
-        {"key": "stereo3d.view_auto_admin_only", "type": "bool", "label": "Only admins' views convert",
-         "help": "Off = every signed-in user (guests included) who can see the file triggers the conversion."},
-        {"key": "stereo3d.viewing_max_per_user", "type": "int", "min": 1, "max": 20,
-         "label": "Items one user can have queued as viewed",
-         "help": "A newer view beyond this moves that user's oldest to the manual lane (a lost leave)."},
-        {"key": "stereo3d.max_attempts", "type": "int", "min": 1, "max": 10,
-         "label": "Attempts before an item is marked failed"},
-        {"key": "stereo3d.cache_dir", "type": "text", "label": "3D cache folder",
-         "help": "Empty = ~/.cache/atrihord-3d (or $MEDIA_3D_CACHE). The folder must already exist; it is never created "
-                 "and never falls back to another disk."},
-    ]},
 ]
 
 
@@ -13617,7 +13139,9 @@ def settings_values():
     for section in SETTINGS_SCHEMA:
         for field in section["fields"]:
             key = field["key"]
-            if field["type"] == "secret":
+            if key in SETTINGS_READERS:
+                values[key] = SETTINGS_READERS[key]()
+            elif field["type"] == "secret":
                 values[key] = {"set": bool(indexer.get(key.split(".", 1)[1]))}      # never the secret itself
             elif key == "indexer.roots":
                 values[key] = list(indexer.get("roots") or [])
@@ -13801,6 +13325,9 @@ def put_settings():
         caps = clean.get("interpolation.bitrates_mbps", interp_settings().get("bitrates_mbps"))
         if clean.get("interpolation.default_mbps", interp_settings().get("default_mbps")) not in (caps or []):
             errors["interpolation.default_mbps"] = "must be one of the caps above"
+    for keys, problems in SETTINGS_CHECKS:
+        if any(key in clean for key in keys):
+            errors.update(problems(dict(clean)) or {})
     known_roots = {r["id"] for r in get_all_roots()} if "indexer.roots" in clean else set()
     strange = [r for r in clean.get("indexer.roots", []) if r not in known_roots]
     if strange:
@@ -13835,8 +13362,7 @@ def put_settings():
     if "indexer.worker" in clean or "indexer.token" in clean:      # another worker, or a way in: ask it afresh
         _gpu_changed()
         GPU.sync()
-    if any(k.startswith("stereo3d.") for k in clean):
-        _stereo3d_backfill_wake.set()       # the favourites backfill follows the window at once
+    modules_emit("settings.changed", dict(clean))
     print(f"[Info] settings changed by {get_authenticated_user()['username']}: {sorted(clean)}", flush=True)
     return jsonify({"values": settings_values()})
 
@@ -15531,51 +15057,6 @@ def _share_cached_source(token):
     return root, path, source, None
 
 
-@app.route("/api/public/share/<token>/3d/list")
-def public_share_3d_list(token):
-    share = find_share(token)
-    if not share:
-        return jsonify({"error": "Not found"}), 404
-    rows = stereo3d_service().list_entries(lambda root: True)
-    rows = [row for row in rows if path_allowed_by_share(share, row["path"], row["root"])]
-    for row in rows:
-        for field in ("sbs_url", "depth_url"):
-            row[field] = row[field].replace("/api/media/3d/file", f"/api/public/share/{token}/3d/file")
-    return jsonify({"enabled": True, "items": rows})
-
-
-@app.route("/api/public/share/<token>/3d/status")
-def public_share_3d_status(token):
-    root, path, source, error = _share_cached_source(token)
-    if error is not None:
-        return error
-    result = stereo3d_service().status_for(root, path)
-    if result.get("state") != "done":
-        return jsonify({"state": "none"})
-    for field in ("sbs_url", "depth_url"):
-        result[field] = result[field].replace("/api/media/3d/file", f"/api/public/share/{token}/3d/file")
-    return jsonify(result)
-
-
-@app.route("/api/public/share/<token>/3d/file")
-def public_share_3d_file(token):
-    share = find_share(token)
-    if not share:
-        return jsonify({"error": "Not found"}), 404
-    svc = stereo3d_service()
-    key = request.args.get("key", "")
-    folder, entry = svc.entry_files(key)
-    name = request.args.get("name", "")
-    if (not entry or not path_allowed_by_share(share, entry["path"], entry["root"])
-            or name not in stereo3d.RESULT_NAMES[entry["kind"]]):
-        return jsonify({"error": "Not found"}), 404
-    if name.startswith("sbs."):
-        svc.note_play(key, request.headers.get("Range"))
-    response = send_file(os.path.join(folder, name), conditional=True, max_age=0)
-    response.headers["Cache-Control"] = "private, no-store"
-    return response
-
-
 @app.route("/api/public/share/<token>/interp/config")
 def public_share_interp_config(token):
     if not find_share(token):
@@ -15774,7 +15255,6 @@ def music_share_preview(share, token):
 PUBLIC_SHARE_ASSETS = {
     "css/atrihord.css",
     "js/atrihord-user.js",
-    'js/stereo3d.js',
     # The VR viewer of the share page comes with the VR module: its files are open through "public" in its
     # module.json (module_public_files).
     "css/main.css",
@@ -17367,7 +16847,7 @@ def video_trim_roots():
 # interpolation and 3D work." A cut (or an undo) writes into the same inode, so size and mtime
 # change and the 3D cache key and the vision worker's Smooth motion key no longer find the file.
 # on_cut hands both caches the OLD version: whatever existed for it is made again for the new one
-# (3D: stereo3d.Service.redo_after_cut, lane "redo"; Smooth motion: interp_redo.py). A file that
+# (3D: the module stereo3d, Service.redo_after_cut, lane "redo"; Smooth motion: interp_redo.py). A file that
 # had neither (a download that is cut right away) gets nothing.
 INTERP_REDO_FILE = os.path.join(BASE_DIR, "interp_redo.json")
 
@@ -17443,7 +16923,8 @@ def video_trim_on_cut(root_id, rel_path, old, new):
     """video_trim.py committed a cut (or an undo) of (root_id, rel_path); `old` is the version
     before. Runs on the trim thread; each half is on its own so one failing leaves the other."""
     try:
-        res = stereo3d_service().redo_after_cut(root_id, rel_path, old)
+        redo = module_feature("stereo3d.redo_after_cut")
+        res = redo(root_id, rel_path, old) if redo is not None else {}
         if res.get("status") == "requeued":
             print(f"[trim] 3D re-queued for {root_id}/{rel_path} ({res.get('lane')})", flush=True)
     except Exception as exc:
@@ -17465,7 +16946,8 @@ def video_trim_on_cut(root_id, rel_path, old, new):
 
 def video_trim_redo_status():
     try:
-        s3d = stereo3d_service().redo_counts()
+        counts = module_feature("stereo3d.redo_counts")
+        s3d = counts() if counts is not None else None
     except Exception:
         s3d = None
     return {"stereo3d": s3d, "interp": _interp_redo.status()}
@@ -18177,9 +17659,6 @@ def _meta_loop():
         time.sleep(WATCH_META_LOOP_S)
 
 
-threading.Thread(target=_meta_loop, daemon=True, name="watch-metadata-loop").start()
-
-
 # 4K upscaling of the artwork (owner, 2026-11-29): every cached poster / backdrop / still
 # whose longer side is under 3840 px goes once through the vision worker's Real-ESRGAN
 # (_run_upscale, the pipeline the media library uses; anime model for animation, the
@@ -18598,43 +18077,6 @@ def warm_media_caches():
         print(f"[Warning] empty-file registry not checked: {exc}", flush=True)
 
 
-def start_pipeline_workers():
-    """Started last, after every function in this module exists. A worker
-    picks up a recovered task the moment it starts, and anything that task
-    calls must already be defined: started halfway down the file, the YouTube
-    worker ran into split_dual_link (defined further down) and died with a
-    NameError on the first task after a restart (2026-09-25)."""
-    for cat in ALL_CATEGORIES:
-        threading.Thread(target=worker_loop, args=(cat,), daemon=True,
-                         name=f"pipe-{cat}").start()
-
-
-start_pipeline_workers()
-TOOL_UPDATER.start()
-threading.Thread(target=warm_media_caches, daemon=True).start()
-threading.Thread(target=GPU.loop, daemon=True, name="gpu-setting").start()
-threading.Thread(target=_upscale_worker_loop, daemon=True).start()
-threading.Thread(target=_upscale_maintenance_loop, daemon=True).start()
-threading.Thread(target=_stereo3d_loop, daemon=True, name="stereo3d").start()
-threading.Thread(target=_stereo3d_maintenance_loop, daemon=True, name="stereo3d-upkeep").start()
-threading.Thread(target=_stereo3d_backfill_loop, daemon=True, name="stereo3d-backfill").start()
-threading.Thread(target=_dimensions_schedule_loop, daemon=True).start()
-# The filter panel's first request should not be the one that waits for its options.
-threading.Thread(target=cached_filter_options, daemon=True, name="filter-options-warm").start()
-threading.Thread(target=_trash_purge_loop, daemon=True, name="trash-purge").start()
-threading.Thread(target=_charbl_sweep_loop, daemon=True, name="character-blacklist-loop").start()
-threading.Thread(target=_share_stats_flush_loop, daemon=True).start()
-# Weeks of work, a few songs an hour: started here so that a restart - or a
-# crash, the unit being Restart=always - simply carries on from the state file.
-threading.Thread(target=media_dates.scan_loop, daemon=True, name="media-dates",
-                 args=(BASE_DIR, get_all_roots, _is_hidden_or_partial, _entry_media_type,
-                       poster_companion_names)).start()
-threading.Thread(target=media_places.scan_loop, daemon=True, name="media-places",
-                 args=(BASE_DIR, get_all_roots)).start()
-_song_covers.start()
-_video_trim.start()
-_interp_redo.start()
-
 @app.before_request
 def reject_cross_site_writes():
     """CSRF guard. The browser's sign-in is a cookie at the proxy, so another site could make an admin's
@@ -18801,7 +18243,8 @@ def media_tracks_prefs():
 # list: a feature that moves into a module adds the names it needs here. (A rule for module code, not a sandbox.)
 # load_all() first puts in place what module_manager had waiting: installs, updates and removals of modules with
 # server code happen here, at start, and nowhere else.
-MODULES = module_host.Host(app, BASE_DIR, restart=RESTART, exports={
+MODULES = module_host.Host(app, BASE_DIR, restart=RESTART, settings=module_host.Settings(
+    SETTINGS_SCHEMA, DEFAULT_CONFIG, CONFIG, SETTINGS_READERS, SETTINGS_CHECKS), exports={
     "app": app,
     "BASE_DIR": BASE_DIR,
     "WEB_FILES_DIR": WEB_FILES_DIR,
@@ -18826,8 +18269,63 @@ MODULES = module_host.Host(app, BASE_DIR, restart=RESTART, exports={
     "_tracks_list_response": _tracks_list_response,
     "_tracks_sub_response": _tracks_sub_response,
     "_tracks_audio_response": _tracks_audio_response,
+    # 2D -> 3D conversion (modules/stereo3d)
+    "CONFIG": CONFIG,
+    "GPU": GPU,
+    "_favorites_data": _favorites_data,
+    "_favorites_lock": _favorites_lock,
+    "_share_cached_source": _share_cached_source,
+    "content_disposition_header": content_disposition_header,
+    "find_share": find_share,
+    "get_all_roots": get_all_roots,
+    "load_users": load_users,
+    "named_folder_rules": named_folder_rules,
+    "path_allowed_by_share": path_allowed_by_share,
+    "user_favorites": user_favorites,
+    "vision_worker_address": vision_worker_address,
 })
 MODULES.load_all()
+
+
+# ===== background threads ===============================================================================
+# Started here and not where each feature is defined: after every function of this file exists and after the
+# optional modules are loaded, because this work calls into both (a cut asks the 3D module to convert again).
+# A module's own threads start in its on_start hook.
+def start_pipeline_workers():
+    """Started last, after every function in this module exists. A worker
+    picks up a recovered task the moment it starts, and anything that task
+    calls must already be defined: started halfway down the file, the YouTube
+    worker ran into split_dual_link (defined further down) and died with a
+    NameError on the first task after a restart (2026-09-25)."""
+    for cat in ALL_CATEGORIES:
+        threading.Thread(target=worker_loop, args=(cat,), daemon=True,
+                         name=f"pipe-{cat}").start()
+
+
+threading.Thread(target=stats_sampler_loop, daemon=True).start()
+start_pipeline_workers()
+TOOL_UPDATER.start()
+threading.Thread(target=warm_media_caches, daemon=True).start()
+threading.Thread(target=GPU.loop, daemon=True, name="gpu-setting").start()
+threading.Thread(target=_upscale_worker_loop, daemon=True).start()
+threading.Thread(target=_upscale_maintenance_loop, daemon=True).start()
+threading.Thread(target=_dimensions_schedule_loop, daemon=True).start()
+# The filter panel's first request should not be the one that waits for its options.
+threading.Thread(target=cached_filter_options, daemon=True, name="filter-options-warm").start()
+threading.Thread(target=_trash_purge_loop, daemon=True, name="trash-purge").start()
+threading.Thread(target=_charbl_sweep_loop, daemon=True, name="character-blacklist-loop").start()
+threading.Thread(target=_share_stats_flush_loop, daemon=True).start()
+# Weeks of work, a few songs an hour: started here so that a restart - or a
+# crash, the unit being Restart=always - simply carries on from the state file.
+threading.Thread(target=media_dates.scan_loop, daemon=True, name="media-dates",
+                 args=(BASE_DIR, get_all_roots, _is_hidden_or_partial, _entry_media_type,
+                       poster_companion_names)).start()
+threading.Thread(target=media_places.scan_loop, daemon=True, name="media-places",
+                 args=(BASE_DIR, get_all_roots)).start()
+_song_covers.start()
+_video_trim.start()
+_interp_redo.start()
+threading.Thread(target=_meta_loop, daemon=True, name="watch-metadata-loop").start()
 
 
 RESTART.announce_up()       # the status file names this pid: safe_restart.py's "it is back"

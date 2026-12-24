@@ -6,8 +6,9 @@ select mode; settings page: the 2D to 3D card) against a STUBBED API.
     python tests/ui/stereo3d_ui_check.py --serve 8766 --media-dir DIR [--overlay DIR]   # by hand, see below
 
 A small stub server serves the real web_files/ pages with the VR module
-(modules/vr) installed beside them (module slots filled, /js/modules/vr/,
-/vr.html; external stylesheet and script tags are dropped, a console/error hook
+(modules/vr) and the 2D to 3D module (modules/stereo3d, its API stubbed)
+installed beside them (module slots filled, /js/modules/<id>/, /vr.html; a
+last pass goes without the 2D to 3D module; external stylesheet and script tags are dropped, a console/error hook
 is injected) and answers /api/* from a scripted configuration, logging every
 request. Headless Chrome loads
 stereo3d_harness.html, which drives the real pages in iframes and reports each
@@ -137,10 +138,10 @@ STATE = {"config": {"role": "admin", "files": [], "status": {}, "overview": {}},
          "done": threading.Event(), "lock": threading.Lock()}
 
 
-def page_html(path, vr=True):
+def page_html(path, vr=True, no3d=False):
     text = open(path, encoding="utf-8").read()
     if vr:
-        text = module_pages.page_html(os.path.basename(path), text)
+        text = module_pages.page_html(os.path.basename(path), text, without=("stereo3d",) if no3d else ())
     text = re.sub(r"<script[^>]*src=\"https?://[^>]*></script>", "", text)
     text = re.sub(r"<link[^>]*href=\"https?://[^>]*>", "", text)
     return text.replace("<head>", "<head>" + HOOK, 1).encode("utf-8")
@@ -214,6 +215,7 @@ class Handler(BaseHTTPRequestHandler):
         #   novr     the same rule, the VR module not installed: no VR tags, no module files, no /vr.html
         #   current  the old allowlist (no scripts but the listed ones): the VR module's scripts do not arrive
         # "anything else" is a redirect to /media.html.
+        # config "no3d": the 2D to 3D module is not installed: no tags, no files, no /api/media/3d/* or settings of it
         mode = cfg.get("allowlist")
         vr = mode != "novr"
         if cfg.get("role") in ("user", "guest") and mode in ("current", "vr", "novr"):
@@ -229,7 +231,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
         full = os.path.normpath(os.path.join(WEB, rel))
         module_file = None
-        if rel.startswith("js/modules/vr/"):
+        if rel.startswith("js/modules/stereo3d/"):
+            full = ""
+            module_file = None if cfg.get("no3d") else module_pages.file("stereo3d", rel[len("js/modules/stereo3d/"):])
+        elif rel.startswith("js/modules/vr/"):
             full = ""                              # only ever from the installed module, never from web_files
             module_file = module_pages.file("vr", rel[len("js/modules/vr/"):]) if vr else None
         elif vr and not os.path.isfile(full):
@@ -245,7 +250,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 return self.send(404, b"not found", "text/plain")
         if full.endswith(".html"):
-            return self.send(200, page_html(full, vr), "text/html; charset=utf-8")
+            return self.send(200, page_html(full, vr, bool(cfg.get("no3d"))), "text/html; charset=utf-8")
         return self.send(200, open(full, "rb").read(), module_pages.content_type(full))
 
     def stub(self, name, body):
@@ -487,7 +492,7 @@ def main():
         OVERLAY = os.path.normpath(os.path.abspath(args.overlay))
     if args.media_dir:
         MEDIA_DIR = os.path.normpath(os.path.abspath(args.media_dir))
-    module_pages.install("vr")
+    module_pages.install("vr", stubbed=("stereo3d",))
     if args.serve:
         return serve_by_hand(args.serve)
     chrome = find_chrome(args.chrome)

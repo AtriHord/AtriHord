@@ -2,8 +2,8 @@
 that talks to the vision worker's /v1/stereo/* routes (vision/vision_worker.py,
 the pipeline itself is vision/stereo/stereo_job.py).
 
-server.py wires this up (settings, routes, two daemon threads); nothing here
-imports server.py or Flask - everything the module needs from the app is passed
+__init__.py wires this up (settings, routes, three daemon threads); nothing here
+imports it, server.py or Flask - everything the engine needs from the app is passed
 to Service(...) as a function, which is also how the harness
 (tests/server_checks/stereo3d_check.py) drives it against a fake worker.
 
@@ -35,9 +35,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VIDEO_EXTS = (".mp4", ".webm", ".mkv", ".mov", ".avi", ".m4v")
-# The worker's batch mode reads jpg/jpeg/png/webp/bmp; a .jfif is a JPEG and goes as .jpg.
-PICTURE_EXTS = (".jpg", ".jpeg", ".jfif", ".png", ".webp", ".bmp")
+from stereo_names import is_native_3d, kind_of  # noqa: F401 - is_native_3d is used by __init__.py
+
 LANE_MANUAL, LANE_FAVORITE, LANE_VIEWING = "manual", "favorite", "viewing"
 # User, 2026-10-18: "when a video is intro/outro is cut for non-new downloads, re-do the
 # interpolation and 3D work." The 3D made for the version before a cut is made again for the cut
@@ -77,25 +76,6 @@ def log(msg):
 
 
 # ------------------------------------------------------------------ keys, profiles, files
-def kind_of(path):
-    ext = os.path.splitext(path or "")[1].lower()
-    if ext in VIDEO_EXTS:
-        return "video"
-    if ext in PICTURE_EXTS:
-        return "picture"
-    return None
-
-
-# A file that is already stereo says so in its name. Files carry no stereo metadata here (ffprobe finds none
-# on the YouTube VR180 downloads) and comparing the two halves of a frame misses most of them, so only explicit
-# tags count: a bare "3D" or "VR" is usually a title ("My 3D Model"), and "360" a 2D panorama.
-NATIVE_3D_NAME = re.compile(r"(?<![a-z0-9])(?:vr[ _-]?180|180[ _-]?vr|3d[ _-]?180(?:vr)?|(?:full|half|h)?[ _-]?sbs|3dh|3dv)(?![a-z0-9])", re.I)
-
-
-def is_native_3d(path):
-    return kind_of(path) is not None and bool(NATIVE_3D_NAME.search(os.path.basename(path or "")))
-
-
 def worker_ext(path):
     """The extension the worker is told: its batch mode knows no .jfif."""
     ext = os.path.splitext(path)[1].lower().lstrip(".")

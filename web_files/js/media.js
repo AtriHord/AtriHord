@@ -244,8 +244,8 @@ function showContextMenu(x, y, item) {
       toggleFavorite(item);
     });
 
-    // 2D -> 3D (js/stereo3d.js): admins only, videos and pictures only.
-    if (viewerIsAdmin && Stereo3d.canConvert(item)) addConvert3dMenuItems(menu, item);
+    // 2D -> 3D (window.Stereo3d of the stereo3d module): admins only, videos and pictures only.
+    if (viewerIsAdmin && window.Stereo3d && Stereo3d.canConvert(item)) addConvert3dMenuItems(menu, item);
 
     // YouTube-style stats for the video above (js/interp.js).
     if (previewVideo) {
@@ -1064,9 +1064,10 @@ function createSearchFolderTile(f) {
 }
 
 // -------------------------------------------------------------------
-// Convert to 3D (backend stereo3d.py, /api/media/3d/*, wording in
-// js/stereo3d.js). Admin-only: the server refuses anyone else, and the
-// controls below are simply not shown to a guest or a non-admin.
+// Convert to 3D (the optional module stereo3d: /api/media/3d/*, wording in
+// its stereo3d.js). Admin-only: the server refuses anyone else, and the
+// controls below are simply not shown to a guest or a non-admin, nor to
+// anybody where the module is not installed (no window.Stereo3d).
 // -------------------------------------------------------------------
 
 // The select bar's own toast element, shared (media-select.js writes it too).
@@ -1326,11 +1327,10 @@ function paint3dButton(f) {
   const btn = document.getElementById('mediaConvert3dBtn');
   const out = document.getElementById('mediaConvert3dStatus');
   if (!btn || !out) return;
-  // js/stereo3d.js failed to load (the server serves some scripts only to some roles): no 3D controls at all.
-  if (typeof Stereo3d === 'undefined') return;
   clearTimeout(preview3dTimer);
   const seq = ++preview3dSeq;
-  const convertible = !!(f && Stereo3d.canConvert(f));
+  // Without the stereo3d module there are no 3D controls; the VR button below does not need it.
+  const convertible = !!(f && window.Stereo3d && Stereo3d.canConvert(f));
   const show = convertible && viewerIsAdmin;
   btn.hidden = !show;
   btn.classList.remove('convert3d-ready');

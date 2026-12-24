@@ -9,7 +9,7 @@
  *
  * A tile ("item"): { id, type: "folder"|"picture"|"video", name, root, path, aspect, thumb, mtime, size, favorite,
  *   duration, status? } - for a folder tile root/path name the folder it opens. */
-import { mediaKindOf, fileUrl, sourceTitle, baseName } from "./logic.js";
+import { has3d, mediaKindOf, fileUrl, sourceTitle, baseName } from "./logic.js";
 import { discoverySpec, subjectItems, homeItems, loadSubjects, loadSubjectPage } from "./discovery.js";
 import { WALL } from "./layout.js";
 
@@ -220,7 +220,8 @@ export function createSource(spec, { getJson, pageSize = () => PAGE }) {
   }
 
   async function load3d() {
-    const data = await getJson("/api/media/3d/list");
+    // A saved place can still name this list after the 2D to 3D module is gone: it is empty then.
+    const data = has3d() ? await getJson("/api/media/3d/list") : {};
     const list = Array.isArray(data.items) ? data.items : [];
     add(list.map((e) => {
       const it = entryToItem({ root: e.root, path: e.path, name: e.title || baseName(e.path || ""), favorite: e.favorite, width: e.eye_w, height: e.eye_h, duration: e.duration }, e.root || "");

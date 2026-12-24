@@ -5,6 +5,8 @@ For a server without a module server part (the VR viewer is browser-only):
     install("vr")
     file("vr", "vendor/three.module.min.js")   the installed file, or None
     page_html("media.html", html)              the page with its module slots filled
+    install("vr", stubbed=("stereo3d",))       also modules with server code, whose requests the stub server answers
+    page_html("media.html", html, without=("stereo3d",))      the same page on a server that lacks that module
     root_page("vr.html")                       the module page also served at /<name>, or None
 SourceLayout is for the servers that serve the repo root: it shows the source folders under the installed URLs.
 (party_module.py, for the Flask servers that load the party module, uses the same temp install.)
@@ -52,14 +54,19 @@ def temp_install(module_ids, prefix):
     return tmp
 
 
-def install(*module_ids):
-    """Install browser-only modules for a server that has no Flask app to load server parts into."""
+def install(*module_ids, stubbed=()):
+    """Install browser-only modules for a server that has no Flask app to load server parts into. The server parts of
+    the `stubbed` ones are put in place but never loaded: the caller answers their requests."""
     global _host
-    tmp = temp_install(module_ids, "module_pages_")
+    tmp = temp_install(module_ids + tuple(stubbed), "module_pages_")
     module_host, mm = imports()
-    if mm.pending():
-        raise RuntimeError("%s have server code: use a Flask server with party_module.load" % ", ".join(mm.pending()))
+    if stubbed:
+        mm.apply_pending()
+    if mm.pending() or set(mm.server_installed()) - set(stubbed):
+        raise RuntimeError("%s have server code: use a Flask server with party_module.load" % ", ".join(sorted(set(mm.pending()) | set(mm.server_installed()) - set(stubbed))))
     _host = module_host.Host(None, tmp, exports={}, cache_s=0)
+    for mid in stubbed:
+        _host.loaded[mid] = {"version": mm.server_installed()[mid]["version"], "error": None, "fingerprint": None}
 
 
 def file(module_id, name):
@@ -77,8 +84,12 @@ def content_type(path):
     return CONTENT_TYPES.get(os.path.splitext(path)[1].lower(), "application/octet-stream")
 
 
-def page_html(page_name, html, public=False):
-    return _host.page_html(page_name, html, public=public)
+def page_html(page_name, html, public=False, without=()):
+    host = _host
+    if without:                                     # a host on which these are not running puts nothing of them in
+        host = imports()[0].Host(None, _host.base_dir, exports={}, cache_s=0)
+        host.loaded = {mid: entry for mid, entry in _host.loaded.items() if mid not in without}
+    return host.page_html(page_name, html, public=public)
 
 
 def root_page(name):

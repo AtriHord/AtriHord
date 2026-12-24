@@ -1,4 +1,6 @@
 /* Recognized subjects shared by the immersive wall and standalone launch page. */
+import { has3d } from './logic.js';
+
 export const discoverySpec = (kind, query = '', base = {}) => ({ kind, root: '', path: '', query,
   filters: base.filters || '', sort: { key: '', dir: '' }, offset: 0,
   ...(kind === 'people' ? { show: base.show || 'real', named: !!base.named } : {}) });
@@ -88,8 +90,10 @@ export const HOME_LINKS = [
   ['characters','Characters','Browse character circles'], ['people','Faces','Find a recognized person'],
   ['folder','Libraries','Folders across your media libraries'], ['3d','Ready in 3D','Finished stereoscopic media'],
 ];
+// Without the 2D to 3D module there is no list of converted media to open.
+export const homeLinks = () => HOME_LINKS.filter(([kind]) => kind !== '3d' || has3d());
 export function homeItems() {
-  return HOME_LINKS.map(([kind,name,description]) => ({id:`home|${kind}`,type:'folder',name,description,
+  return homeLinks().map(([kind,name,description]) => ({id:`home|${kind}`,type:'folder',name,description,
     special:kind,source:discoverySpec(kind),root:'',path:'',aspect:1.6,thumb:'',mtime:0,size:0,favorite:false,duration:0}));
 }
 export async function loadSubjectPage(kind,getJson,{limit=40,offset=0,query='',show='real',named=false}={}) {
