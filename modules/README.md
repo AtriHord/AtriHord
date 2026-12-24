@@ -32,5 +32,13 @@ host") and `module_setup.py` checks them.
   `python3 module_manager.py setup <id>`, so keep it short and safe to run twice. `$1` is the server's user, `$2`
   AtriHord's folder. Plain visible text only, 64 KB at most.
 
+## When a module needs the GPU worker
+
+`"worker": ["interp"]` names the features of the worker it cannot work without, `"worker_extra"` those it can also use (always there:
+anything for non-commercial use only). The ids are in `vision/features.json`. Settings → Modules then says what the worker lacks
+and shows the command for the GPU machine. The module is loaded all the same, so it has to say itself when its feature is not there.
+
+## What happens while something is missing on the host
+
 A module never starts with a required part missing. `python3 module_manager.py setup` shows what is missing and asks before
 anything runs; `--print` only shows it.

@@ -68,7 +68,11 @@ through `module_running(id)`, `module_feature(name)` (what a module gave with `c
 `MODULES.load_all()`, because that work calls into modules. What a module needs on the host is declared in
 `module.json` (`needs`, `setup`) and handled by `module_setup.py`. The server never runs sudo and must never get a
 sudoers rule; only `module_manager.py setup`, run by a person at a terminal, does. A module with something missing
-waits and its old version keeps running (check: `module_setup_check.py`). The signed online list is `modules/index2.json`; `modules/index.json`
+waits and its old version keeps running (check: `module_setup_check.py`). What a module needs from the GPU worker
+is `"worker"` / `"worker_extra"` in `module.json`, with the feature ids of `vision/features.json`; Settings shows
+which of them the worker has (`GET /v1/features` there) and the `vision/install.sh --features ...` line for the GPU
+machine (`worker_features.py`, check `worker_features_check.py`; the installer's own check is
+`tests/vision/install_check.py`). The signed online list is `modules/index2.json`; `modules/index.json`
 is the same without modules that have server code, for older installs (`tools/publish_modules.py` writes both).
 Design and phases: `SERVER_MODULES_PLAN.md`. Checks: `module_host_check.py`, `modules_server_check.py`,
 `module_manager_check.py`.

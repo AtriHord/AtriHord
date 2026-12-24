@@ -43,6 +43,7 @@ import urllib.request
 
 import atri_ed25519
 import module_setup
+import worker_features
 from module_setup import ModuleError
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -133,6 +134,9 @@ def check_manifest(m, expect_id=None):
     if not isinstance(req, list) or len(req) > 16 or any(not isinstance(r, str) or not ID_RE.match(r) or r == mid for r in req):
         raise ModuleError("%s: bad requires list" % mid)
     module_setup.check_manifest(m, has_server(m))
+    wrong = worker_features.problem(m)
+    if wrong:
+        raise ModuleError("%s: %s" % (mid, wrong))
     browser = {f for f in files if not server_side(f) and f != "module.json"}
     pages = m.get("pages", {})
     if not isinstance(pages, dict) or len(pages) > 16:
@@ -759,6 +763,12 @@ def _needs_row(mid, waits, offered):
     return dict(row or {}, error=error, log=module_setup.log_tail(mid, SERVER_INSTALL_DIR) if error else "")
 
 
+def _worker_row(m):
+    """overview(): the worker features a manifest names, or None."""
+    row = {"needs": list(m.get("worker", [])), "extra": list(m.get("worker_extra", []))} if "error" not in m else {}
+    return row if any(row.values()) else None
+
+
 def stays_after_removal(mid):
     """What removing this module leaves on the computer, for the person who removes it."""
     found = _setup_of(mid, pending())
@@ -843,6 +853,8 @@ def overview(online=True):
             # what it needs on this computer, and whether that keeps it from starting (module_setup.summary)
             "needs": _needs_row(mid, waits, target),
             "stays": stays_after_removal(mid),
+            # what it needs from the GPU worker (worker_features.add says what of it is there)
+            "worker": _worker_row((_pending_manifest(mid) if waiting else None) or src),
         })
     return {"modules": rows, "online_error": error, "repo": REPO, "branch": BRANCH}
 

@@ -45,6 +45,7 @@ import image_dedup
 import recent_media_store
 import song_covers
 import beatsaber_levels
+import worker_features
 import stereo_names
 import video_trim
 import tool_updater
@@ -12069,7 +12070,7 @@ def modules_overview_now():
             row["leaves"] = ""
             print(f"[Warning] module {row['id']}: what it leaves behind: {e}", flush=True)
     ov["restart_needed"] = sorted(mid for mid, st in state.items() if st["restart"])
-    return ov
+    return worker_features.add(ov, lambda: worker_call("/v1/features"))
 
 
 @app.route("/api/modules/enabled", methods=["GET"])
@@ -15539,7 +15540,10 @@ def music_merge_decide():
         _proposals_write(data)
     started = False
     if action == "merge":
-        started = maybe_merge_songs(music_catalog())
+        # music_catalog() answers (catalogue, building). With no catalogue yet it has just started the build, and
+        # the build starts the round when it is done; the approval is in the plan file either way.
+        catalog, _building = music_catalog()
+        started = maybe_merge_songs(catalog)
     return jsonify({"ok": True, "round_started": started})
 
 

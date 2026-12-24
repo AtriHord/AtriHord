@@ -1658,6 +1658,21 @@ async function renderEnvironment(view) {
       h('dd', {}, it.value ? h('span', { class: 'settings-env-value' }, it.value) : h('span', { class: 'settings-help' }, `Not set: ${it.unset}`))]))));
 }
 
+// What it needs from the GPU worker (worker_features.py): named before it is installed, afterwards what is there.
+function moduleWorker(w, there) {
+  if (!w) return [];
+  const named = (list) => list.map((f) => f.name).join(', ');
+  const has = (state) => w.needs.filter((f) => f.state === state);
+  const extra = w.extra.filter((f) => f.state !== 'there');
+  const say = (cls, text) => h('div', { class: cls }, text);
+  return [
+    ...(there ? has('missing').map((f) => say('settings-error', `Missing on the GPU worker: ${f.name}${f.missing.length ? ` (${f.missing.join(', ')})` : ''}`)) : []),
+    there && has('there').length ? say('settings-help', `On the GPU worker: ${named(has('there'))}`) : null,
+    has('unknown').length ? say('settings-help', `Needs from the GPU worker: ${named(has('unknown'))}`) : null,
+    extra.length ? say('settings-help', `Can also use on the GPU worker: ${extra.map((f) => f.name + (f.noncommercial ? ' (non-commercial use only)' : '')).join(', ')}`) : null,
+  ];
+}
+
 // What a module needs on the host: before it is installed what it will ask for, afterwards what is still missing.
 function moduleNeeds(m, n, there) {
   const said = there && m.server_state && m.server_state.error;       // the sentence above names it already
@@ -1669,6 +1684,7 @@ function moduleNeeds(m, n, there) {
     n.commands && n.commands.length ? h('div', { class: 'settings-help' }, 'Type this on the host, in a terminal:',
       n.commands.map((c) => h('div', {}, h('code', { style: 'user-select: all; overflow-wrap: anywhere; color: var(--ink)' }, c)))) : null,
     n.optional && n.optional.length ? h('div', { class: 'settings-help' }, `Optional, not found on this computer: ${n.optional.join('; ')}`) : null,
+    ...moduleWorker(m.worker, there),
     !there && n.pip && n.pip.length ? h('div', { class: 'settings-help' }, `Adds Python packages to the server: ${n.pip.join(', ')}`) : null,
   ].filter(Boolean);
   return lines.length ? lines : null;
@@ -1778,6 +1794,9 @@ async function renderModules(view) {
       (ov.restart_needed || []).length ? h('p', { class: 'settings-help' },
         h('strong', {}, `Waiting for a restart of the server: ${ov.restart_needed.join(', ')}. `),
         'Server code is put in place and loaded when the server starts.') : null,
+      ov.worker ? h('div', { class: 'settings-help' }, h('strong', {}, ov.worker.text),
+        ov.worker.command ? h('div', {}, h('code', { style: 'user-select: all; overflow-wrap: anywhere; color: var(--ink)' }, ov.worker.command)) : null,
+        ov.worker.note) : null,
       rows.length ? h('div', { class: 'settings-table-wrap' },
         h('table', { class: 'settings-table' },
           h('thead', {}, h('tr', {}, h('th', {}, 'Module'), h('th', {}, 'State'), h('th', {}, 'Size'), h('th', {}, ''))),

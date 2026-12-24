@@ -173,6 +173,21 @@ check("an unknown feature is named", stops(ins.choose_features, A("--features", 
 HAS = {"existing": {"settings": {"features": ["tags", "faces"]}}, "wsl": False}
 check("+name adds to what is there, a plain name replaces it", ins.choose_features(A("--yes", "--features", "+interp"), HAS, CAT, False) == ["tags", "faces", "interp"]
       and ins.choose_features(A("--yes", "--features", "interp"), HAS, CAT, False) == ["interp"] and stops(ins.choose_features, A("--yes", "--features", "+genre"), HAS, CAT, False, has="genre"))
+sys.path.insert(1, REPO)
+import worker_features                      # the server's side: Settings > Modules shows a command for this installer
+
+
+def shown_command(answer):
+    row = {"id": "m", "installed": "1", "pending": None, "worker": {"needs": ["interp", "stereo3d"], "extra": []}}
+    line = worker_features.add({"modules": [row]}, lambda: answer)["worker"]["command"]
+    return line.startswith("bash vision/install.sh ") and A(*line.split()[2:])
+
+
+adds = shown_command({"state": "ok", "data": {"features": {"interp": {"ok": False, "missing": ["lsfg-vk.dll"]}, "stereo3d": {"ok": False, "missing": []}}}})
+new = shown_command({"state": "not_configured"})
+check("the commands the server shows are understood: one adds, one is for a new machine and has no upscaling",
+      ins.choose_features(adds, HAS, CAT, False) == ["tags", "faces", "interp", "stereo3d"] and adds.dll
+      and ins.choose_features(new, INFO, CAT, False) == ["tags", "names", "captions", "interp", "stereo3d"] and new.dll)
 check("no Smooth motion under WSL", stops(ins.choose_features, A("--features", "interp"), dict(INFO, wsl=True), CAT, False, has="WSL"))
 check("an update keeps the features of before, accepted ones too",
       ins.choose_features(A("--yes"), {"existing": {"settings": {"features": ["faces"]}}, "wsl": False}, CAT, False) == ["faces"])

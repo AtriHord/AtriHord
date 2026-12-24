@@ -86,6 +86,7 @@ try:
         (dict(base, files=base["files"] + ["evil.py"]), "may carry"),
         (dict(base, files=[f for f in base["files"] if f != "module.js"]), "must be in the file list"),
         (dict(base, version="1.0"), "bad version"),
+        (dict(base, worker=["interp; reboot"]), "bad worker list"),
     ]:
         refused(lambda b=bad: mm.check_manifest(b), "manifest: " + needle, needle)
 
