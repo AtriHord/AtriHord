@@ -16,6 +16,7 @@ in the repo this file is in. Nothing it starts by itself runs: the on_start hook
 the module's NAMES - a harness that has the server's functions out of its AST hands over its lookup.
 """
 import atexit
+import json
 import os
 import shutil
 import sys
@@ -50,11 +51,28 @@ class _Asked(dict):
         return value
 
 
+def _stand_in(mm, tmp, mid):
+    """A module of this name that only provides what load()'s stand_ins say."""
+    folder = os.path.join(tmp, "stand_ins", mid)
+    os.makedirs(os.path.join(folder, "server"))
+    files = {"module.json": json.dumps({"id": mid, "name": mid, "version": "0.0.1", "description": "stand-in",
+                                        "files": ["module.json", "module.js", "server/__init__.py"]}),
+             "module.js": "",
+             "server/__init__.py": "def register(core):\n"
+                                   "    for name, value in core.need('stand_in:' + core.id).items():\n"
+                                   "        core.provide(name, value)\n"}
+    for name, text in files.items():
+        with open(os.path.join(folder, *name.split("/")), "w", encoding="utf-8") as fh:
+            fh.write(text)
+    mm.install_local(mid, os.path.dirname(folder))
+
+
 def load(server_py, mid, exports, base_dir, app=None, config=None, schema=None, defaults=None, readers=None,
-         checks=None, restart=None, log=None):
+         checks=None, restart=None, log=None, stand_ins=None):
     """The loaded module; exits with a FAIL line when it does not load. schema, defaults, config, readers and checks
     are the server's own SETTINGS_SCHEMA, DEFAULT_CONFIG, CONFIG, SETTINGS_READERS and SETTINGS_CHECKS when the
-    harness has them (filled in place, as in server.py), else empty ones."""
+    harness has them (filled in place, as in server.py), else empty ones. stand_ins: {id: {name: value}} for the
+    modules this one requires: each is there and provides these."""
     folder = source(server_py, mid)
     stage = os.path.dirname(os.path.abspath(server_py))
     if stage not in sys.path:
@@ -70,6 +88,8 @@ def load(server_py, mid, exports, base_dir, app=None, config=None, schema=None, 
         mm.PREVIOUS_DIR = os.path.join(mm.INSTALL_DIR, ".previous")
         mm.REMOVED_DIR = os.path.join(mm.INSTALL_DIR, ".removed")
         mm.SERVER_INSTALL_DIR = os.path.join(tmp, "server_modules")
+        for other in stand_ins or {}:
+            _stand_in(mm, tmp, other)
         mm.install_local(mid, os.path.dirname(folder))
         part = types.SimpleNamespace(
             app=app if app is not None else flask.Flask("module_part"),
@@ -81,6 +101,8 @@ def load(server_py, mid, exports, base_dir, app=None, config=None, schema=None, 
             part.app, base_dir, restart=restart, log=log or said.append, cache_s=0,
             settings=module_host.Settings(part.schema, part.defaults, part.config, part.readers, part.checks))
         part.host.exports = _Asked(exports) if callable(exports) else dict(exports)
+        for other, provides in (stand_ins or {}).items():
+            part.host.exports["stand_in:" + other] = provides
         part.host.load_all()
     finally:
         sys.dont_write_bytecode = write_bytecode
@@ -145,3 +167,22 @@ def submodule(server_py, mid, name):
     finally:
         sys.dont_write_bytecode = write_bytecode
     return module
+
+
+def files(server_py, mid, *names):
+    """Files of the server part that import one another (`from . import limits`), for a harness that needs no Flask:
+    the folder as a package whose __init__.py is not run. -> the modules, in the order of `names`."""
+    import importlib
+    folder = os.path.join(source(server_py, mid), "server")
+    stage = os.path.dirname(os.path.abspath(server_py))
+    if stage not in sys.path:
+        sys.path.insert(0, stage)
+    package = mid.replace("-", "_") + "_files"
+    if package not in sys.modules:
+        sys.modules[package] = types.ModuleType(package)
+        sys.modules[package].__path__ = [folder]
+    write_bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        return [importlib.import_module(package + "." + name) for name in names]
+    finally:
+        sys.dont_write_bytecode = write_bytecode

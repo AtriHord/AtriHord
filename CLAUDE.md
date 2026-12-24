@@ -80,7 +80,12 @@ list one sign-in site per domain. `chromaprint.py` is shared by `song_merge.py` 
 `modules/downloads/` (the pipelines, the queue in `tasks.json`, the tool updater, the Downloads view; check
 `downloads_check.py`, also `tool_updater_check.py`). What happens once files have arrived stays in core:
 `library_intake` in `server.py`, which announces `download.finished`. The module provides `downloads.queue`,
-`downloads.tasks` and `downloads.busy` to other modules and saves nothing until its queue file has loaded. A page left in
+`downloads.tasks` and `downloads.busy` to other modules and saves nothing until its queue file has loaded. The pixiv
+sync is `modules/sync/` (requires `downloads`): both jobs run as threads of the server, every request through one
+helper process on PixivUtil2's Python, each job off until switched on in Settings, schedules and limits in
+`server/limits.py`, the pace kept across restarts (checks `sync_module_check.py`, `pixiv_follow_check.py`,
+`pixiv_tag_sync_check.py`). The old systemd units are gone; "Deploying the sync" in `SERVER_MODULES_PLAN.md` has the
+one-time host steps. A page left in
 `web_files/` hides a module's page of the same name (a warning says so): delete the old one on the host. What `server.py` asks of a module goes
 through `module_running(id)`, `module_feature(name)` (what a module gave with `core.provide`, or None) and
 `modules_emit(event, ...)`; every background thread of `server.py` is started in one block after

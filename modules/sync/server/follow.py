@@ -1,7 +1,6 @@
-#!/usr/bin/env python3
 """Downloads the pixiv artists the account follows, slowly, forever.
 
-Two jobs, one daemon (user unit atrihord-pixiv-follow.service):
+Two halves, one job (runner.py runs it as a thread of the server):
 
   BACKFILL  once per followed artist: if the library holds 10 or fewer of their
             files, their whole gallery is downloaded. The artists go one at a
@@ -13,100 +12,57 @@ Two jobs, one daemon (user unit atrihord-pixiv-follow.service):
             six weeks), queue whatever is missing. Nothing here is real-time,
             on purpose.
 
-It downloads nothing itself. Every download is an ordinary AtriHord task, via
-POST /api/download with the root account's API key, so it runs in the pixiv
-pipeline like a pasted URL: it shows in the UI, it survives a server restart
-(which requeues it under the same id), and PixivUtil2's database keeps what
-was banned out. A user's own pixiv tasks go first: nothing is submitted while
-another pixiv task is queued or running.
+It downloads nothing itself. Every download is an ordinary AtriHord task of the
+downloads module, so it runs in the pixiv pipeline like a pasted URL: it shows
+in the UI, it survives a server restart (which requeues it under the same id),
+and PixivUtil2's database keeps what was banned out. A user's own pixiv tasks go
+first: nothing is submitted while another pixiv task is queued or running.
 
-Its own reads of pixiv (the follow list, the feed, one artist's work ids) use
-PixivUtil2's session cookie, read-only from PixivUtil2/config.ini, and happen
+Its own reads of pixiv (the follow list, the feed, one artist's work ids) happen
 only while no download of its own is running.
 
 Everything it knows is in pixiv_follow_sync.json, written atomically after
 every step, so a reboot or a restart continues where it stopped - including a
 download that was in flight. Settings: pixiv_follow_sync.settings.json
-(optional, overrides DEFAULTS key by key). A file named pixiv_follow_sync.pause
-next to it pauses everything, including new submissions (a running download
-finishes).
+(optional, overrides limits.FOLLOW key by key). A file named
+pixiv_follow_sync.pause next to it pauses everything, including new submissions
+(a running download finishes).
 
-    pixiv_venv/bin/python pixiv_follow_sync.py run       # the daemon
-    pixiv_venv/bin/python pixiv_follow_sync.py status    # what it is doing
-    pixiv_venv/bin/python pixiv_follow_sync.py pause|resume
+Was a program of its own, pixiv_follow_sync.py; the files are where they were.
 """
+import contextlib
 import json
 import os
 import random
 import re
 import shutil
-import signal
 import sqlite3
-import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-STATE_FILE = os.path.join(BASE_DIR, "pixiv_follow_sync.json")
-SETTINGS_FILE = os.path.join(BASE_DIR, "pixiv_follow_sync.settings.json")
-PAUSE_FILE = os.path.join(BASE_DIR, "pixiv_follow_sync.pause")
-USERS_FILE = os.path.join(BASE_DIR, "users.json")
-PIXIV_CONFIG = os.path.join(BASE_DIR, "PixivUtil2", "config.ini")
-PIXIV_DB = os.path.join(BASE_DIR, "PixivUtil2", "db.sqlite")
-PIXIV_DIR = os.path.join(BASE_DIR, "web_files", "downloads", "pixiv")
+from . import limits
+from .limits import DAY, HOUR
+from .pixiv import NotReady, PixivError
+from .downloads import QueueError
 
-HOUR = 3600
-DAY = 24 * HOUR
-DEFAULTS = {
-    "enabled": True,
-    "backfill_enabled": True,
-    "sync_enabled": True,
-    "server_url": "http://127.0.0.1:8000",
-    "api_user": "root",
-    # The user's rule: more than this many files already there, no backfill.
-    "backfill_threshold": 10,
-    # The pause after a download = its duration x gap_ratio, clamped, then
-    # stretched by a random 0..gap_jitter so the rhythm is not a clock.
-    "gap_ratio": 1.0,
-    "gap_jitter": 0.5,
-    "backfill_gap_min_s": 20 * 60,
-    "backfill_gap_max_s": 4 * HOUR,
-    "sync_gap_min_s": 4 * 60,
-    "sync_gap_max_s": 1 * HOUR,
-    "follows_refresh_s": 7 * DAY,
-    "feed_interval_s": DAY,
-    "feed_max_pages": 20,
-    "sweep_interval_s": 15 * 60,
-    "request_gap_s": 3,
-    # Free space under which nothing more is downloaded. The backfill of every
-    # followed artist is larger than the disk, so this is where it stops.
-    "free_floor_backfill_gb": 500,
-    "free_floor_sync_gb": 150,
-    "max_attempts": 3,
-    "retry_after_s": 6 * HOUR,
-    # A "complete" artist (next to nothing missing) is synced by artist URL,
-    # which fetches everything missing; others work by work.
-    "complete_missing_max": 3,
-    "complete_missing_share": 0.05,
-    "tick_s": 60,
-}
 # Sidecars PixivUtil2 writes next to a work; they are not items.
 SIDECAR_EXT = {".js", ".json", ".txt", ".html", ".htm", ".ini", ".part"}
 FOLDER_ID = re.compile(r"\((\d+)\)\s*$")
 EVENTS_KEPT = 200
 
 
-def log(msg):
-    print(time.strftime("%Y-%m-%d %H:%M:%S ") + msg, flush=True)
+class ChangedByAnother(NotReady):
+    """Somebody else wrote the state file since this job read or wrote it last. It is left as it is."""
 
 
-def load_settings(path=SETTINGS_FILE):
-    s = dict(DEFAULTS)
+def load_settings(path, log=print):
+    s = dict(limits.FOLLOW)
     try:
         with open(path, encoding="utf-8") as f:
-            s.update(json.load(f))
+            own = json.load(f)
+        if not isinstance(own, dict):
+            raise ValueError("not a JSON object")
+        s.update(own)
     except FileNotFoundError:
         pass
     except (OSError, ValueError) as exc:
@@ -115,10 +71,12 @@ def load_settings(path=SETTINGS_FILE):
 
 
 def write_json_atomic(path, data):
+    # In one piece: json.dump() writes a large state in thousands of small ones, and holds Python's lock for it.
+    text = json.dumps(data, ensure_ascii=False)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".pfs-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=1)
+            f.write(text)
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)
@@ -130,174 +88,13 @@ def write_json_atomic(path, data):
         raise
 
 
-# ------------------------------------------------------------------ pixiv
-
-class PixivError(Exception):
-    """kind: "throttled" (back off), "session" (cookie no longer signed in),
-    "gone" (this artist left pixiv or is hidden), "other"."""
-
-    def __init__(self, kind, msg):
-        super().__init__(msg)
-        self.kind = kind
-
-
-class Pixiv:
-    """The few pixiv reads the daemon needs, with PixivUtil2's own cookie and
-    browser impersonation, so pixiv sees the same client either way."""
-
-    def __init__(self, config_path=PIXIV_CONFIG):
-        self.config_path = config_path
-        self._session = None
-        self._cookie = None
-
-    def _cookie_now(self):
-        import configparser
-        cfg = configparser.RawConfigParser(strict=False)
-        cfg.read(self.config_path, encoding="utf-8")
-        cookie = cfg.get("Authentication", "cookie", fallback="").strip()
-        imp = cfg.get("Authentication", "userAgentImpersonation", fallback="").strip() or "firefox135"
-        return cookie, imp
-
-    def _get(self, url):
-        cookie, imp = self._cookie_now()
-        if not cookie:
-            raise PixivError("session", "no pixiv cookie in PixivUtil2/config.ini")
-        if self._session is None or cookie != self._cookie:
-            # PixivUtil2 writes a refreshed cookie back into config.ini; follow it.
-            from curl_cffi import requests
-            self._session = requests.Session(impersonate=imp)
-            self._session.cookies.set("PHPSESSID", cookie, domain=".pixiv.net")
-            self._cookie = cookie
-        try:
-            r = self._session.get(url, headers={"Referer": "https://www.pixiv.net/"}, timeout=60)
-        except Exception as exc:
-            raise PixivError("other", f"{url}: {exc}")
-        if r.status_code in (429, 503):
-            raise PixivError("throttled", f"{url}: HTTP {r.status_code}")
-        if r.status_code in (401, 403) and "/following" in url:
-            raise PixivError("session", f"{url}: HTTP {r.status_code}")
-        try:
-            data = r.json()
-        except ValueError:
-            # Cloudflare's challenge page is HTML: treat it as being throttled.
-            raise PixivError("throttled", f"{url}: HTTP {r.status_code}, not JSON")
-        if data.get("error"):
-            message = str(data.get("message") or "")
-            if r.status_code in (400, 404) or "/profile/all" in url:
-                raise PixivError("gone", f"{url}: {message or r.status_code}")
-            raise PixivError("other", f"{url}: {message or r.status_code}")
-        return data.get("body") or {}
-
-    def own_id(self):
-        cookie, _ = self._cookie_now()
-        uid = cookie.split("_")[0]
-        if not uid.isdigit():
-            raise PixivError("session", "the pixiv cookie does not name an account")
-        return uid
-
-    def following(self, gap_s):
-        """[(member_id, name)] in pixiv's order (most recently followed first),
-        public and private follows. Raises unless every page was read, so a
-        failed read never looks like a wave of unfollows."""
-        uid = self.own_id()
-        out, seen = [], set()
-        for rest in ("show", "hide"):
-            offset = 0
-            while True:
-                body = self._get(f"https://www.pixiv.net/ajax/user/{uid}/following"
-                                 f"?offset={offset}&limit=100&rest={rest}&lang=en")
-                users = body.get("users") or []
-                for u in users:
-                    mid = str(u.get("userId") or "")
-                    if mid.isdigit() and mid not in seen:
-                        seen.add(mid)
-                        out.append((mid, u.get("userName") or ""))
-                offset += len(users)
-                if not users or offset >= int(body.get("total") or 0):
-                    break
-                time.sleep(gap_s)
-            time.sleep(gap_s)
-        return out
-
-    def work_ids(self, member_id):
-        """Every illustration and manga id of one artist: one request."""
-        body = self._get(f"https://www.pixiv.net/ajax/user/{member_id}/profile/all?lang=en")
-        ids = set()
-        for key in ("illusts", "manga"):
-            part = body.get(key) or {}
-            ids.update(int(i) for i in part if str(i).isdigit())
-        return ids
-
-    def feed_page(self, page):
-        """([(work_id, member_id)], is_last) - newest first."""
-        body = self._get(f"https://www.pixiv.net/ajax/follow_latest/illust?p={page}&mode=all&lang=en")
-        ids = (body.get("page") or {}).get("ids") or []
-        owner = {str(t.get("id")): str(t.get("userId") or "")
-                 for t in (body.get("thumbnails") or {}).get("illust") or []}
-        items = [(int(i), owner.get(str(i), "")) for i in ids if str(i).isdigit()]
-        return items, bool((body.get("page") or {}).get("isLastPage")) or not items
-
-
-# ------------------------------------------------------------ AtriHord
-
-class ServerError(Exception):
-    pass
-
-
-class Server:
-    """AtriHord's own download queue, as a script sees it."""
-
-    def __init__(self, url, api_user, users_file=USERS_FILE):
-        self.url = url.rstrip("/")
-        self.api_user = api_user
-        self.users_file = users_file
-
-    def _token(self):
-        # Read at every call rather than copied: rotating the token in the UI
-        # or with api_token.py must not break the daemon.
-        # A user may hold several labelled tokens (api_tokens); the old single
-        # api_token is still read until the server has moved it into the list.
-        # It POSTs, so a "read" token is no use: the one labelled pixiv-sync,
-        # else "legacy", else any full token.
-        with open(self.users_file, encoding="utf-8") as f:
-            for u in json.load(f):
-                if u.get("username") != self.api_user:
-                    continue
-                if u.get("api_token"):
-                    return u["api_token"]
-                full = [t for t in u.get("api_tokens") or []
-                        if t.get("token") and (t.get("scope") or "full") == "full"]
-                for label in ("pixiv-sync", "legacy"):
-                    for t in full:
-                        if t.get("label") == label:
-                            return t["token"]
-                if full:
-                    return full[0]["token"]
-        raise ServerError(f"user {self.api_user!r} has no API token "
-                          f"(api_token.py issue --user {self.api_user} --label pixiv-sync)")
-
-    def _call(self, path, body=None):
-        data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(self.url + path, data=data, method="POST" if body is not None else "GET")
-        req.add_header("X-API-Key", self._token())
-        if data is not None:
-            req.add_header("Content-Type", "application/json")
-        try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                return json.loads(r.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            raise ServerError(f"{path}: HTTP {exc.code} {exc.read()[:200]!r}")
-        except (urllib.error.URLError, OSError, ValueError) as exc:
-            raise ServerError(f"{path}: {exc}")
-
-    def tasks(self):
-        return self._call("/api/tasks")
-
-    def submit(self, url):
-        out = self._call("/api/download", {"url": url})
-        if not out.get("task_id"):
-            raise ServerError(f"no task id for {url}: {out}")
-        return out["task_id"]
+def written(path):
+    """What tells one version of a file from the next; None when there is none."""
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return None
+    return st.st_mtime_ns, st.st_size, st.st_ino
 
 
 # ------------------------------------------------------------- library
@@ -305,7 +102,7 @@ class Server:
 class Library:
     """What is already here: files on disk, and PixivUtil2's own record."""
 
-    def __init__(self, pixiv_dir=PIXIV_DIR, db_path=PIXIV_DB):
+    def __init__(self, pixiv_dir, db_path):
         self.pixiv_dir = pixiv_dir
         self.db_path = db_path
 
@@ -374,30 +171,60 @@ def fresh_state():
         "pixiv_backoff_s": 0,
         "blocked": None,        # why nothing is happening, for status
         "events": [],
+        "reading_since": 0,     # a read of pixiv has begun and not ended
     }
 
 
 class Sync:
-    def __init__(self, state_file=STATE_FILE, settings_file=SETTINGS_FILE, pause_file=PAUSE_FILE,
-                 pixiv=None, server=None, library=None, clock=time.time, sleep=time.sleep):
+    """What to read and what to download next. tick() looks once; runner.py calls it every minute.
+
+    switches()  (new works, backfill) as set on the settings page
+    hold()      returns when a new download may be started (not while a safe restart drains)
+    step()      a context for "queue the download and note it" and for a write: the server does not stop in between.
+                One may be inside another
+    sleep(s)    a wait that ends early, by raising Stopped, when the job is switched off or the server stops"""
+
+    def __init__(self, state_file, settings_file, pause_file, pixiv, server, library, clock=time.time,
+                 sleep=time.sleep, switches=lambda: (True, True), hold=lambda: None, step=contextlib.nullcontext,
+                 log=print):
         self.state_file = state_file
         self.settings_file = settings_file
         self.pause_file = pause_file
         self.clock = clock
         self.sleep = sleep
-        self.s = load_settings(settings_file)
-        self.pixiv = pixiv or Pixiv()
-        self.server = server or Server(self.s["server_url"], self.s["api_user"])
-        self.library = library or Library()
+        self.switches = switches
+        self.hold = hold
+        self.step = step
+        self.log = log
+        self.s = self.settings()
+        self.pixiv = pixiv
+        self.server = server
+        self.library = library
         self.state = self._load()
+
+    def settings(self):
+        s = load_settings(self.settings_file, self.log)
+        new_works, backfill = self.switches()
+        s["switched_on"] = new_works or backfill
+        # Switched on, on the settings page, and off in the file: said there, or nobody would know why.
+        s["off_in_file"] = [what for on, key, what in ((new_works, "sync_enabled", "new works"),
+                                                       (backfill, "backfill_enabled", "whole galleries"))
+                            if on and not s[key]]
+        s["sync_enabled"] = bool(s["sync_enabled"] and new_works)
+        s["backfill_enabled"] = bool(s["backfill_enabled"] and backfill)
+        return s
 
     # --- state
     def _load(self):
+        """The state file as it is now. One that cannot be read raises: it is never replaced by an empty state."""
+        self.seen = written(self.state_file)
         try:
             with open(self.state_file, encoding="utf-8") as f:
                 st = json.load(f)
         except FileNotFoundError:
             return fresh_state()
+        if not isinstance(st, dict):
+            raise ValueError(f"{os.path.basename(self.state_file)} does not hold the state of the sync")
         base = fresh_state()
         base.update(st)
         busy = (base["inflight"] or {}).get("member")
@@ -406,11 +233,18 @@ class Sync:
                 f["backfill"] = "pending"
         return base
 
+    def untouched(self):
+        if written(self.state_file) != self.seen:
+            raise ChangedByAnother(f"{os.path.basename(self.state_file)} was changed by somebody else")
+
     def save(self):
-        write_json_atomic(self.state_file, self.state)
+        with self.step():
+            self.untouched()
+            write_json_atomic(self.state_file, self.state)
+            self.seen = written(self.state_file)
 
     def event(self, msg):
-        log(msg)
+        self.log(msg)
         ev = self.state["events"]
         ev.append([int(self.clock()), msg])
         del ev[:-EVENTS_KEPT]
@@ -423,7 +257,7 @@ class Sync:
 
     # --- the loop
     def tick(self):
-        self.s = load_settings(self.settings_file)
+        self.s = self.settings()
         now = self.clock()
         if self.state["inflight"]:
             self.poll_inflight(now)
@@ -432,24 +266,43 @@ class Sync:
         if not self.s["enabled"] or os.path.exists(self.pause_file):
             self.block("paused")
             return self.save()
+        if not self.s["switched_on"]:       # it was only still running for the download that has now ended
+            self.block("switched off")
+            return self.save()
+        if self.state["blocked"] in ("paused", "switched off"):
+            self.block(None)
         try:
-            if now >= self.state["pixiv_backoff_until"]:
+            if now >= self.state["pixiv_backoff_until"] and not self.cut_off(now):
                 # One pixiv read job per tick, and never during a download.
                 if self.read_job(now):
                     self.state["pixiv_backoff_s"] = 0
+                    self.state["reading_since"] = 0
                     return self.save()
         except PixivError as exc:
             self.pixiv_failed(now, exc)
+            self.state["reading_since"] = 0
             return self.save()
         self.maybe_submit(now)
         self.save()
 
+    def cut_off(self, now):
+        """A read began and its end was never saved: the server stopped in it. Not again at once, or a server that
+        keeps restarting would ask pixiv at every start."""
+        return 0 <= now - self.state["reading_since"] < limits.CUT_OFF_WAIT_S
+
+    def read_begins(self):
+        """Called right before a request goes out: noted on the disk first."""
+        if not self.state["reading_since"] or not self.cut_off(self.clock()):
+            self.state["reading_since"] = self.clock()
+            self.save()
+
     def pixiv_failed(self, now, exc):
         if exc.kind == "session":
-            wait = DAY
+            wait = limits.FOLLOW_BACKOFF_MAX_S
             self.block("pixiv session not signed in - refresh the cookie in PixivUtil2/config.ini")
         else:
-            wait = min(DAY, max(HOUR, 2 * (self.state["pixiv_backoff_s"] or HOUR // 2)))
+            least = limits.FOLLOW_BACKOFF_MIN_S
+            wait = min(limits.FOLLOW_BACKOFF_MAX_S, max(least, 2 * (self.state["pixiv_backoff_s"] or least // 2)))
         self.state["pixiv_backoff_s"] = wait
         self.state["pixiv_backoff_until"] = now + wait
         self.event(f"pixiv read failed ({exc.kind}: {exc}); no pixiv reads for {wait // 60} min")
@@ -641,35 +494,40 @@ class Sync:
         if not item:
             self.block(why)
             return
+        self.hold()
         try:
             others = [t for t in self.server.tasks()
                       if t.get("category") == "pixiv" and t.get("status") in ("Queued", "Running")]
-        except ServerError as exc:
-            self.block(f"AtriHord not answering ({exc})")
+        except QueueError as exc:
+            self.block(f"the download queue is not answering ({exc})")
             return
         if others:
-            self.block("another pixiv download (not this daemon's) is queued or running")
+            self.block("another pixiv download (not the sync's) is queued or running")
             return
         kind, mid, url, ids = item
-        try:
-            task_id = self.server.submit(url)
-        except ServerError as exc:
-            self.block(f"AtriHord refused the download ({exc})")
-            return
-        self.block(None)
-        if kind == "backfill":
-            st["follows"][mid]["backfill"] = "running"
-        st["inflight"] = {"task": task_id, "kind": kind, "member": mid, "url": url, "ids": ids,
-                          "submitted_at": now, "files_before": self.library.files_on_disk(mid),
-                          "known_before": len(self.library.known_ids(mid))}
-        self.event(f"{kind} {self.label(mid)}: submitted {url} (task {task_id})")
+        files_before, known_before = self.library.files_on_disk(mid), len(self.library.known_ids(mid))
+        # One step: a stop between the two would leave a download nobody knows is the sync's own.
+        with self.step():
+            self.untouched()
+            try:
+                task_id = self.server.submit(url)
+            except QueueError as exc:
+                self.block(f"the download queue did not take the download ({exc})")
+                return
+            self.block(None)
+            if kind == "backfill":
+                st["follows"][mid]["backfill"] = "running"
+            st["inflight"] = {"task": task_id, "kind": kind, "member": mid, "url": url, "ids": ids,
+                              "submitted_at": now, "files_before": files_before, "known_before": known_before}
+            self.event(f"{kind} {self.label(mid)}: submitted {url} (task {task_id})")
+            self.save()
 
     def poll_inflight(self, now):
         inf = self.state["inflight"]
         try:
             tasks = self.server.tasks()
-        except ServerError as exc:
-            self.block(f"AtriHord not answering ({exc})")
+        except QueueError as exc:
+            self.block(f"the download queue is not answering ({exc})")
             return
         task = next((t for t in tasks if t.get("id") == inf["task"]), None)
         status = task.get("status") if task else None
@@ -679,7 +537,7 @@ class Sync:
             self.block(None)
             return
         # Finished - or already gone from the list (completed tasks age out
-        # after 10 minutes, and this daemon may have been down that long).
+        # after 10 minutes, and the server may have been down that long).
         # Either way the library says what happened.
         self.finish(now, inf, status or "gone", task or {})
 
@@ -694,7 +552,7 @@ class Sync:
         known = self.library.known_ids(mid)
         ok = status == "Completed"
         if status == "gone":
-            # Aged out of the task list while this daemon was down: judge by
+            # Aged out of the task list while nobody looked: judge by
             # whether anything arrived.
             ok = files > inf["files_before"] or len(known) > inf.get("known_before", 0)
         if inf["kind"] == "backfill":
@@ -758,7 +616,15 @@ class Sync:
         return f"{name} ({mid})" if name else mid
 
     # --- status
-    def summary(self):
+    def why_paused(self):
+        """The file that keeps the job from working although it is switched on, or None."""
+        if os.path.exists(self.pause_file):
+            return f"paused by the file {os.path.basename(self.pause_file)}"
+        if not self.s["enabled"]:
+            return f'paused by "enabled" in {os.path.basename(self.settings_file)}'
+        return None
+
+    def summary(self, recent=True):
         st = self.state
         follows = [st["follows"][m] for m in st["order"] if m in st["follows"]]
         count = {}
@@ -789,6 +655,10 @@ class Sync:
             lines.append(f"free space: {self.library.free_gb():.0f} GB")
         except OSError:
             pass
+        for what in self.s["off_in_file"]:
+            lines.append(f"{what}: switched off in {os.path.basename(self.settings_file)}")
+        if not recent:
+            return "\n".join(lines)
         lines.append("recent:")
         lines += [f"  {time.strftime('%m-%d %H:%M', time.localtime(t))}  {m}" for t, m in st["events"][-15:]]
         return "\n".join(lines)
@@ -799,50 +669,3 @@ def ago(now, t):
         return "never"
     d = now - t
     return f"{d / 60:.0f} min ago" if d < 2 * HOUR else f"{d / HOUR:.1f} h ago" if d < 2 * DAY else f"{d / DAY:.1f} days ago"
-
-
-def run(sync):
-    stop = {"now": False}
-
-    def on_signal(signum, frame):
-        stop["now"] = True
-
-    signal.signal(signal.SIGTERM, on_signal)
-    signal.signal(signal.SIGINT, on_signal)
-    log("pixiv follow sync started" + (f"; resuming task {sync.state['inflight']['task']}"
-                                       if sync.state["inflight"] else ""))
-    while not stop["now"]:
-        try:
-            sync.tick()
-        except Exception as exc:          # one bad tick must not end the daemon
-            log(f"tick failed: {type(exc).__name__}: {exc}")
-        end = time.time() + sync.s["tick_s"]
-        while not stop["now"] and time.time() < end:
-            time.sleep(1)
-    # The state is saved after every tick; nothing is in memory only.
-    log("pixiv follow sync stopped")
-
-
-def main(argv):
-    cmd = argv[1] if len(argv) > 1 else "status"
-    if cmd == "run":
-        run(Sync())
-    elif cmd == "status":
-        print(Sync().summary())
-    elif cmd == "pause":
-        open(PAUSE_FILE, "w").close()
-        print("paused (a running download finishes)")
-    elif cmd == "resume":
-        try:
-            os.unlink(PAUSE_FILE)
-        except FileNotFoundError:
-            pass
-        print("resumed")
-    else:
-        print(__doc__)
-        return 2
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv))

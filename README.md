@@ -102,6 +102,15 @@ out unless you say yes to each. Smooth motion, and 3D conversion with it, also n
 
 To set it up by hand instead, `requirements-vision.txt` names the packages and `vision/models.json` the model files.
 
+## Pixiv sync (optional)
+
+The module `sync` downloads new works of the Pixiv artists your account follows, slowly fetches whole galleries of those of
+whom next to nothing is here, and reads the artists' tags for the character search. It needs the `downloads` module and
+PixivUtil2 in `PixivUtil2/`, signed in (the cookie in its `config.ini`), with a Python of its own in
+`PixivUtil2/pixiv_venv` that has `curl_cffi`. Install it with `python3 module_manager.py install sync`; all of it is off until
+you switch it on in Settings → Pixiv sync, where you also see what it is doing. The schedule is slow on purpose, for the
+sake of the account.
+
 ## Companion app: Spatial Bridge (optional, Windows)
 
 Lets the music page play through Windows Spatial Sound (Dolby Atmos, DTS:X, height speakers). It is a separate
@@ -141,8 +150,8 @@ Environment (see `deploy/atrihord.env.example`): `MEDIA_BIND`, `MEDIA_PORT`, `ME
 
 `server.py` (Flask app) and its modules (`media_*`, `music_*`, `song_*`, ...), `web_files/` (HTML/JS/CSS; the
 UI is `media.html`, the settings are its `#settings`), `vision/` (GPU worker, upscaler, 3D, `vidinterp` smooth motion),
-`modules/` (optional features: the watch site, watch together, the VR viewer, 2D→3D conversion, Smooth motion in the video player, the music visualizer),
-`pixiv_follow_sync.py` (daemon that keeps followed Pixiv artists up to date), `tests/server_checks/`.
+`modules/` (optional features: the watch site, watch together, the VR viewer, 2D→3D conversion, Smooth motion in the video player, the music visualizer,
+the sync with Pixiv), `tests/server_checks/`.
 `WHAT_BELONGS_WHERE.md` explains how the review/categorisation rules treat content.
 
 ## Contributing / security
