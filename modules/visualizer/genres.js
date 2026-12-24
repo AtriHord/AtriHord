@@ -431,6 +431,14 @@
     'Deep Fold':         'psy house',
     'Far Lines':         'synthwave dnb',
     'Comet Drain':       'ambient cinematic',
+    // 1.15.0 (scenes-2.js)
+    'Sky Burst':         'pop trance hard',
+    'Jelly Drift':       'ambient cinematic pop',
+    'Contour Map':       'techno ambient dnb',
+    'Circuit Traces':    'electro techno industrial',
+    'String Lights':     'pop folk house',
+    'Zen Garden':        'ambient folk cinematic',
+    'Wave Scales':       'house folk synthwave',
   };
   const PENALTY = [0, 0.2, 0.4];
   const OWN = 'AtriHord - ';

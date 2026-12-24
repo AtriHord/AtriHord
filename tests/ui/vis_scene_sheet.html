@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>AtriHord scene sheet</title>
-<!-- Contact sheet of our own scenes (modules/visualizer/scenes.js, read from the source folder, not the installed
+<!-- Contact sheet of our own scenes (modules/visualizer/scenes.js and scenes-2.js, read from the source folder, not the installed
      copy): every scene in a canvas of its own, all on the test music, so one screenshot shows the whole set.
        py tests/ui/vr_preview_server.py 8781  ->  http://127.0.0.1:8781/tests/ui/vis_scene_sheet.html
      Query: ?only=Aurora,Loom  (name parts)   ?scheme=ember   ?cols=3   ?w=640&h=360 (canvas size)   ?new=1 (the newest scenes)
@@ -37,13 +37,14 @@
     document.write('<script src="' + (/^\/[\w\/.-]+\.js$/.test(alt) ? alt : '/modules/visualizer/scenes.js') + '"><\/script>');
   })();
 </script>
+<script src="/modules/visualizer/scenes-2.js"></script>
 <script src="vis_test_audio.js"></script>
 <script>
 (() => {
   const BC = (window.butterchurn && window.butterchurn.default) || window.butterchurn;
   const q = new URLSearchParams(location.search);
   const W = +(q.get('w') || 480), H = +(q.get('h') || 270);
-  const NEW = ['Arc Storm', 'Orbit Garden', 'Mosaic Glass', 'Mercury Pool', 'Wire Globe'];
+  const NEW = ['Sky Burst', 'Jelly Drift', 'Contour Map', 'Circuit Traces', 'String Lights', 'Zen Garden', 'Wave Scales'];
   const only = q.get('new') ? NEW : (q.get('only') || '').split(',').filter(Boolean);
   VisDesign.use(q.get('scheme') || 'spectrum');
   const wanted = () => VisPresets.set(VisDesign).filter((s) => !only.length || only.some((o) => s.name.toLowerCase().includes(o.toLowerCase())));
