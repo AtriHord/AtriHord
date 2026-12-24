@@ -19,6 +19,8 @@ SERVER = sys.argv[1]
 STAGE = os.path.dirname(os.path.abspath(SERVER))
 sys.path.insert(0, BASE)
 sys.path.insert(0, STAGE)
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 tmp = tempfile.mkdtemp(prefix="modelpick_check_")
 store = os.path.join(tmp, "ai")
 os.makedirs(store)
@@ -81,10 +83,12 @@ ns["get_authenticated_user"] = lambda: {"username": "alice", "role": "admin"}
 # BASE_DIR up front: choose_upscale_model catches its own exceptions, so a name
 # first needed inside its try would be reported as "not indexed yet".
 for name in ("BASE_DIR", "CONFIG", "DEFAULT_CONFIG", "app", "_read_roots_unlocked", "_read_users_unlocked",
-             "_read_usage_unlocked", "UPSCALE_PHOTO_MODELS", "photo_upscale_model", "choose_upscale_model",
-             "upscale_settings", "get_settings", "put_settings", "SETTINGS_SCHEMA",
-             "UPSCALE_CAPTION_PHOTO", "UPSCALE_CAPTION_ART", "UPSCALE_CAPTION_COSTUME"):
+             "_read_usage_unlocked", "get_settings", "put_settings", "SETTINGS_SCHEMA"):
     load(name)
+# Live upscaling is an optional module (modules/upscale), loaded the way the server does: `up` is its namespace, `ns` the
+# server's. No worker answers what it has here, so nothing is refused for that (upscale_module_check.py has those).
+up = module_part.load_beside(SERVER, "upscale", ns, load, tmp,
+                             worker_call=lambda path, timeout=3: {"state": "unavailable", "error": ""}).names
 app = ns["app"]
 check("server imports the staged media_ai", ns.get("media_ai") is media_ai)
 PHOTO = ns["DEFAULT_CONFIG"]["live_upscale"]["photo_model"]
@@ -130,7 +134,7 @@ conn.commit()
 
 def choose(path, **settings):
     ns["CONFIG"]["live_upscale"] = dict(settings)
-    return resolve(lambda: ns["choose_upscale_model"](R, path))
+    return resolve(lambda: up["choose_upscale_model"](R, path))
 
 
 cases = [
@@ -175,7 +179,7 @@ check("... a float from 0.5 to 1", field.get("type") == "float" and field.get("m
 
 def call(fn, path, method="GET", body=None):
     with app.test_request_context(path, method=method, json=body):
-        rv = resolve(lambda: ns[fn]())
+        rv = resolve(lambda: (up if fn in up else ns)[fn]())
     if isinstance(rv, tuple):
         resp, status = rv[0], rv[1]
     else:

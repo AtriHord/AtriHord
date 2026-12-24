@@ -152,12 +152,13 @@ function showContextMenu(x, y, item) {
       && currentPreviewKey === previewKeyFor(item)
       ? document.querySelector('#mediaPreviewBody video') : null;
     // While it plays Smooth motion, both versions - same idea as the upscaled
-    // picture below, one flight up: the picture is enhanced by upscale.js, the
-    // video by the module interp, and a file is never both.
+    // picture below, one flight up: the picture is enhanced by the module upscale,
+    // the video by the module interp, and a file is never both.
     const smooth = previewVideo && previewVideo._smooth && previewVideo._smooth.active
       ? previewVideo._smooth : null;
     // While the open preview shows this file's upscaled copy, both versions.
-    const upscaled = previewUpscale && previewUpscale.key === previewKeyFor(item) ? previewUpscale : null;
+    const upscaled = typeof previewUpscale !== 'undefined' && previewUpscale && previewUpscale.key === previewKeyFor(item)
+      ? previewUpscale : null;
     if (upscaled) {
       addContextMenuItem(menu, upscaled.cover ? 'Download' : 'Download original', () => downloadFile(item.url, item.name));
       addContextMenuItem(menu, `Download upscaled${upscaled.cover ? ' cover' : ''} (${upscaleScaleLabel(upscaled)}×)`,
@@ -5201,10 +5202,15 @@ function previewKeyFor(f) {
 }
 
 // ---------------------------------------------------------------------------
-// Live upscaling is js/upscale.js, shared with the share page. Its settings are
-// read up front, so the first picture opened does not wait for them.
+// Live upscaling is an optional module (modules/upscale/upscale.js), shared with
+// the share page; without it a preview shows the picture as it is. Its settings
+// are read up front, so the first picture opened does not wait for them.
 // ---------------------------------------------------------------------------
-loadUpscaleConfig();
+if (typeof loadUpscaleConfig === 'function') loadUpscaleConfig();
+
+function upscaleShown(img, f) {
+  if (typeof startLiveUpscale === 'function') startLiveUpscale(img, f);
+}
 
 // The settings gear is for admins; a guest would only meet a login wall.
 let viewerIsAdmin = false;
@@ -5295,7 +5301,7 @@ function openMediaPreview(f, previewList = currentFilesList, { push = true, rest
   clearPreviewBody();
   currentPreviewEl = null;
   setPreviewBackground('');
-  resetLiveUpscale();                // js/upscale.js
+  if (typeof resetLiveUpscale === 'function') resetLiveUpscale();     // the module upscale
   if (hidden) hideInfoPanel();
   else followPreviewWithInfoPanel();      // player.js
   // fullscreen-media is deliberately NOT reset here - nearly every
@@ -5317,7 +5323,7 @@ function openMediaPreview(f, previewList = currentFilesList, { push = true, rest
       if (img.dataset.upscaled || !stillShown()) return;
       applyMediaSizing(img, img.naturalWidth, img.naturalHeight);
       img.style.opacity = '1';
-      if (!hidden) startLiveUpscale(img, f);
+      if (!hidden) upscaleShown(img, f);
     });
     img.src = f.url;
     enableImageZoomPan(img);
@@ -5399,8 +5405,8 @@ function openMediaPreview(f, previewList = currentFilesList, { push = true, rest
       // Upscaled by the same rules as a picture. Once it has its own size on
       // screen: the upscale is sized from it. (The swap fires load again, which
       // `once` and the upscaled flag both ignore.)
-      if (cover.complete && cover.naturalWidth) startLiveUpscale(cover, f);
-      else cover.addEventListener('load', () => startLiveUpscale(cover, f), { once: true });
+      if (cover.complete && cover.naturalWidth) upscaleShown(cover, f);
+      else cover.addEventListener('load', () => upscaleShown(cover, f), { once: true });
     }, { once: true });
     probe.addEventListener('error', () => {
       if (stale()) return;

@@ -1122,7 +1122,7 @@ body.music-app {
   gap: var(--sp-2);
   min-width: 0;
 }
-/* The chip js/upscale.js puts there - the library styles it in main.css,
+/* The chip modules/upscale puts there - the library styles it in main.css,
    which this page does not load. */
 .upscale-chip {
   font-size: var(--text-xs);

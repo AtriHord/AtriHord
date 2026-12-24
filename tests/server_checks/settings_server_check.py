@@ -121,7 +121,16 @@ check("without the 2D to 3D module: no section, no value", status == 200 and "st
       and not [k for k in data["values"] if k.startswith("stereo3d.")])
 status, out = call("put_settings", "/api/settings", "PUT", {"values": {"stereo3d.enabled": False}})
 check("... and its settings are refused", status == 400 and "stereo3d.enabled" in out["errors"], out)
-for module in ("interp", "stereo3d"):
+ns["CONFIG"].setdefault("live_upscale", {})["cache_days"] = 9
+status, data = call("get_settings", "/api/settings")
+check("without the Live upscaling module: no section, no value", status == 200 and "live_upscale" not in [s["id"] for s in data["schema"]]
+      and not [k for k in data["values"] if k.startswith("live_upscale.")])
+status, out = call("put_settings", "/api/settings", "PUT", {"values": {"live_upscale.enabled": False}})
+check("... and its settings are refused", status == 400 and "live_upscale.enabled" in out["errors"], out)
+status, out = call("put_settings", "/api/settings", "PUT", {"values": {"trash_purge_days": 12}})
+check("... saving others keeps what was set for it", status == 200
+      and json.load(open(os.path.join(tmp, "config.json"), encoding="utf-8"))["live_upscale"]["cache_days"] == 9, out)
+for module in ("interp", "upscale", "stereo3d"):
     module_part.load(SERVER, module, server_name, base_dir=tmp, app=app, config=ns["CONFIG"], schema=ns["SETTINGS_SCHEMA"],
                      defaults=ns["DEFAULT_CONFIG"], readers=ns["SETTINGS_READERS"], checks=ns["SETTINGS_CHECKS"])
 status, data = call("get_settings", "/api/settings")
@@ -130,6 +139,8 @@ ids = [s["id"] for s in data["schema"]]
 check("GET schema sections", status == 200 and [i for i in ids if i != "vr_share"] ==
       ["general", "shares", "downloads", "image_processing", "vision_worker", "interpolation", "character_blacklist",
        "video_trim", "song_covers", "live_upscale", "stereo3d"], ids)
+check("Live upscaling's saved cache time is used again, its other defaults are filled in", data["values"]["live_upscale.cache_days"] == 9
+      and data["values"]["live_upscale.view_seconds"], {k: v for k, v in data["values"].items() if k.startswith("live_up")})
 check("Smooth motion's saved cap is used again, its other defaults are filled in", data["values"]["interpolation.default_mbps"] == 40
       and data["values"]["interpolation.max_output_fps"] == 240, {k: v for k, v in data["values"].items() if k.startswith("interp")})
 for values, good in (({"interpolation.default_mbps": 7}, False), ({"interpolation.bitrates_mbps": [5, 10]}, False),

@@ -46,7 +46,7 @@ TASKS = [
      "effect": "partly",
      "when_off": "Search by image finds only pictures that look alike, not the same characters, faces or descriptions. "
                  "Song covers are upscaled with the default model."},
-    {"id": "upscale", "label": "Live upscaling",
+    {"id": "upscale", "label": "Live upscaling", "module": "upscale",
      "what": "Pictures and covers you keep looking at, and the watch site's artwork.",
      "effect": "unavailable",
      "when_off": "The original is shown. Copies made earlier are still used; the watch site's artwork waits."},

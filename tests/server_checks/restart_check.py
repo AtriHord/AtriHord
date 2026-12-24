@@ -159,12 +159,13 @@ def calls_hold(fn):
                                for n in ast.walk(funcs[fn]))
 
 
-for fn in ("worker_loop", "worker_fallback", "_upscale_worker_loop"):
+for fn in ("worker_loop", "worker_fallback"):
     check(f"{fn} holds while draining", calls_hold(fn))
-with open(os.path.join(module_part.source(SERVER, "stereo3d"), "server", "__init__.py"), encoding="utf-8") as fh:
-    funcs_3d = {n.name: n for n in ast.parse(fh.read()).body if isinstance(n, ast.FunctionDef)}
-check("_stereo3d_loop (modules/stereo3d) holds while draining", "HOLD()" in ast.unparse(funcs_3d["_stereo3d_loop"])
-      and "HOLD = core.hold_while_draining" in ast.unparse(funcs_3d["register"]))
+for mid, fn in (("upscale", "_upscale_worker_loop"), ("stereo3d", "_stereo3d_loop")):
+    with open(os.path.join(module_part.source(SERVER, mid), "server", "__init__.py"), encoding="utf-8") as fh:
+        funcs_mod = {n.name: n for n in ast.parse(fh.read()).body if isinstance(n, ast.FunctionDef)}
+    check(f"{fn} (modules/{mid}) holds while draining", "HOLD()" in ast.unparse(funcs_mod[fn])
+          and "HOLD = core.hold_while_draining" in ast.unparse(funcs_mod["register"]))
 check("restart route is admin-only", "admin_restart" in funcs and any(
     isinstance(d, ast.Name) and d.id == "require_admin" for d in funcs["admin_restart"].decorator_list))
 check("SIGUSR1/SIGUSR2 wired", "signal.SIGUSR1" in SRC and "signal.SIGUSR2" in SRC)

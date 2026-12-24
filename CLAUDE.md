@@ -62,7 +62,9 @@ the module, "View in VR" on the pages is `window.AtriVr` from its `vr-launch.js`
 `modules/stereo3d/` (engine `server/engine.py`; checks `stereo3d_check.py`, `favorites3d_check.py`; the file-name
 rule for files that are 3D by nature stays in core, `stereo_names.py`), Smooth motion `modules/interp/` (its redo
 after a cut is `server/redo.py`; check `interp_server_check.py`; plain playback, the gear menu and Stats for nerds
-are core, `web_files/js/player-video.js`, check `tests/ui/player_video_ui_check.py`). What `server.py` asks of a module goes
+are core, `web_files/js/player-video.js`, check `tests/ui/player_video_ui_check.py`), live upscaling
+`modules/upscale/` (checks `upscale_module_check.py`, `cover_server_check.py`, `shareup_server_check.py`; the watch
+artwork job stays in core and asks the module through `upscale.artwork`, `upscale.busy`, `upscale.lacks`). What `server.py` asks of a module goes
 through `module_running(id)`, `module_feature(name)` (what a module gave with `core.provide`, or None) and
 `modules_emit(event, ...)`; every background thread of `server.py` is started in one block after
 `MODULES.load_all()`, because that work calls into modules. What a module needs on the host is declared in

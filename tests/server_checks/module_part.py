@@ -92,6 +92,22 @@ def load(server_py, mid, exports, base_dir, app=None, config=None, schema=None, 
     return part
 
 
+def load_beside(server_py, mid, ns, load_name, base_dir, **fakes):
+    """load() for a harness that takes the server's functions out of its AST into `ns`, one at a time with
+    load_name(name): the module gets its exports from there, the harness's own fakes among them (`fakes` are put in
+    first), and its settings go into that server's own schema, defaults and config. A fake for one of the module's
+    NAMES that comes later has to be put into part.names."""
+    ns.update(fakes)
+
+    def of_server(name):
+        if name not in ns:
+            load_name(name)
+        return ns[name]
+    return load(server_py, mid, of_server, base_dir, app=of_server("app"), config=of_server("CONFIG"),
+                schema=of_server("SETTINGS_SCHEMA"), defaults=of_server("DEFAULT_CONFIG"),
+                readers=of_server("SETTINGS_READERS"), checks=of_server("SETTINGS_CHECKS"))
+
+
 def submodule(server_py, mid, name):
     """One file of the server part on its own (modules/<mid>/server/<name>.py), for a harness that needs no Flask."""
     import importlib.util

@@ -22,6 +22,8 @@ import urllib.request
 BASE = os.environ.get("ATRIHORD_DIR") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SERVER = sys.argv[1]
 sys.path.insert(0, BASE)
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 
 tree = ast.parse(open(SERVER, encoding="utf-8").read())
 defs = {}
@@ -70,26 +72,27 @@ def check(label, cond, detail=""):
 # let it load and write back a copy, never the live config.json (writeguard.py).
 cfg_tmp = tempfile.mkdtemp(prefix="upscale_limit_check_")
 ns["CONFIG_FILE"] = shutil.copy(os.path.join(BASE, "config.json"), os.path.join(cfg_tmp, "config.json"))
-for name in ("_read_roots_unlocked", "app", "plan_upscale", "_run_upscale", "UpscaleLimitError",
-             "worker_upscale_limit_px", "note_worker_upscale_limit", "_worker_upscale_limit",
-             "_worker_upscale_limit_lock", "upscale_settings", "choose_upscale_model", "vision_worker_address",
-             "media_upscale"):
+for name in ("_read_roots_unlocked", "app", "vision_worker_address"):
     load(name)
-real_settings = ns["upscale_settings"]
-real_limit = ns["worker_upscale_limit_px"]
+# Live upscaling is an optional module (modules/upscale), loaded the way the server does: `up` is its namespace, `ns` the
+# server's. No worker answers what it has here, so nothing is refused for that (upscale_module_check.py has those).
+up = module_part.load_beside(SERVER, "upscale", ns, load, cfg_tmp,
+                             worker_call=lambda path, timeout=3: {"state": "unavailable", "error": ""}).names
+real_settings = up["upscale_settings"]
+real_limit = up["worker_upscale_limit_px"]
 ROOT, PATH, W, H = "downloads", "twitter/@yoake_cos_/2091141486901694803_1.jpg", 2730, 4096
 
 
 def plan(mult, worker_px, **override):
     cfg = dict(resolve(lambda: real_settings()))
     cfg.update(enabled=True, **override)
-    ns["upscale_settings"] = lambda: cfg
-    ns["worker_upscale_limit_px"] = lambda refresh=False: worker_px
+    up["upscale_settings"] = lambda: cfg
+    up["worker_upscale_limit_px"] = lambda refresh=False: worker_px
     try:
-        return resolve(lambda: ns["plan_upscale"](ROOT, PATH, int(W * mult), int(H * mult)))
+        return resolve(lambda: up["plan_upscale"](ROOT, PATH, int(W * mult), int(H * mult)))
     finally:
-        ns["upscale_settings"] = real_settings
-        ns["worker_upscale_limit_px"] = real_limit
+        up["upscale_settings"] = real_settings
+        up["worker_upscale_limit_px"] = real_limit
 
 
 AREA = W * H
@@ -149,7 +152,7 @@ def outcome(exc):
         raise exc
     urllib.request.urlopen = raise_it
     try:
-        resolve(lambda: ns["_run_upscale"](run_spec))
+        resolve(lambda: up["_run_upscale"](run_spec))
         return None
     except Exception as got:
         return got
@@ -164,10 +167,10 @@ def http_error(code, body):
 got = outcome(http_error(413, {"error": "3x of 2730x4096 would be 100.6 MP, over this worker's limit of 64 MP",
                                "max_output_px": 64000000, "output_px": 100600000}))
 check("413 with the limit: UpscaleLimitError carrying it, in words",
-      isinstance(got, ns["UpscaleLimitError"]) and got.max_output_px == 64000000 and "100.6 MP" in str(got), repr(got))
+      isinstance(got, up["UpscaleLimitError"]) and got.max_output_px == 64000000 and "100.6 MP" in str(got), repr(got))
 got = outcome(http_error(500, {"error": "CUDA out of memory"}))
 check("500: 'the vision worker refused it (HTTP 500): CUDA out of memory'",
-      isinstance(got, RuntimeError) and not isinstance(got, ns["UpscaleLimitError"])
+      isinstance(got, RuntimeError) and not isinstance(got, up["UpscaleLimitError"])
       and str(got) == "the vision worker refused it (HTTP 500): CUDA out of memory", repr(got))
 got = outcome(urllib.error.URLError(ConnectionRefusedError(111, "Connection refused")))
 check("unreachable: 'the vision worker could not be reached (...)'", str(got).startswith("the vision worker could not be reached"), repr(got))
@@ -176,30 +179,29 @@ check("timeout: 'did not answer within 10 minutes'", str(got) == "the vision wor
 os.remove(tmpimg.name)
 
 # ------------------------------------------------------- ready answer shape
-ns["get_authenticated_user"] = lambda: {"username": "alice", "role": "admin"}
-ns["root_visible_to"] = lambda user, root: True
+up["get_authenticated_user"] = lambda: {"username": "alice", "role": "admin"}
+up["root_visible_to"] = lambda user, root: True
 limited = {"needed": 3, "by": "worker", "limit_mp": 64.0}
-saved_plan = ns["plan_upscale"]
-ns["plan_upscale"] = lambda r, p, w, h, **kw: ({"key": "k" * 40, "factor": 2, "model": "general", "reason": "tag realistic",
+saved_plan = up["plan_upscale"]
+up["plan_upscale"] = lambda r, p, w, h, **kw: ({"key": "k" * 40, "factor": 2, "model": "general", "reason": "tag realistic",
                                           "limited": limited}, None)
-ns["_touch_upscale"] = lambda key: {"factor": 2, "model": "general", "reason": "tag realistic", "out": [5460, 8192],
+up["_touch_upscale"] = lambda key: {"factor": 2, "model": "general", "reason": "tag realistic", "out": [5460, 8192],
                                     "seconds": 6.1, "created": time.time(), "limited": limited}
 with ns["app"].test_request_context("/api/media/upscale", method="POST",
                                     json={"root": ROOT, "path": PATH, "need_w": 8190, "need_h": 12288}):
-    resp = resolve(lambda: ns["media_upscale"]())
+    resp = resolve(lambda: up["media_upscale"]())
 data = (resp[0] if isinstance(resp, tuple) else resp).get_json()
 check("ready answer says what limited it", data.get("status") == "ready" and data.get("limited") == limited, data)
-ns["plan_upscale"] = saved_plan
+up["plan_upscale"] = saved_plan
 
 bound_cache = tempfile.mkdtemp(prefix="bound_cache_")
 open(os.path.join(bound_cache, "x.webp"), "wb").write(b"RIFF....WEBP")
-ns["upscale_cache_dir"] = lambda: bound_cache
-ns["_touch_upscale"] = lambda key: {"root": ROOT, "path": PATH, "factor": 5, "scale": 4.78, "file": "x.webp",
+up["upscale_cache_dir"] = lambda: bound_cache
+up["_touch_upscale"] = lambda key: {"root": ROOT, "path": PATH, "factor": 5, "scale": 4.78, "file": "x.webp",
                                     "model": "general", "reason": "r", "out": [13062, 19598], "seconds": 90.0,
                                     "created": time.time(), "limited": None}
-load("media_upscaled_file")
 with ns["app"].test_request_context("/api/media/upscaled", query_string={"key": "a" * 40, "download": "1"}):
-    resp = resolve(lambda: ns["media_upscaled_file"]())
+    resp = resolve(lambda: up["media_upscaled_file"]())
     disposition = resp.headers.get("Content-Disposition", "")
     resp.close()
 check("a result at a limit downloads as ...upscaled-4.78x.webp", "2091141486901694803_1.upscaled-4.78x.webp" in disposition,

@@ -5,7 +5,7 @@
    saved, so the inputs' own min/max is only a convenience. Appearance is kept
    in this browser (localStorage, the theme) or on the account (/api/prefs).
 
-   Addresses: media.html#settings/live-upscaling. next-shell.js owns the hash and the
+   Addresses: media.html#settings/vision-worker. next-shell.js owns the hash and the
    history; it calls NextSettings.open(section). On a phone #settings is the list of
    sections and a section has a way back to it; on a wide screen both are side by side.
    Classic script, everything inside one function: media.js has globals of the same names. */
@@ -24,7 +24,6 @@ const SECTIONS = [
   { id: 'gpu', title: 'GPU', group: 'AI and GPU', about: 'On or off, and which GPU does what' },
   { id: 'vision-worker', title: 'Vision worker', group: 'AI and GPU', about: 'Address, state' },
   { id: 'image-processing', title: 'Image processing', group: 'AI and GPU', about: 'Indexer passes, review rules' },
-  { id: 'live-upscaling', title: 'Live upscaling', group: 'AI and GPU', about: 'Models, sizes, cache' },
   { id: 'character-blacklist', title: 'Character blacklist', group: 'AI and GPU', about: 'Characters kept out' },
   { id: 'modules', title: 'Modules', group: 'Server', about: 'Optional features' },
   { id: 'environment', title: 'Server start', group: 'Server', about: 'Addresses and folders set outside' },
@@ -696,45 +695,6 @@ async function renderImageProcessing(view) {
   }
 }
 
-async function renderLiveUpscaling(view) {
-  view.append(schemaForm('live_upscale'));
-  const box = card('Cache', h('p', { class: 'settings-help' }, 'Loading…'));
-  view.append(box);
-  try {
-    const st = await api('GET', '/api/media/upscale/stats');
-    // Model names as the library shows them; the keys when the names cannot be had.
-    const labels = await api('GET', '/api/media/upscale/config').then((c) => (c && c.model_labels) || {}, () => ({}));
-    const models = Object.entries(st.models || {}).map(([m, n]) => `${fmtNumber(n)} ${labels[m] || m}`).join(', ') || 'none yet';
-    const clear = h('button', { type: 'button', class: 'btn btn-danger', text: 'Clear cache', disabled: !st.entries });
-    clear.addEventListener('click', async () => {
-      if (!confirm(`Delete all ${fmtNumber(st.entries)} upscaled images? They are made again when looked at.`)) return;
-      try {
-        const out = await api('POST', '/api/media/upscale/clear');
-        toast(`Removed ${fmtNumber(out.removed)} files`);
-        route();
-      } catch (err) { toast(`Not cleared: ${err.message}`, 'error'); }
-    });
-    const onThinPool = /^\/data2\//.test(st.cache_dir || '');
-    fill(box, h('h3', {}, 'Cache'),
-      h('div', { class: 'settings-stats' },
-        stat('Upscaled images', fmtNumber(st.entries)),
-        stat('Disk used', fmtBytes(st.bytes)),
-        stat('By model', models),
-        stat('Average GPU time', st.avg_seconds ? `${st.avg_seconds} s` : '-'),
-        stat("Vision worker's limit", st.worker_max_output_mp ? `${st.worker_max_output_mp} MP` : 'unknown')),
-      h('p', { class: 'settings-help' }, 'Folder: ', h('code', {}, st.cache_dir || '?')),
-      onThinPool ? h('p', { class: 'settings-warning' },
-        'This is the fallback on /data2, a thin-provisioned pool. Create the folder on the media disk with ',
-        h('code', {}, 'sudo install -d -o <service user> -m 755 <folder shown above>'),
-        ' on the media VM and the cache moves there within ten minutes.') : null,
-      (st.jobs || []).length ? h('p', {}, 'In progress: ',
-        st.jobs.map((j) => `${j.path.split('/').pop()} (${j.status})`).join(', ')) : null,
-      clear);
-  } catch (err) {
-    box.append(h('p', { class: 'settings-error' }, err.message));
-  }
-}
-
 // ------------------------------------------------------ worker status --
 // What the indexer, the vision worker and the 3D conversion are doing, and why
 // the indexer waits. Everything comes from this server (/api/media/worker-status,
@@ -1352,8 +1312,9 @@ async function drawWatchMetadata(box) {
     row('Language of texts', lang),
     h('div', { class: 'settings-actions' }, save, fetchNow, again),
     status,
-    h('label', { class: 'settings-check' }, upBox, ' Upscale posters, backdrops and episode pictures that are under 4K (3840 px)'),
-    upLine);
+    // Upscaling is an optional module; without it there is nothing to switch (s.upscale is null).
+    ...(s.upscale ? [h('label', { class: 'settings-check' }, upBox, ' Upscale posters, backdrops and episode pictures that are under 4K (3840 px)'),
+      upLine] : []));
   drawStatus(s);
   if ((s.job && s.job.running) || (s.upscale && s.upscale.running)) setTimeout(poll, 3000);
 }
@@ -1815,7 +1776,6 @@ const RENDERERS = {
   shares: renderShares,
   downloads: renderDownloads,
   'image-processing': renderImageProcessing,
-  'live-upscaling': renderLiveUpscaling,
   'song-covers': renderSongCovers,
   'video-trim': renderVideoTrim,
   'character-blacklist': renderCharacterBlacklist,

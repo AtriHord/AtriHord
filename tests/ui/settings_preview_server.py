@@ -4,7 +4,8 @@
     python tests/ui/settings_preview_server.py [port]     # default 8793 -> http://127.0.0.1:8793/media.html#settings
 
 Serves web_files/. The settings, GPU and environment routes are the REAL ones, taken out of server.py and run
-on throw-away files; the 2D to 3D module (modules/stereo3d) is loaded beside them; the rest of the API answers with small made-up data. The vision worker is a fake that keeps the
+on throw-away files; the modules with settings (upscale, stereo3d) are loaded beside them, others by name in
+PREVIEW_MODULES="stereo3d" ("" = none). The rest of the API answers with small made-up data. The vision worker is a fake that keeps the
 GPU setting with the real vision/gpus.py. What it shows is chosen with /__worker?cards=1|2|0 and
 /__worker?state=ok|down|old. Needs flask, numpy, pillow, psutil."""
 import ast
@@ -218,9 +219,14 @@ class Exports(dict):
         return server_name(name)
 
 
-# The 2D to 3D module, for its section and its settings; its card is answered above (that route came first), and its
-# threads are never started.
-module_pages.temp_install(("stereo3d",), "settings_preview_modules_")
+# The modules, for their sections and their settings; their cards are answered above and here (those routes came first),
+# and their threads are never started.
+WITH = tuple(os.environ.get("PREVIEW_MODULES", "upscale stereo3d").split())
+for url in ("/api/media/upscale/stats", "/api/media/upscale/config"):
+    app.add_url_rule(url, url, lambda url=url: jsonify(CANNED[url]) if "upscale" in WITH else (jsonify({}), 404))
+if "upscale" not in WITH:
+    CANNED["/api/watch/meta/settings"]["upscale"] = None
+module_pages.temp_install(WITH, "settings_preview_modules_")
 module_host = module_pages.imports()[0]
 MODULES = module_host.Host(app, TMP, cache_s=0, settings=module_host.Settings(
     ns["SETTINGS_SCHEMA"], ns["DEFAULT_CONFIG"], ns["CONFIG"], ns["SETTINGS_READERS"], ns["SETTINGS_CHECKS"]))
@@ -235,8 +241,8 @@ def anything(path):
         return jsonify(CANNED["/" + path])
     if path.startswith("api/"):
         return jsonify({}), (200 if request.method == "GET" else 501)
-    if path.startswith("js/modules/stereo3d/"):
-        full = module_pages.file("stereo3d", path[len("js/modules/stereo3d/"):])
+    if path.startswith("js/modules/") and path.count("/") > 2:
+        full = module_pages.file(*path[len("js/modules/"):].split("/", 1))
         return send_file(full, mimetype=module_pages.content_type(full)) if full else ("", 404)
     if path == "media.html":
         with open(os.path.join(WEB, path), encoding="utf-8") as fh:

@@ -20,6 +20,8 @@ SERVER = sys.argv[1]
 STAGE = os.path.dirname(os.path.abspath(SERVER))
 sys.path.insert(0, BASE)
 sys.path.insert(0, STAGE)
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 tmp = tempfile.mkdtemp(prefix="modeloverride_check_")
 store = os.path.join(tmp, "ai")
 os.makedirs(store)
@@ -80,19 +82,20 @@ ns["USAGE_FILE"] = os.path.join(tmp, "pipeline_usage.json")
 ns["DOWNLOAD_VOLUME_FILE"] = os.path.join(tmp, "download_volume.json")
 ns["get_authenticated_user"] = lambda: {"username": "alice", "role": "admin"}
 for name in ("BASE_DIR", "CONFIG", "DEFAULT_CONFIG", "app", "_read_roots_unlocked", "_read_users_unlocked",
-             "_read_usage_unlocked", "UPSCALE_PHOTO_MODELS", "UPSCALE_MODEL_LABELS", "photo_upscale_model",
-             "choose_upscale_model", "upscale_settings", "plan_upscale", "media_upscale_model",
-             "media_upscale_config", "upscale_model_override", "set_upscale_model_override",
-             "UPSCALE_MODEL_KINDS", "UPSCALE_MODEL_STORE_MAX"):
+             "_read_usage_unlocked"):
     load(name)
+# Live upscaling is an optional module (modules/upscale), loaded the way the server does: `up` is its namespace, `ns` the
+# server's. No worker answers what it has here, so nothing is refused for that (upscale_module_check.py has those).
+up = module_part.load_beside(SERVER, "upscale", ns, load, tmp,
+                             worker_call=lambda path, timeout=3: {"state": "unavailable", "error": ""}).names
 app = ns["app"]
 PHOTO = ns["DEFAULT_CONFIG"]["live_upscale"]["photo_model"]
 # The store must be the temp one BEFORE anything reads it, or the check would
 # write the real library's overrides.
-ns["UPSCALE_MODEL_STORE"] = os.path.join(tmp, "upscale_models.json")
+up["UPSCALE_MODEL_STORE"] = os.path.join(tmp, "upscale_models.json")
 check("the store is the temp one, not the live file",
-      ns["UPSCALE_MODEL_STORE"].startswith(tmp) and not os.path.exists(os.path.join(BASE, "upscale_models.json"))
-      or ns["UPSCALE_MODEL_STORE"].startswith(tmp))
+      up["UPSCALE_MODEL_STORE"].startswith(tmp) and not os.path.exists(os.path.join(BASE, "upscale_models.json"))
+      or up["UPSCALE_MODEL_STORE"].startswith(tmp))
 
 # ---------------------------------------------------------------- the store
 R = "downloads"
@@ -100,42 +103,42 @@ P = "twitter/@_m_3030/2092241371868635209_1.jpg"
 
 
 def override(root=R, path=P):
-    return resolve(lambda: ns["upscale_model_override"](root, path))
+    return resolve(lambda: up["upscale_model_override"](root, path))
 
 
 def set_override(kind, root=R, path=P, by="alice"):
-    return resolve(lambda: ns["set_upscale_model_override"](root, path, kind, by))
+    return resolve(lambda: up["set_upscale_model_override"](root, path, kind, by))
 
 
 check("nothing set to begin with", override() is None)
 got = set_override("photo")
 check("set to photo", (got or {}).get("kind") == "photo" and got.get("by") == "alice", got)
 check("... and read back", (override() or {}).get("kind") == "photo")
-check("... and written to disk", json.load(open(ns["UPSCALE_MODEL_STORE"], encoding="utf-8"))
+check("... and written to disk", json.load(open(up["UPSCALE_MODEL_STORE"], encoding="utf-8"))
       .get(R, {}).get(P, {}).get("kind") == "photo")
 set_override("anime")
 check("changed to anime", (override() or {}).get("kind") == "anime")
 # Forget what is in memory: a restart must read the same answer back.
-ns["_model_overrides"]["loaded"] = False
-ns["_model_overrides"]["entries"] = {}
+up["_model_overrides"]["loaded"] = False
+up["_model_overrides"]["entries"] = {}
 check("survives a restart", (override() or {}).get("kind") == "anime")
 check("another file is unaffected", override(path="twitter/@_m_3030/other.jpg") is None)
 check("another root is unaffected", override(root="other") is None)
 set_override(None)
 check("cleared", override() is None)
 check("... and the empty root is gone from the file",
-      R not in json.load(open(ns["UPSCALE_MODEL_STORE"], encoding="utf-8")))
+      R not in json.load(open(up["UPSCALE_MODEL_STORE"], encoding="utf-8")))
 check("clearing what was never set is quiet", set_override(None) is None)
 
 # The bound drops the OLDEST, so what was set today survives a runaway.
-ns["_model_overrides"]["entries"] = {R: {f"f{i}.jpg": {"kind": "photo", "by": "alice", "at": float(i)}
-                                        for i in range(ns["UPSCALE_MODEL_STORE_MAX"] + 5)}}
-resolve(lambda: ns["_save_model_store"]())
-kept = ns["_model_overrides"]["entries"][R]
-check("the store is bounded", len(kept) == ns["UPSCALE_MODEL_STORE_MAX"], len(kept))
+up["_model_overrides"]["entries"] = {R: {f"f{i}.jpg": {"kind": "photo", "by": "alice", "at": float(i)}
+                                        for i in range(up["UPSCALE_MODEL_STORE_MAX"] + 5)}}
+resolve(lambda: up["_save_model_store"]())
+kept = up["_model_overrides"]["entries"][R]
+check("the store is bounded", len(kept) == up["UPSCALE_MODEL_STORE_MAX"], len(kept))
 check("... dropping the oldest first", "f0.jpg" not in kept and "f4.jpg" not in kept and "f5.jpg" in kept)
-ns["_model_overrides"]["entries"] = {}
-resolve(lambda: ns["_save_model_store"]())
+up["_model_overrides"]["entries"] = {}
+resolve(lambda: up["_save_model_store"]())
 
 # ---------------------------------------------------------------- the rules
 # A synthetic index row for the reported file: exactly what prod holds for it -
@@ -155,21 +158,21 @@ except Exception:
 conn.commit()
 
 check("the rules alone send the reported file to the anime model",
-      resolve(lambda: ns["choose_upscale_model"](R, P)) == ("anime", "caption describes artwork"),
-      resolve(lambda: ns["choose_upscale_model"](R, P)))
+      resolve(lambda: up["choose_upscale_model"](R, P)) == ("anime", "caption describes artwork"),
+      resolve(lambda: up["choose_upscale_model"](R, P)))
 
-real_settings = ns["upscale_settings"]
+real_settings = up["upscale_settings"]
 
 
 def plan(**settings):
     cfg = dict(resolve(lambda: real_settings()))
     cfg.update(enabled=True, **settings)
-    ns["upscale_settings"] = lambda: cfg
+    up["upscale_settings"] = lambda: cfg
     try:
         # A need far above the file's own size, so it is always planned.
-        return resolve(lambda: ns["plan_upscale"](R, P, 20000, 20000))
+        return resolve(lambda: up["plan_upscale"](R, P, 20000, 20000))
     finally:
-        ns["upscale_settings"] = real_settings
+        up["upscale_settings"] = real_settings
 
 
 spec, status = plan()
@@ -207,7 +210,7 @@ check("cleared: back to the rules", spec and spec["model"] == "anime"
 # ---------------------------------------------------------------- the route
 def call(fn, path, method="GET", body=None):
     with app.test_request_context(path, method=method, json=body):
-        rv = resolve(lambda: ns[fn]())
+        rv = resolve(lambda: up[fn]())
     if isinstance(rv, tuple):
         resp, status = rv[0], rv[1]
     else:
@@ -219,7 +222,7 @@ ROUTE = "/api/media/upscale/model"
 status, data = call("media_upscale_model", ROUTE, "POST", {"root": R, "path": P, "model": "photo"})
 check("POST sets it", status == 200 and data.get("override") == "photo" and data.get("model") == PHOTO,
       (status, data))
-check("... and names the model for the panel", data.get("label") == ns["UPSCALE_MODEL_LABELS"][PHOTO], data)
+check("... and names the model for the panel", data.get("label") == up["UPSCALE_MODEL_LABELS"][PHOTO], data)
 check("... and the next plan uses it", plan()[0]["model"] == PHOTO)
 status, data = call("media_upscale_model", ROUTE, "POST", {"root": R, "path": P, "model": None})
 check("POST null clears it", status == 200 and data.get("override") is None and data.get("model") is None,
@@ -232,17 +235,17 @@ for bad in ("general", "nmkd-siax", "", 1, True):
 status, data = call("media_upscale_model", ROUTE, "POST", {"root": R, "path": "", "model": "photo"})
 check("an empty path is refused", status == 403, (status, data))
 
-real_visible = ns.get("root_visible_to")
-ns["root_visible_to"] = lambda user, root: False
+real_visible = up["root_visible_to"]
+up["root_visible_to"] = lambda user, root: False
 status, data = call("media_upscale_model", ROUTE, "POST", {"root": R, "path": P, "model": "photo"})
 check("a root the caller may not see is refused", status == 403, (status, data))
-ns["root_visible_to"] = real_visible
+up["root_visible_to"] = real_visible
 check("... and nothing was written", override() is None)
 
-ns["get_authenticated_user"] = lambda: None
+up["get_authenticated_user"] = lambda: None
 status, data = call("media_upscale_model", ROUTE, "POST", {"root": R, "path": P, "model": "photo"})
 check("a signed-out caller is refused", status == 401, (status, data))
-ns["get_authenticated_user"] = lambda: {"username": "alice", "role": "admin"}
+up["get_authenticated_user"] = lambda: {"username": "alice", "role": "admin"}
 
 status, data = call("media_upscale_config", "/api/media/upscale/config")
 check("the config tells the page which model \"photograph\" means",

@@ -531,7 +531,7 @@
   }
 
   // The cover as large as it fits, asked for at the screen's size and then
-  // upscaled for it by js/upscale.js - AtriHord's own file, pointed at this
+  // upscaled for it by modules/upscale - AtriHord's own file, pointed at this
   // link's routes below. No title under it: the bar says what is playing.
   function showStage(s) {
     if (!s) return;
@@ -772,7 +772,7 @@
     bindFullscreen();
   }
 
-  // js/upscale.js reads these from whatever page it runs on (music.js
+  // modules/upscale/upscale.js reads these from whatever page it runs on (music.js
   // bindStage does the same). The link's own routes, quiet while upscaling is
   // off for shares - a visitor has no Settings to turn it on in - and no model
   // choice: this is somebody else's library.

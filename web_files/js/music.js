@@ -1846,7 +1846,7 @@
   // The picture is fetched, decoded and re-encoded as PNG in a WORKER. An upscaled cover is tens of
   // megapixels; decoding and encoding that on the page's own thread is a task of a hundred milliseconds
   // or more, and the music hitches while it runs (user, 2026-11-06: "clicking copy upscaled cover can cause a
-  // hitch"; the same cost caused the hitch when the upscaled cover is swapped in, see js/upscale.js).
+  // hitch"; the same cost caused the hitch when the upscaled cover is swapped in, see modules/upscale/upscale.js).
   const COVER_WORKER = `self.onmessage = async (e) => {
     try {
       const res = await fetch(e.data.url, { credentials: 'same-origin' });
@@ -1912,12 +1912,13 @@
     if (s && s.cover) {
       items.push('-',
         // above the ladder (96/300/600) the server answers with the picture inside the file
-        { text: 'Copy original cover', run: () => copyCover(coverUrl(s, 100000), 'original') },
-        { text: 'Copy upscaled cover', run: () => {
-          const up = typeof previewUpscale !== 'undefined' ? previewUpscale : null;
-          if (!up || !up.url || up.key !== s.ref) { toast('This cover has no upscaled copy yet'); return; }
-          copyCover(up.url, 'upscaled');
-        } });
+        { text: 'Copy original cover', run: () => copyCover(coverUrl(s, 100000), 'original') });
+      // The module upscale; without it there is no such copy.
+      if (typeof previewUpscale !== 'undefined') items.push({ text: 'Copy upscaled cover', run: () => {
+        const up = previewUpscale;
+        if (!up || !up.url || up.key !== s.ref) { toast('This cover has no upscaled copy yet'); return; }
+        copyCover(up.url, 'upscaled');
+      } });
     }
     openMenu(e.currentTarget, items, { x: e.clientX, y: e.clientY });
   }
@@ -3635,7 +3636,7 @@
   }
 
   // What is playing, in the screen. The cover is asked for at 600 px and then
-  // upscaled on the GPU to fill this screen: js/upscale.js does the asking,
+  // upscaled on the GPU to fill this screen: modules/upscale does the asking,
   // the polling and the swap - AtriHord's own file, the one its library and
   // share pages use - and bindStage() gives it the few things it reads from
   // the page it is on. `currentPreviewKey` is its "what is on screen now": an
@@ -3957,7 +3958,7 @@
   }
 
   function bindStage() {
-    // js/upscale.js reads these from whatever page it runs on.
+    // modules/upscale/upscale.js reads these from whatever page it runs on.
     window.currentPreviewKey = null;
     // Nothing to pin: this cover's box is sized by CSS, so a file with more
     // pixels in it cannot change the layout. AtriHord has to pin it because
