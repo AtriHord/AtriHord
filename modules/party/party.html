@@ -6,13 +6,14 @@
   <meta name="theme-color" content="#131312">
   <meta name="robots" content="noindex, nofollow">
   <title>Watch together</title>
-  <!-- Everything a signed-out visitor loads is below /api/public/ (PUBLIC_SHARE_ASSETS in server.py). -->
+  <!-- Everything a signed-out visitor loads is below /api/public/ (PUBLIC_SHARE_ASSETS in server.py; the module's
+       own files through "public" in its module.json). -->
   <link rel="stylesheet" href="/api/public/assets/css/atrihord.css">
-  <link rel="stylesheet" href="/api/public/assets/css/party_view.css">
+  <link rel="stylesheet" href="/api/public/assets/js/modules/party/party_view.css">
 </head>
 <body class="ah pv">
   <!-- /party/<token> for someone who is not signed in: sees and hears the room, controls nothing.
-       js/party_view.js. A signed-in browser never gets this page; it is sent to the unit's own. -->
+       party_view.js. A signed-in browser never gets this page; it is sent to the unit's own. -->
   <header class="pv-top">
     <h1>Watch together</h1>
     <span class="ah-badge" id="pvStatus" role="status">Connecting…</span>
@@ -61,8 +62,8 @@
   </main>
 
   <script src="/api/public/assets/js/tracks-core.js"></script>
-  <script src="/api/public/assets/js/party.js"></script>
-  <script src="/api/public/assets/js/party_view.js"></script>
+  <script src="/api/public/assets/js/modules/party/party.js"></script>
+  <script src="/api/public/assets/js/modules/party/party_view.js"></script>
   <script src="/api/public/assets/js/atrihord-user.js" defer></script>
 </body>
 </html>

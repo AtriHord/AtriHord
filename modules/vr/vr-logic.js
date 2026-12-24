@@ -1,4 +1,4 @@
-/* Pure logic of the WebXR viewer (js/vr-viewer.js): no DOM, no three.js, no
+/* Pure logic of the WebXR viewer (vr-viewer.js): no DOM, no three.js, no
  * WebXR objects - so the controller mapping, the clamps and the recenter math
  * can be unit-tested in a plain browser page (tests/ui/stereo3d_harness.js).
  *

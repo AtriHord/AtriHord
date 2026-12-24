@@ -4,7 +4,7 @@
   const message = document.getElementById('shareVrStatus');
   const token = location.pathname.split('/').filter(Boolean).pop();
   const base = `/api/public/share/${encodeURIComponent(token)}`;
-  const moduleUrl = '/api/public/assets/js/vr/app.js';
+  const moduleUrl = '/api/public/assets/js/modules/vr/app.js';
   let item = null, status = { state: 'none' }, generation = 0;
   let prepared = false, statusKnown = false, starting = false, handle = null;
   const note = (text) => { message.textContent = text || ''; };
@@ -58,7 +58,7 @@
     paint();
     // Resolve the rendition before enabling the button so requestSession stays in the click gesture.
     Promise.all([
-      Stereo3d.loadVrApp(moduleUrl),
+      AtriVr.loadVrApp(moduleUrl),
       fetch(`${base}/3d/status?${new URLSearchParams({ root: file.root || '', path: file.path })}`)
         .then(r => r.ok ? r.json() : { state: 'none' }).then(playable).catch(() => ({ state: 'none' })),
     ]).then(([, st]) => {
@@ -81,7 +81,7 @@
       name: file.name, kind: file.type === 'image' ? 'picture' : 'video', url: file.url, rotate: file.rotate || 0, status } };
     starting = true; paint(); note('');
     // Same immersive-vr session and per-eye SBS renderer as the normal preview.
-    Stereo3d.startVr(context, { moduleUrl, bare: true, autoConvert: false,
+    AtriVr.startVr(context, { moduleUrl, bare: true, autoConvert: false,
       listUrl: `${base}/3d/list`, storage: null, onStatus: text => { if (seq === generation) note(text); } }).then(session => {
       if (seq !== generation || item !== file) { session.end(); return; }
       handle = session; starting = false; paint();

@@ -1,7 +1,7 @@
 /* Text and panels for the VR scene: a panel is a plane showing a 2D canvas, so labels come out of
  * the system's own fonts (Windows' Segoe UI, with its automatic fallback to Yu Gothic / Meiryo /
  * Malgun for Japanese and Korean names) with nothing to vendor. Redraw only on change. */
-import * as THREE from "../vendor/three.module.min.js";
+import * as THREE from "./vendor/three.module.min.js";
 
 export const FONT = "'Segoe UI', 'Yu Gothic UI', Meiryo, 'Malgun Gothic', system-ui, sans-serif";
 export const MONO = "Consolas, ui-monospace, 'Cascadia Mono', monospace";

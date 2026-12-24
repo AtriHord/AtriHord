@@ -10,7 +10,8 @@
   <!-- The redesign: scoped to body.next-ui, loaded after main.css, which stays untouched. -->
   <link rel="stylesheet" href="/css/leaflet.css?v=1">
   <link rel="stylesheet" href="/css/media-next.css?v=18">
-  <link rel="stylesheet" href="/css/party.css?v=1">
+  <!-- Optional modules add their styles here (server.py module_page_html; watch together's party.css). -->
+  <!--modules:head-->
   <link rel="stylesheet" href="/css/next-downloads.css?v=3">
   <link rel="stylesheet" href="/css/next-settings.css?v=1">
 </head>
@@ -768,12 +769,12 @@
   <script src="/js/stereo3d.js"></script>
   <!--FILTER_OPTIONS-->
   <script src="/js/discovery-grid.js"></script>
+  <!-- Scripts of optional modules that media.js looks for when it starts (the VR module's vr-launch.js). -->
+  <!--modules:before-->
   <script src="/js/media.js"></script>
-  <!-- Watch together: the shared client and room panel, then this page's adapter. -->
-  <script src="/js/party.js?v=1"></script>
-  <script src="/js/party-qr.js?v=1"></script>
-  <script src="/js/party-ui.js?v=1"></script>
-  <script src="/js/party-gallery.js?v=3"></script>
+  <!-- Scripts of optional modules that build on media.js. Watch together (modules/party): the shared client and
+       room panel, then this page's adapter. -->
+  <!--modules:after-->
   <script src="/js/next-select.js?v=5"></script>
   <script src="/js/image-search.js"></script>
   <script src="/js/next-trash.js?v=3"></script>

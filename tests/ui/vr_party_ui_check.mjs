@@ -1,6 +1,6 @@
 // Browser check of watch together in VR (desktop preview): a VR client and flat clients in one room, for Watch VR
-// (js/vr/watch-app.js, against watch_party_preview_server.py) and main VR (js/vr/app.js, against
-// party_media_preview_server.py); both servers run the real WATCH TOGETHER section of server.py.
+// (modules/vr/watch-app.js, against watch_party_preview_server.py) and main VR (modules/vr/app.js, against
+// party_media_preview_server.py); both servers run the real party and VR modules (modules/party, modules/vr).
 //   node tests/ui/vr_party_ui_check.mjs [--only watch|main] [--chrome PATH] [--python CMD] [--port N] [--shots DIR]
 // Needs node 22+, Chrome, ffmpeg, and Python with Flask. Nothing here touches a live server.
 import { spawn } from "node:child_process";
@@ -239,7 +239,7 @@ async function mainVr() {
   const flatPlaying = `(() => { const v = document.querySelector('${MEDIA}'); return !!v && !v.paused && v.readyState >= 3; })()`;
   const flatPaused = `(() => { const v = document.querySelector('${MEDIA}'); return !!v && v.paused && v.readyState >= 1; })()`;
   const SOURCE = `{ kind: 'folder', root: 'downloads', path: '', query: '', filters: '', sort: { key: '', dir: '' }, offset: 0 }`;
-  const startVr = `import('/js/vr/app.js').then((m) => m.startVr({ view: 'wall', source: ${SOURCE} }, { preview: true, autoConvert: false })).then((h) => { window.__vr = h; return true; })`;
+  const startVr = `import('/js/modules/vr/app.js').then((m) => m.startVr({ view: 'wall', source: ${SOURCE} }, { preview: true, autoConvert: false })).then((h) => { window.__vr = h; return true; })`;
   const snap = `window.__vr.snapshot()`;
   const vrVideo = `(() => { const s = window.__vr && window.__vr.screen; const v = s && s.video; return v ? { t: v.currentTime, paused: v.paused, ready: v.readyState } : null; })()`;
   const vrPlaying = `(() => { const v = ${vrVideo}; return !!v && !v.paused && v.ready >= 3 && window.__vr.viewerRoom && window.__vr.party.snapshot().paused === false; })()`;

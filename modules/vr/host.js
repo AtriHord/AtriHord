@@ -10,8 +10,8 @@
  * Proven set-up (owner's headset test, 2026-10-06): "local" reference space (origin = the head at
  * session start, y = 0 is eye level); the left eye's meshes are on layer 1, the right eye's on
  * layer 2, both eyes see layer 0. Session request is retried once after ~1.5 s on NotSupportedError. */
-import * as THREE from "../vendor/three.module.min.js";
-import { VR_UNAVAILABLE_HINT } from "../vr-logic.js";
+import * as THREE from "./vendor/three.module.min.js";
+import { VR_UNAVAILABLE_HINT } from "./vr-logic.js";
 import { FrameStats } from "./logic.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

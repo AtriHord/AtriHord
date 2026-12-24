@@ -2,7 +2,7 @@
  * baked vertex-colour lighting (createBuilder: rect/box/beam/curtain/quad -> one merged BufferGeometry with
  * cbase/cscreen/clamp colour channels), the baked material (uScreen/uLamp uniforms), twinkling star points.
  * See environments.js for the scene contract. */
-import * as THREE from "../vendor/three.module.min.js";
+import * as THREE from "./vendor/three.module.min.js";
 
 // ---------------------------------------------------------------- helpers
 

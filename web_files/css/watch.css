@@ -466,7 +466,7 @@ body.wa-playing { overflow: hidden; }
 /* Which rows show under the hero is settled in watch.js (fitHomeHero): it nudges this height so
    the window's edge never leaves a sliver of a row's pictures (at least 60% of them, or none). */
 
-/* The VR button (js/vr/watch-entry.js): shown only where the browser can start a headset session. */
+/* The VR button (the VR module's watch-entry.js): shown only where the browser can start a headset session. */
 .wa-vr-btn { background: none; border: 1px solid currentColor; border-radius: 8px; padding: 3px 10px; font: inherit; font-size: var(--text-sm); font-weight: 600; letter-spacing: 0.04em; cursor: pointer; }
 .wa-vr-btn[hidden] { display: none !important; }
 @media (max-width: 760px) { .wa-top-link.wa-vr-btn:not([hidden]) { display: inline-block; } }

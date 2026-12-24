@@ -1167,7 +1167,7 @@ function setVrAvailable(vrBtn, ok) {
   // Same look as :disabled (main.css), without the attribute.
   vrBtn.style.opacity = ok ? '' : '0.45';
   vrBtn.style.cursor = ok ? '' : 'default';
-  vrBtn.title = vrSession ? 'Exit VR' : ok ? (vrBtn.dataset.help || Stereo3d.VR_HELP) : Stereo3d.VR_HINT;
+  vrBtn.title = vrSession ? 'Exit VR' : ok ? (vrBtn.dataset.help || AtriVr.VR_HELP) : AtriVr.VR_HINT;
 }
 
 // Both VR buttons are toggles: while a session started from this page runs (vrSession = its handle)
@@ -1193,8 +1193,8 @@ function paintVrActive() {
       b.style.opacity = '';
       b.style.cursor = '';
       b.title = 'Exit VR';
-    } else if (typeof Stereo3d !== 'undefined') {
-      b.title = b.getAttribute('aria-disabled') === 'true' ? Stereo3d.VR_HINT : (b.dataset.help || Stereo3d.VR_HELP);
+    } else if (typeof AtriVr !== 'undefined') {
+      b.title = b.getAttribute('aria-disabled') === 'true' ? AtriVr.VR_HINT : (b.dataset.help || AtriVr.VR_HELP);
     }
   }
 }
@@ -1204,7 +1204,7 @@ function paintVrActive() {
 function paintVrButton(f) {
   const vrBtn = document.getElementById('mediaVrBtn');
   if (!vrBtn) return;
-  const ok = !!(f && typeof Stereo3d !== 'undefined' && navigator.xr && Stereo3d.canConvert(f));
+  const ok = !!(f && typeof AtriVr !== 'undefined' && navigator.xr && AtriVr.canShow(f));
   vrBtn._vrStatus = null;        // the item's 3D status once known; a done one is shown in 3D
   vrBtn._vrKnown = false;        // false until the status answer arrived
   vrBtn._vrFor = ok ? f : null;
@@ -1212,11 +1212,11 @@ function paintVrButton(f) {
   if (!ok) return;
   setVrAvailable(vrBtn, false);
   paintVrActive();
-  Stereo3d.vrSupported().then((sup) => {
+  AtriVr.vrSupported().then((sup) => {
     if (vrBtn._vrFor !== f) return;          // the preview moved on meanwhile
     setVrAvailable(vrBtn, sup);
     // Fetch the VR app now, not at the click; if it cannot be loaded, offer no VR at all.
-    if (sup) Stereo3d.loadVrApp().catch(() => { if (vrBtn._vrFor === f) { vrBtn.hidden = true; vrBtn._vrFor = null; } });
+    if (sup) AtriVr.loadVrApp().catch(() => { if (vrBtn._vrFor === f) { vrBtn.hidden = true; vrBtn._vrFor = null; } });
   });
 }
 
@@ -1224,21 +1224,21 @@ function paintVrButton(f) {
 function paintVrTopButton() {
   const b = document.getElementById('mediaVrTopBtn');
   if (!b) return;
-  if (typeof Stereo3d === 'undefined' || !navigator.xr) { b.hidden = true; return; }
+  if (typeof AtriVr === 'undefined' || !navigator.xr) { b.hidden = true; return; }
   b.hidden = false;
   setVrAvailable(b, false);
   paintVrActive();
-  Stereo3d.vrSupported().then((sup) => {
+  AtriVr.vrSupported().then((sup) => {
     setVrAvailable(b, sup);
-    if (sup) Stereo3d.loadVrApp().catch(() => { b.hidden = true; });
+    if (sup) AtriVr.loadVrApp().catch(() => { b.hidden = true; });
   });
 }
 
 // Live availability: devicechange, window focus and the tab becoming visible re-ask the browser.
 let vrWatchStop = null;
 function startVrWatch() {
-  if (vrWatchStop || typeof Stereo3d === 'undefined') return;
-  vrWatchStop = Stereo3d.watchVr((ok) => {
+  if (vrWatchStop || typeof AtriVr === 'undefined') return;
+  vrWatchStop = AtriVr.watchVr((ok) => {
     for (const id of ['mediaVrBtn', 'mediaVrTopBtn']) {
       const b = document.getElementById(id);
       if (b && !b.hidden && (id === 'mediaVrTopBtn' || b._vrFor)) setVrAvailable(b, ok);
@@ -1246,7 +1246,7 @@ function startVrWatch() {
   });
 }
 
-// What the flat page shows as its list right now, as the VR app's source (js/vr/logic.js normalizeContext).
+// What the flat page shows as its list right now, as the VR app's source (the VR module's logic.js normalizeContext).
 function vrSourceNow() {
   const sort = { key: mediaSortKey, dir: mediaSortDir };
   const filters = filterQuery();
@@ -1297,7 +1297,7 @@ async function startVrFromClick(btn, context) {
     if (flat && wasPlaying && flat.isConnected) flat.play().catch(() => {});
   };
   try {
-    const handle = await Stereo3d.startVr(context, { onStatus: (t) => { if (t) showMediaToast(t); } });
+    const handle = await AtriVr.startVr(context, { onStatus: (t) => { if (t) showMediaToast(t); } });
     vrStarting = false;
     vrSession = handle;
     paintVrActive();
@@ -5528,19 +5528,19 @@ document.getElementById('mediaFavoriteBtn').addEventListener('click', (e) => {
   if (f) toggleFavorite(f);
 });
 
-// View in VR (js/vr/app.js): the VR app starts where the page is - the open item, else the main view.
+// View in VR (the VR module's app.js): the VR app starts where the page is - the open item, else the main view.
 for (const id of ['mediaVrBtn', 'mediaVrTopBtn']) {
   document.getElementById(id).addEventListener('mouseenter', (e) => {
     const btn = e.currentTarget;
     if (btn.getAttribute('aria-disabled') !== 'true' || btn.hidden) return;
-    Stereo3d.vrSupported(true).then((ok) => { if (ok && !btn.hidden) setVrAvailable(btn, true); });
+    AtriVr.vrSupported(true).then((ok) => { if (ok && !btn.hidden) setVrAvailable(btn, true); });
   });
 }
 
 // Click on a VR button that looks unavailable: ask again now; true when VR has become available.
 async function vrRecheck(btn) {
   btn.disabled = true;
-  const ok = await Stereo3d.vrSupported(true);
+  const ok = await AtriVr.vrSupported(true);
   btn.disabled = false;
   return ok;
 }
@@ -5559,7 +5559,7 @@ document.getElementById('mediaVrBtn').addEventListener('click', async (e) => {
     const ok = await vrRecheck(btn);
     if (btn._vrFor !== f) return;
     setVrAvailable(btn, ok);
-    if (!ok) { showMediaToast(Stereo3d.VR_HINT); return; }
+    if (!ok) { showMediaToast(AtriVr.VR_HINT); return; }
   }
   let st = btn._vrStatus;
   if (!btn._vrKnown) {
@@ -5579,7 +5579,7 @@ document.getElementById('mediaVrTopBtn').addEventListener('click', async (e) => 
   if (btn.getAttribute('aria-disabled') === 'true') {
     const ok = await vrRecheck(btn);
     setVrAvailable(btn, ok);
-    if (!ok) { showMediaToast(Stereo3d.VR_HINT); return; }
+    if (!ok) { showMediaToast(AtriVr.VR_HINT); return; }
   }
   startVrFromClick(btn, buildVrContext(null, null));
 });

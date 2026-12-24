@@ -1,0 +1,60 @@
+{
+  "id": "party",
+  "name": "Watch together",
+  "version": "1.0.0",
+  "description": "Rooms joined by an invite link: watch, listen and look through the library together, in step. Adds the room panel to the watch, music and media pages and a view-only page for guests without an account.",
+  "install_default": true,
+  "files": [
+    "module.json",
+    "module.js",
+    "party.js",
+    "party-qr.js",
+    "party-ui.js",
+    "party-gallery.js",
+    "party_view.js",
+    "party.css",
+    "party_view.css",
+    "party.html",
+    "party_gone.html",
+    "server/__init__.py",
+    "server/rooms.py"
+  ],
+  "pages": {
+    "media.html": {
+      "head": [
+        "party.css"
+      ],
+      "after": [
+        "party.js",
+        "party-qr.js",
+        "party-ui.js",
+        "party-gallery.js"
+      ]
+    },
+    "music.html": {
+      "head": [
+        "party.css"
+      ],
+      "before": [
+        "party.js",
+        "party-qr.js",
+        "party-ui.js"
+      ]
+    },
+    "watch.html": {
+      "head": [
+        "party.css"
+      ],
+      "before": [
+        "party.js",
+        "party-qr.js",
+        "party-ui.js"
+      ]
+    }
+  },
+  "public": [
+    "party.js",
+    "party_view.js",
+    "party_view.css"
+  ]
+}

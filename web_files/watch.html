@@ -9,7 +9,8 @@
        2D player's own styles (player.js). -->
   <link rel="stylesheet" href="/css/atrihord.css">
   <link rel="stylesheet" href="/css/main.css">
-  <link rel="stylesheet" href="/css/party.css?v=1">
+  <!-- Optional modules add their styles here (server.py module_page_html; watch together's party.css). -->
+  <!--modules:head-->
   <link rel="stylesheet" href="/css/watch.css?v=20261204party">
 </head>
 <body class="ah watch-app">
@@ -73,13 +74,13 @@
   <script src="/js/interp.js?v=20261129x"></script>
   <script src="/js/tracks-core.js?v=1"></script>
   <script src="/js/tracks.js?v=1"></script>
-  <!-- Watch together: the client core, the invite link's QR code and the shared room panel. -->
-  <script src="/js/party.js?v=1"></script>
-  <script src="/js/party-qr.js?v=1"></script>
-  <script src="/js/party-ui.js?v=1"></script>
+  <!-- Scripts of optional modules that watch.js looks for when it starts. Watch together (modules/party): the
+       client core, the invite link's QR code and the shared room panel. -->
+  <!--modules:before-->
   <script src="/js/watch.js?v=20261204party"></script>
-  <!-- The watch VR viewer (js/vr/watch-app.js): only the watch library, its own layout and film controls. -->
-  <script type="module" src="/js/vr/watch-entry.js?v=20261205party"></script>
+  <!-- The watch VR viewer (watch-entry.js of the VR module): only the watch library, its own layout and film
+       controls. It comes in here when the module is installed. -->
+  <!--modules:after-->
   <script src="/js/atrihord-user.js" defer></script>
 </body>
 </html>

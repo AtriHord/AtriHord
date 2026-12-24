@@ -349,7 +349,9 @@ def load(name):
 
 check("the server imports music_library from its own directory", ns.get("music_library") is ml)
 for name in ("app", "DEFAULT_ROOT_ID", "MUSIC_COVER_SIZES", "MUSIC_REF_RE", "USER_PLAYLIST_ID_RE", "_music_lock",
-             "_music", "_music_stores", "GUEST_ALLOWED_FILES", "task_lock", "active_tasks", "MUSIC_REBUILD_MIN_S"):
+             "_music", "_music_stores", "GUEST_ALLOWED_FILES", "task_lock", "active_tasks", "MUSIC_REBUILD_MIN_S",
+             # what pages get of the optional modules: with no MODULES in this namespace they change nothing
+             "module_page_html", "module_page_response", "module_root_page", "module_asset_ok", "module_public_page_html"):
     load(name)
 ns["BASE_DIR"] = tmp
 ns["DOWNLOADS_DIR"] = down

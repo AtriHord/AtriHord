@@ -1,5 +1,5 @@
 /* Watch together: the room panel every unit shares (watch, music, gallery). Needs party.js and
- * party-qr.js loaded first, and css/party.css. Sets globalThis.AtriPartyUI.
+ * party-qr.js loaded first, and party.css. Sets globalThis.AtriPartyUI.
  *
  *   const ui = AtriPartyUI.create({
  *     unit: "watch",              // "watch" | "music" | "gallery"

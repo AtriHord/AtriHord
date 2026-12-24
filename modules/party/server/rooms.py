@@ -1,7 +1,7 @@
 """Watch together: the rooms themselves - no Flask, no media library.
 
-server.py's WATCH TOGETHER section turns requests into calls on one Rooms object; web_files/js/party.js
-is the client. Plan: WATCH_TOGETHER_PLAN.md. Check: tests/server_checks/party_check.py.
+The module's server part (__init__.py next to this file) turns requests into calls on one Rooms object;
+party.js of the module is the client. Plan: WATCH_TOGETHER_PLAN.md. Check: tests/server_checks/party_check.py.
 
 A room belongs to one unit ("watch", "music", "gallery") and is reached only through its invite token.
 It holds what is on (`now`), a queue, a clock {playing, pos, at, rate} in server time and three

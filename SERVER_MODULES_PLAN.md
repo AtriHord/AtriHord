@@ -1,0 +1,200 @@
+# Server-side modules: design (owner's decisions 2026-12-24; phase S1, the foundation, is built)
+
+Owner, 2026-12-24: the next optional modules are **3D upconversion, upscaling, interpolation, auto-removal of bulk
+downloaded media, Party and VR**, and modules may carry server code. This replaces "a module never runs code on the
+server" in MODULE_SYSTEM_PLAN.md. Everything else there (signed index, `module_manager.py`, install.sh, Settings →
+Modules) stays and is extended.
+
+## Where the six features live today
+
+Measured on `main` at 3d78d22 (`server.py`: 19,121 lines, 217 routes).
+
+| Feature | Server code | Routes | Mentions in the rest of server.py | Browser files |
+|---|---|---|---|---|
+| Party | `party.py` (675) + section at the end of server.py (~370 lines, from 18700) | 13 | 4 | `party.js`, `party-qr.js`, `party-ui.js`, `party-gallery.js`, `party_view.js`, `vr/party-vr.js`; `party.html`, `party_gone.html` |
+| 3D upconversion | `stereo3d.py` (1,621) + section 12675-13096 | 9 + 3 on shares | 49 | `stereo3d.js` |
+| Interpolation | `interp_redo.py` (254) + section 12066-12675 | 5 + 2 on shares | 60 | `interp.js` (973) |
+| Upscaling | section 10623-12066, no file of its own | 6 + 3 on shares + 1 on watch | 129 | `upscale.js` (563) |
+| Auto-removal | `media_review.py` (834) + section 7692-8480 | 4 (+ `review/auto`) | 99 | inside `media.js` |
+| VR | `vr_share.py` (593), almost nothing in server.py | 0 | 28 | `js/vr/` (30 files, ~900 KB incl. 6 `.webp`), `vendor/three.module.min.js` (690 KB), `vr-logic.js`, `vr-viewer.js`, `share-vr.js`; `vr.html` |
+
+So Party is nearly a module already; upscaling is the most entangled (shares, the watch site, the GPU setting, the
+restart drain and the settings schema all reach into it). The harnesses in `tests/server_checks/` cut these sections
+out of a staged `server.py` by marker or AST, so every move also moves its harness.
+
+## What a server module is
+
+`modules/<id>/` gains an optional `server/` folder next to the browser files:
+
+    modules/party/
+      module.json        id, name, version, description, files; optional "requires": ["<other module id>"],
+                         "pages", "esm", "root_pages" and "public" (below), "install_default" (pre-ticked by
+                         install.sh)
+      module.js, *.js, *.css, *.html, *.webp, *.txt    browser part (.txt: the licence of a vendored library)
+      server/__init__.py def register(core): ...
+      server/rooms.py    (today's party.py)
+
+Files under `server/` must be `.py` and `server/__init__.py` must be among them. `module_manager.py` installs the two
+halves apart: browser files to `web_files/js/modules/<id>/` as before, the `server/` folder (with a copy of
+`module.json`) to `server_modules/<id>/`, which is git-ignored and outside `web_files`, so it is never served.
+
+**A module with server code is never put in place while the server runs.** Its install, update or removal is
+checked and stored in `server_modules/.pending/<id>/` and waits; the starting server puts it in place, both halves
+together, before it imports anything (`module_manager.apply_pending()`, called by `Host.load_all()`). So the Python a
+running server imported is not replaced or taken away under it, and no page gets browser files of another version
+than the server part that answers them. If one half cannot be put in place the other goes back: a module is on one
+version or the other, never between. Only a removal's browser half goes at once (the feature disappears from the
+pages; its routes answer until the restart). A browser-only module is in place at once, as before.
+
+`module_host.py` loads them: at the end of `server.py`, `MODULES = module_host.Host(...)` imports every installed
+server part and calls its `register(core)`. `core` is the only door. Nothing in a module imports `server`; nothing in
+`server.py` imports a module. That is a rule for how modules are written, not a sandbox: a module is Python in the
+server's process and is trusted like `server.py` itself, which is what the signature on the index is for.
+
+| core.… | For |
+|---|---|
+| `blueprint()` → Flask blueprint, attached after `register` returned and after it registered cleanly on a scratch app; the same name gives the same blueprint; rooted in the module's `server/` folder | the module's routes |
+| `need("require_admin")` | a name `server.py` exports to modules: the `exports` dict where `MODULES` is made. A feature that moves into a module adds the names it needs there; nothing else is reachable |
+| `provide(name, value)` / `get(name)` | the places where the core (or another module) calls into a feature: `MODULES.get("upscale.ready")` is `None` when the module is off and the caller skips the feature |
+| `on(event, fn)` | what the server announces with `MODULES.emit(event, ...)`, e.g. a finished download. Listeners run in the announcing thread; one that raises is logged and stops nothing. Emit points are added to `server.py` as features need them |
+| `on_start(fn)` | run by the real server only (`__main__`): start worker threads here |
+| `on_shutdown(fn)` | run by `handle_shutdown_signal` |
+| `restart_probe(label, fn)`, `on_restart_exit(label, fn)`, `hold_while_draining()` | safe restart (`graceful_restart.py`) |
+| `data_path("rooms.json")` | a file of the module's own next to `server.py`: `module_<id>_rooms.json` |
+| `web_path("party.html")` | one of the module's installed browser files, for a page its own route serves |
+| `bind(globals(), NAMES)` | a moved section keeps the names of `server.py` it was written against: each becomes a global of the module file, taken from `need()` |
+
+**How a section of server.py moves.** Its body stays as it is. `@app.route(...)` becomes `@routes.route(...)` with a
+module-level `routes = module_host.Routes()`; the names it uses of `server.py` are listed in `NAMES`; `register(core)`
+does `core.bind(globals(), NAMES)`, `routes.attach(core.blueprint())` and hands its start, shutdown and restart hooks
+to `core`. `tools/module_names.py <file>` lists names the file uses without defining, importing or asking for them.
+Each name in `NAMES` is added to the `exports` dict in `server.py`; `modules_server_check.py` fails when one is missing.
+
+**What the pages get of a module.** Features like watch together are wired into pages with plain `<script>` tags, in
+an order the page scripts rely on. That stays: a page marks where modules may add files with `<!--modules:head-->`
+(styles), `<!--modules:before-->` and `<!--modules:after-->` (scripts before and after the page's own), and the
+server fills the marks when it sends the page (`serve_static`, `media_page_response` → `Host.page_html`) with the
+files the running modules name for that page in `module.json`:
+
+    "pages":  {"music.html": {"head": ["party.css"], "before": ["party.js", "party-qr.js", "party-ui.js"]}}
+    "public": ["party.js", "party_view.js", "party_view.css"]     what a signed-out visitor may load
+                                                                   (/api/public/assets/js/modules/<id>/...)
+
+    "esm":        ["watch-entry.js"]      slot scripts that are ES modules (<script type="module">)
+    "root_pages": ["vr.html"]             pages of the module the server also serves at /<name>, to every signed-in
+                                          account, where web_files has no page of that name (`module_root_page`)
+
+A share page (`public_share_page`) fills its marks with public files only, from below `/api/public/`.
+
+A module that is not installed, or whose server part is not running, adds nothing: the marks are comments and the
+page scripts find no `AtriPartyUI` / `AtriVr`, which they handle. Guests (role guest) may load a module's `.css` and
+`.webp` like its scripts; a module's `.html` is served by the module's own route.
+
+Not built yet, added with the first feature that needs it: settings sections (`SETTINGS_SCHEMA`), GPU task ids.
+
+In the browser, `web_files/js/modules.js` is the one loader (`AtriModuleLoader.use(id).probe()` / `.load()`); the music
+page and the music share page use it for the visualizer. A module that has server files counts as installed only
+while its server part is running: `GET /api/modules/enabled` (any signed-in user) names the running server parts and,
+under `off`, the modules whose server part is needed but not running, and the loader shows nothing of those. The
+server knows this from the module's `module.json`; nothing has to be declared in `module.js`. A page for signed-out
+visitors cannot ask and gets browser-only modules (`use(id, { signedOut: true })`).
+
+**Two signed lists.** `modules/index2.json` (format 2) lists every module. `modules/index.json` (format 1) is the same
+list without the modules that have server files: an install from before server modules refuses a whole list that
+names a `.py` file, so it keeps reading the old name and keeps its browser-only modules. A current install reads
+`index2.json` and falls back to `index.json` where a repo has not published one. `tools/publish_modules.py` writes
+both.
+
+## Rules of the conversion
+
+- **Behaviour does not change.** A feature moved into a module keeps its URLs, its files on disk and its settings
+  keys. With every module enabled the server answers exactly as before.
+- **Installed, updated or removed takes effect at the next safe restart.** No hot loading or unloading of Python.
+  Settings → Modules says per module what waits and what is running (`pending`, `server_state`, `restart_needed`),
+  and marks an update that brings a module's first server code.
+- **All or nothing:** a module that fails - `register` raises, it calls `sys.exit`, a route cannot be registered -
+  is left out whole (no route, no hook, nothing provided), shown with its error, and the server starts without it.
+  A modules folder that cannot be read means a server without modules, not a server that does not start.
+- **Requirements are checked at install and at load:** an install is refused while a module it `requires` is
+  missing, a removal while another module needs it; a required module without server code only has to be installed.
+- **Not installed means absent:** routes answer 404, no worker thread, no settings section, no button.
+- One feature per change, each with its harness moved to load the module instead of cutting server.py.
+
+## Order
+
+| Phase | Content | Why here |
+|---|---|---|
+| S1 **built**, reviewed | `module_host.py`, server parts in `module_manager.py`, `MODULES` + `/api/modules/enabled` in server.py, `modules.js`; visualizer on the shared loader; Settings → Modules shows server state | foundation, no feature moves |
+| S2 **built** | Party: `modules/party/` (server part, `rooms.py`, the client, both guest pages); page slots, `public`, `Routes`, `bind`, `web_path` | 4 outside mentions; proves blueprint, guest pages, restart hook, page slots |
+| S3 **built** | VR: `modules/vr/` (the viewer, three.js, `vr.html`, the share page's VR, the watch VR entry), browser-only; `esm`, `root_pages`, public page slots; "View in VR" split out of `stereo3d.js` into `vr-launch.js` (`window.AtriVr`) | VR no longer needs the 3D script; `vr_share.py` (the Samba share for Skybox) is another feature and stays |
+| S4 | 3D upconversion | first GPU task and worker thread |
+| S5 | Interpolation | share routes through `provide` |
+| S6 | Upscaling | most entangled; depends on S4/S5 patterns |
+| S7 | Auto-removal: move the existing feature as it is | like the others |
+| S8 | Auto-removal: generalized rules and the rule designer | new work, own design, see below |
+
+**Deploying S2.** Party is no longer part of `server.py`: a server keeps it only with the module installed. On the
+host, before the safe restart that brings the new `server.py`: `venv/bin/python module_manager.py install party` (it
+waits and is put in place by that start). `party_rooms.json` stays where it is and the rooms come back. Without the
+install, `/party/<token>` and `/api/party*` answer 404 and the pages show no room button. The module can be installed
+from the checkout only (Settings → Modules offers it as local) until `tools/publish_modules.py` has written
+`modules/index2.json`.
+
+**Deploying S3.** `module_manager.py install vr` on the host, before or after the restart (browser-only: in place at
+once). Without it the VR buttons stay hidden, `/vr.html` is a 404 and shared previews offer no VR.
+
+Every phase changes `server.py` and is a **gated deploy**. S1 needs `module_host.py` deployed together with
+`server.py` and `module_manager.py`: `server.py` imports it at start. Before the first module with server code is
+published, run `tools/publish_modules.py` once so that `modules/index2.json` exists.
+
+## Auto-removal: the move (S7) and what is new (S8)
+
+The feature exists: the review queue with its ten suggestion rules (`media_review.py`, WHAT_BELONGS_WHERE.md) and the
+automatic trash pass for the rules that are trusted (`/api/media/review/auto`, thread `auto-trash`). S7 moves that
+into a module unchanged. S8 is what the owner asked for on top, to be designed once S7 is done:
+
+- **Generalized rules.** Today the ten reasons are code, tied to Twitter/pixiv artist and cosplayer profiles. A rule
+  becomes data: `when` (conditions over tag scores, profile shape, source, media kind, face count, dimensions,
+  duplicates), `unless`, `reason`. The ten current rules become the default set.
+- **The rule designer.** Pick conditions, see live how many files match, a sample of what would go and what would
+  stay, and precision/recall against the answered training labels before the rule is saved.
+- Unchanged: "suggestions fire on evidence being present, never absent", and only trusted rules trash by themselves.
+
+## Decisions (owner, 2026-12-24)
+
+1. **How server code reaches an install: from the signed online index, like the browser files** (or from the local
+   checkout via `install.sh` / the CLI). The owner's reasoning: whoever holds the signing key and the repo can already
+   run anything on a server at its next `git pull`, and `tool_updater.py` already installs code from PyPI. What is
+   new, and accepted: an admin's browser session can now bring signed server code in (to run after a restart), and
+   `atri_ed25519.py` plus the path checks in `module_manager.py` guard server code, not only browser files. Whoever
+   points `MEDIA_MODULES_URL` / `MEDIA_MODULES_PUBKEY` elsewhere takes that source's risk knowingly.
+   Kept as conditions: server code starts only with a restart, and Settings → Modules says "runs code on the server"
+   before the install.
+
+Still open, with recommendations:
+
+2. **Defaults on an existing install.** When a feature becomes a module, an existing server must keep it.
+   Recommendation: the deploy of each phase installs that module from the checkout; `install.sh` asks on new installs.
+3. **Module dependencies.** `requires` in `module.json` for hard needs (built: load order, refusal when missing),
+   `core.get()` for soft ones (party works without VR).
+4. **Vision worker.** 3D, upscaling and interpolation need it. Recommendation: the worker stays one install; a module
+   declares its GPU tasks, and without a worker the feature shows as unavailable, as today.
+
+## Checks
+
+- `py -3 tests/server_checks/module_host_check.py`: manifest rules for server files; an install waits and the start
+  puts both halves in place or neither; the running code is not touched by an update or a removal; every door of
+  `core`; a failing module (exception, `sys.exit`, a taken blueprint name) left out whole; unreadable folders;
+  `requires`; events; what `state()` and `overview()` say. No Flask.
+- `python tests/server_checks/modules_server_check.py <staged server.py>`: the two module sections of server.py on a
+  Flask app of their own: who may ask what, install → restart → routes answer, update and removal wait, a failing
+  module does not stop the server and leaves no route attached.
+- `python tests/server_checks/party_check.py <staged server.py>`: as before, now against the module: installed into
+  temp folders, loaded by `module_host` with the server's names faked, the real `send_media_file`, security headers,
+  CSRF guard and write counter from the staged file; plus what the guest pages and the three page slots need.
+- `py -3 tests/server_checks/module_manager_check.py`: now also the two lists, an online install of server code, a
+  tampered server file, a `module.json` that disagrees with the signed index, and what `publish_modules.py` writes.
+- All three run under `run_all.sh` (the first two print its `PASS` / `ALL PASS` lines).
+- By hand, in a browser: the loader against fake modules (load order, not installed, a server part that runs, one
+  that is off, a signed-out page), and Settings → Modules through `tests/ui/modules_settings_stub.py` with a test
+  module that has server code (install waits, `/stub/restart`, remove). There is no automated check for the pages.

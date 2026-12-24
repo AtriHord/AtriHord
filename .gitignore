@@ -59,3 +59,7 @@ web_files/js/modules/
 watch_tmdb.json
 watch_metadata.json
 watch_cache/
+
+# --- server parts of installed optional modules (module_manager.py; loaded by module_host.py)
+server_modules/
+module_*_*.json

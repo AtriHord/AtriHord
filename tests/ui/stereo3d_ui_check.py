@@ -5,9 +5,11 @@ select mode; settings page: the 2D to 3D card) against a STUBBED API.
     python tests/ui/stereo3d_ui_check.py [--chrome PATH] [--overlay DIR]
     python tests/ui/stereo3d_ui_check.py --serve 8766 --media-dir DIR [--overlay DIR]   # by hand, see below
 
-A small stub server serves the real web_files/ pages (external stylesheet and
-script tags are dropped, a console/error hook is injected) and answers /api/*
-from a scripted configuration, logging every request. Headless Chrome loads
+A small stub server serves the real web_files/ pages with the VR module
+(modules/vr) installed beside them (module slots filled, /js/modules/vr/,
+/vr.html; external stylesheet and script tags are dropped, a console/error hook
+is injected) and answers /api/* from a scripted configuration, logging every
+request. Headless Chrome loads
 stereo3d_harness.html, which drives the real pages in iframes and reports each
 check back (/__stub/result). Output follows the server harnesses: PASS/FAIL
 lines and ALL PASS. Needs only Python and Chrome/Chromium - no node, no
@@ -31,6 +33,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
+
+import module_pages
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.normpath(os.path.join(HERE, "..", "..", "web_files"))
@@ -119,16 +123,24 @@ GUEST_ALLOWED_FILES = {"media.html", "js/media.js", "js/gallery.js", "js/player.
 
 
 def guest_script_ok(filename):
-    """server.py guest_script_ok (stage/stereo3d_p8srv): every plain js/**/*.js for a signed-in non-admin."""
+    """server.py guest_script_ok: every plain js/**/*.js for a signed-in non-admin."""
     return (filename.startswith("js/") and filename.endswith(".js") and "\\" not in filename
+            and posixpath.normpath(filename) == filename)
+
+
+def module_asset_ok(filename):
+    """server.py module_asset_ok: the styles and pictures of an installed module."""
+    return (filename.startswith("js/modules/") and filename.endswith((".css", ".webp")) and "\\" not in filename
             and posixpath.normpath(filename) == filename)
 
 STATE = {"config": {"role": "admin", "files": [], "status": {}, "overview": {}}, "log": [], "results": [], "notes": [],
          "done": threading.Event(), "lock": threading.Lock()}
 
 
-def page_html(path):
+def page_html(path, vr=True):
     text = open(path, encoding="utf-8").read()
+    if vr:
+        text = module_pages.page_html(os.path.basename(path), text)
     text = re.sub(r"<script[^>]*src=\"https?://[^>]*></script>", "", text)
     text = re.sub(r"<link[^>]*href=\"https?://[^>]*>", "", text)
     return text.replace("<head>", "<head>" + HOOK, 1).encode("utf-8")
@@ -195,37 +207,46 @@ class Handler(BaseHTTPRequestHandler):
             return self.api(url, body)
         rel = url.path.lstrip("/") or "index.html"
         cfg = STATE["config"]
-        if cfg.get("role") in ("user", "guest") and cfg.get("allowlist") in ("current", "extended", "p8srv", "p8v0"):
-            # server.py serve_static for a non-admin: GUEST_ALLOWED_FILES (+ css/, downloads/, and with the P8 server
-            # rule every plain js/**/*.js); anything else is a redirect to /media.html.
-            #   current  the allowlist before P4/P5 (no new scripts at all)
-            #   extended / p8srv  the P8 server as deployed (guest_script_ok, vr.html NOT listed)
-            #   p8v0     the V0 server package: p8srv + "vr.html" in GUEST_ALLOWED_FILES
-            mode = cfg["allowlist"]
-            allowed = set(GUEST_ALLOWED_FILES)
-            if mode == "p8v0":
-                allowed.add("vr.html")
-            scripts = mode != "current" and guest_script_ok(rel)
-            if not (rel in allowed or scripts or rel.startswith(("css/", "downloads/"))):
+        # config "allowlist": which server is played
+        #   ""       no guest rule, the VR module installed
+        #   vr       server.py serve_static for a non-admin, the VR module installed: GUEST_ALLOWED_FILES, plain
+        #            js/**/*.js, a module's styles and pictures, its root page vr.html (+ css/, downloads/)
+        #   novr     the same rule, the VR module not installed: no VR tags, no module files, no /vr.html
+        #   current  the old allowlist (no scripts but the listed ones): the VR module's scripts do not arrive
+        # "anything else" is a redirect to /media.html.
+        mode = cfg.get("allowlist")
+        vr = mode != "novr"
+        if cfg.get("role") in ("user", "guest") and mode in ("current", "vr", "novr"):
+            allowed = rel in GUEST_ALLOWED_FILES or rel.startswith(("css/", "downloads/"))
+            if mode != "current":
+                allowed = (allowed or guest_script_ok(rel) or module_asset_ok(rel)
+                           or (vr and module_pages.root_page(rel) is not None))
+            if not allowed:
                 self.send_response(302)
                 self.send_header("Location", "/media.html")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
         full = os.path.normpath(os.path.join(WEB, rel))
-        if OVERLAY:
-            over = os.path.normpath(os.path.join(OVERLAY, rel))
-            if over.startswith(OVERLAY) and os.path.isfile(over):
-                full = over
-        if not full.startswith((WEB, OVERLAY or WEB)) or not os.path.isfile(full):
+        module_file = None
+        if rel.startswith("js/modules/vr/"):
+            full = ""                              # only ever from the installed module, never from web_files
+            module_file = module_pages.file("vr", rel[len("js/modules/vr/"):]) if vr else None
+        elif vr and not os.path.isfile(full):
+            module_file = module_pages.root_page(rel)
+        over = os.path.normpath(os.path.join(OVERLAY, rel)) if OVERLAY else None
+        if over and over.startswith(OVERLAY) and os.path.isfile(over):
+            full = over
+        elif module_file:
+            full = module_file
+        elif not full.startswith((WEB, OVERLAY or WEB)) or not os.path.isfile(full):
             if rel.startswith("media/") or rel == "media":
                 full = os.path.join(WEB, "media.html")
             else:
                 return self.send(404, b"not found", "text/plain")
         if full.endswith(".html"):
-            return self.send(200, page_html(full), "text/html; charset=utf-8")
-        ctype = {".js": "application/javascript", ".css": "text/css"}.get(os.path.splitext(full)[1], "application/octet-stream")
-        return self.send(200, open(full, "rb").read(), ctype)
+            return self.send(200, page_html(full, vr), "text/html; charset=utf-8")
+        return self.send(200, open(full, "rb").read(), module_pages.content_type(full))
 
     def stub(self, name, body):
         if name == "config":
@@ -466,6 +487,7 @@ def main():
         OVERLAY = os.path.normpath(os.path.abspath(args.overlay))
     if args.media_dir:
         MEDIA_DIR = os.path.normpath(os.path.abspath(args.media_dir))
+    module_pages.install("vr")
     if args.serve:
         return serve_by_hand(args.serve)
     chrome = find_chrome(args.chrome)

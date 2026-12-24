@@ -5,16 +5,16 @@
   <title>VR tracks harness - subtitles and audio tracks on the stereo screen</title>
   <!-- Served by tests/ui/tracks_preview_server.py (its fixture folder holds Movie.mkv and Movie_sbs.mp4, a side-by-side
        copy without sound - the shape of a 3D conversion). Renders the REAL createStereoScreen with a desktop camera
-       (it counts as the left eye) and runs the pure checks of the VR tracks panel (js/vr/logic.js). Results: window.results. -->
+       (it counts as the left eye) and runs the pure checks of the VR tracks panel (modules/vr/logic.js). Results: window.results. -->
   <style>body { margin: 0; background: #000; color: #ccc; font: 12px ui-monospace, monospace; } #log { position: fixed; left: 8px; top: 8px; white-space: pre; }</style>
 </head>
 <body>
   <div id="log"></div>
   <script type="module">
-    import * as THREE from "/web_files/js/vendor/three.module.min.js";
-    import { createStereoScreen, updateSubtitles } from "/web_files/js/vr/stereo-screen.js";
-    import { tracksRows, applyTracksChoice, tracksOffered, trackShortLabel } from "/web_files/js/vr/logic.js";
-    import { dockButtons } from "/web_files/js/vr/nav.js";
+    import * as THREE from "/js/modules/vr/vendor/three.module.min.js";
+    import { createStereoScreen, updateSubtitles } from "/js/modules/vr/stereo-screen.js";
+    import { tracksRows, applyTracksChoice, tracksOffered, trackShortLabel } from "/js/modules/vr/logic.js";
+    import { dockButtons } from "/js/modules/vr/nav.js";
 
     const results = [];
     const check = (label, ok, detail = "") => { results.push({ label, ok: !!ok, detail: ok ? "" : String(detail) }); };

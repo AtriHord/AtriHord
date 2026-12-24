@@ -9,6 +9,7 @@ This design turns that into a system.
 
 ## What a module is
 
+- *(2026-12-24: superseded for server code by SERVER_MODULES_PLAN.md: a module may now carry a `server/` folder.)*
 - **Client-only for now**: browser files (`.js` only, because guests may load nothing else from `web_files`).
   A module never runs code on the server. Server-side modules would be a different and much riskier thing, and are
   out of scope.
