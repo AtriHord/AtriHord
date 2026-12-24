@@ -1,7 +1,7 @@
 """Every schedule and limit of the pixiv sync, in one place.
 
-The jobs look a value up here each time they use it (`limits.NAME`, never `from .limits import NAME`), so a later
-settings page only has to change the value here while the server runs.
+The jobs look a value up here each time they use it (`limits.NAME`, never `from .limits import NAME`). These are the
+defaults; which of them the settings page can change, and how far, is in settings.py.
 
 They are chosen to keep the owner's pixiv account safe. The pauses, sessions, rests and back-offs are the owner's "do
 not look like a bot" rule: slower is always fine, faster is not.
@@ -26,7 +26,7 @@ ANSWER_TIMEOUT_S = 75           # no word from the helper for this long: it hang
 ANSWER_MAX_BYTES = 64 * 2 ** 20
 
 # ---- the follow job (follow.py)
-# pixiv_follow_sync.settings.json may override each of these by its name.
+# pixiv_follow_sync.settings.json may override each of these by its name (not quiet_hours), within settings.py's bounds.
 FOLLOW = {
     "enabled": True,
     "backfill_enabled": True,
@@ -56,9 +56,14 @@ FOLLOW = {
     # which fetches everything missing; others work by work.
     "complete_missing_max": 3,
     "complete_missing_share": 0.05,
+    # Limits per local day, 0 = none: whole galleries begun, and files that arrived with any download of the sync.
+    "galleries_per_day": 0,
+    "files_per_day": 0,
+    "quiet_hours": None,        # (from, to) in local hours: no request, no new download
 }
 FOLLOW_BACKOFF_MIN_S = HOUR     # pixiv refused: no reads for this long, doubling ...
 FOLLOW_BACKOFF_MAX_S = DAY      # ... up to this, which is also the wait when signed out
+LATE_START_S = 30 * 60          # after quiet hours or a day's limit it goes on up to this much later, never on the minute
 CUT_OFF_WAIT_S = 15 * 60        # a read that a restart cut off is not repeated earlier than this after it began
 FOLLOWS_PAGE = 100              # followed artists per request
 

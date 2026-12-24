@@ -1,5 +1,5 @@
 """modules/sync around the two jobs: the switches, the threads and their errors, safe restart and shutdown, what a
-restart keeps of the pace, the guard against the old programs, the download queue's answers, the settings section and
+restart keeps of the pace, what the settings page can change of it and its bounds, the guard against the old programs, the download queue's answers, the settings section and
 its route, and the helper process - as a real process, with a stand-in for curl_cffi. (What the jobs decide:
 pixiv_follow_check.py, pixiv_tag_sync_check.py.)
 
@@ -8,6 +8,7 @@ the job's thread function is called here, and waiting only moves the clock.
 
   venv/bin/python sync_module_check.py /tmp/<stage>/server.py
 """
+import ast
 import contextlib
 import functools
 import importlib
@@ -115,6 +116,7 @@ check("with a downloads module that does not run it is not loaded", why and "nee
 MODULE_BASE = os.path.join(TMP, "module")
 os.makedirs(MODULE_BASE)
 CONFIG = {"other": 1}
+server_checks, readers = [], {}
 schema = [{"id": "general", "title": "General", "fields": []}, {"id": "downloads", "title": "Downloads", "fields": []},
           {"id": "watch", "title": "Watch", "fields": []}]
 module_tasks = Tasks()
@@ -135,13 +137,13 @@ class Restart:
 
 
 part = module_part.load(SERVER, "sync", {"CONFIG": CONFIG, "require_admin": require_admin}, base_dir=MODULE_BASE,
-                        config=CONFIG, schema=schema, restart=Restart(), stand_ins={"downloads": module_tasks.provides()})
-runner_part, follow, tags, pixiv_part, limits = (importlib.import_module(part.package.__name__ + "." + name)
-                                                 for name in ("runner", "follow", "tags", "pixiv", "limits"))
+                        config=CONFIG, schema=schema, checks=server_checks, readers=readers, restart=Restart(), stand_ins={"downloads": module_tasks.provides()})
+runner_part, follow, tags, pixiv_part, limits, settings = (importlib.import_module(part.package.__name__ + "." + name)
+                                                 for name in ("runner", "follow", "tags", "pixiv", "limits", "settings"))
 check("its settings section stands behind the downloads'", [s["id"] for s in schema]
       == ["general", "downloads", "pixiv_sync", "watch"], [s["id"] for s in schema])
-check("three switches, all off, and nothing else to set", CONFIG["pixiv_sync"] == {"follow": False, "backfill": False,
-      "tags": False} and [f["type"] for f in schema[2]["fields"]] == ["bool"] * 3, CONFIG)
+check("three switches, all off, and nothing else put into config.json", CONFIG["pixiv_sync"] == {"follow": False,
+      "backfill": False, "tags": False} and [f["type"] for f in schema[2]["fields"]].count("bool") == 3, CONFIG)
 switch = part.names["switch"]
 check("a switch is on for true only", [switch("tags"), CONFIG["pixiv_sync"].update(tags="yes"), switch("tags"),
       CONFIG["pixiv_sync"].update(tags=True), switch("tags")] == [False, None, False, None, True])
@@ -281,21 +283,21 @@ class World:
         media_index(self.media, range(1, works + 1))
         self.clock, self.on, self.log, self.tasks = Clock(at), set(), [], Tasks()
         self.site = Site(self.clock)
-        self.old = []
+        self.old, self.page = [], {}
         self.hold = lambda: None
         self.services = self.tasks.provides()
-        self.runner = None
+        self.runner, self.free = None, 5000.0
 
     def new(self, clock=None, helper=None):
         """The server starts."""
         r = self.runner = runner_part.Runner(
             self.base, lambda name: name in self.on, self.services.get, lambda: self.hold(), lambda: self.media,
-            log=self.log.append, clock=clock or self.clock, helper=helper or self.site)
+            log=self.log.append, clock=clock or self.clock, helper=helper or self.site, page=lambda: self.page)
         r.old_programs = lambda: self.old
 
         def library(*where):
             lib = follow.Library(*where)
-            lib.free_gb = lambda: 5000.0
+            lib.free_gb = lambda: self.free
             return lib
         r.library = library
         if self.site.turn.locked():
@@ -750,6 +752,316 @@ limits.FOLLOW["sweep_interval_s"] = old[3]
 sweeps = [t - start for t, _, p in w.site.asked if "profile/all" in p]
 check("... of the follow job too: one artist in 15 min, then in 2 h", len([t for t in sweeps if t < 3 * HOUR]) in range(9, 13)
       and len([t for t in sweeps if t > 3 * HOUR]) in (4, 5), sweeps)
+
+# ============================================================ the settings: what the page shows and takes
+fields = {f["key"].split(".", 1)[1]: f for f in schema[2]["fields"] if f["type"] != "bool"}
+now_shown = {name: readers["pixiv_sync." + name]() for name in fields}
+F = limits.FOLLOW
+check("never touched, the page shows the constants", now_shown == {
+    "artists_per_day": DAY / F["sweep_interval_s"], "feed_every_h": F["feed_interval_s"] / HOUR,
+    "follows_every_d": F["follows_refresh_s"] / DAY, "backfill_speed": "normal", "backfill_threshold": F["backfill_threshold"],
+    "galleries_per_day": F["galleries_per_day"], "files_per_day": F["files_per_day"], "free_sync_gb": F["free_floor_sync_gb"],
+    "free_backfill_gb": F["free_floor_backfill_gb"], "follow_quiet_from": "", "follow_quiet_to": "",
+    "tag_requests_per_day": limits.TAGS_DAILY_CAP, "tag_quiet_from": "02:00", "tag_quiet_to": "08:00"}, now_shown)
+check("... which are the pace the programs had, without a limit a day", (F["sweep_interval_s"], F["feed_interval_s"],
+      F["follows_refresh_s"], F["backfill_gap_min_s"], F["backfill_gap_max_s"], F["backfill_threshold"], F["galleries_per_day"],
+      F["files_per_day"], F["free_floor_sync_gb"], F["free_floor_backfill_gb"], F["quiet_hours"], limits.TAGS_DAILY_CAP,
+      limits.TAGS_QUIET_HOURS) == (900, DAY, 7 * DAY, 1200, 4 * HOUR, 10, 0, 0, 150, 500, None, 150, (2, 8)))
+plain = settings.for_follow({})
+check("... and the jobs use the constants themselves", {k: plain[k] for k in F} == F and settings.for_tags({}) == {}
+      and plain["file_notes"] == [], plain)
+same = dict(now_shown)
+check("saving what is shown changes nothing", {k: settings.for_follow(same)[k] for k in F} == F
+      and settings.for_tags(same) == {"daily_cap": limits.TAGS_DAILY_CAP, "quiet_hours": limits.TAGS_QUIET_HOURS},
+      settings.for_follow(same))
+
+with open(SERVER, encoding="utf-8") as fh:
+    tree = ast.parse(fh.read())
+ns = {"re": __import__("re"), "urllib": urllib}
+exec(compile(ast.Module([n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_coerce_setting"], []),
+             "server.py", "exec"), ns)
+
+
+def save(**values):
+    """The way PUT /api/settings does it -> {name: why not}; saved only when that is empty."""
+    errors, clean = {}, {}
+    for name, value in values.items():
+        try:
+            clean["pixiv_sync." + name] = ns["_coerce_setting"](fields[name], value)
+        except ValueError as exc:
+            errors[name] = str(exc)
+    for keys, wrong in server_checks:
+        if any(k in clean for k in keys):
+            errors.update({k.split(".", 1)[1]: v for k, v in wrong(dict(clean)).items()})
+    if not errors:
+        CONFIG["pixiv_sync"].update({k.split(".", 1)[1]: v for k, v in clean.items()})
+    return errors
+
+
+bounds = {"artists_per_day": (10, 144), "feed_every_h": (12, 168), "follows_every_d": (1, 30), "backfill_threshold": (0, 100),
+          "galleries_per_day": (0, 20), "files_per_day": (0, 20000), "tag_requests_per_day": (10, 180)}
+untouched = dict(CONFIG["pixiv_sync"])
+for name, (low, high) in bounds.items():
+    refused = [save(**{name: v}).get(name) for v in (low - 1, high + 1, "x", None, True, low + 0.5)]
+    check(f"{name}: outside {low} to {high} the server refuses it and says why", all(refused) and str(low) in refused[0]
+          and str(high) in refused[1] and CONFIG["pixiv_sync"] == untouched, refused)
+    check("... the bounds themselves are taken", not save(**{name: low}) and not save(**{name: high})
+          and readers["pixiv_sync." + name]() == high)
+    CONFIG["pixiv_sync"] = part.config["pixiv_sync"] = dict(untouched)
+for what, values, key in (
+        ("a speed that is not offered", {"backfill_speed": "fast"}, "backfill_speed"),
+        ("a limit of 10 files", {"files_per_day": 10}, "files_per_day"),
+        ("less than 50 GB free", {"free_sync_gb": 49}, "free_sync_gb"),
+        ("galleries down to less than new works", {"free_backfill_gb": 100}, "free_backfill_gb"),
+        ("new works up to more than galleries", {"free_sync_gb": 600}, "free_sync_gb"),
+        ("tags without quiet hours", {"tag_quiet_from": "", "tag_quiet_to": ""}, "tag_quiet_from"),
+        ("tags with three quiet hours", {"tag_quiet_to": "05:00"}, "tag_quiet_to"),
+        ("... also past midnight", {"tag_quiet_from": "23:00", "tag_quiet_to": "02:59"}, "tag_quiet_to"),
+        ("one of the two times", {"follow_quiet_from": "01:00"}, "follow_quiet_from"),
+        ("the same time twice", {"follow_quiet_from": "01:00", "follow_quiet_to": "01:00"}, "follow_quiet_to"),
+        ("no time at all", {"tag_quiet_from": "25:00"}, "tag_quiet_from")):
+    refused = save(**values)
+    check(f"{what}: refused, with the reason at the field", refused.get(key) and CONFIG["pixiv_sync"] == untouched, refused)
+check("two that fit only together are taken together", not save(free_sync_gb=600, free_backfill_gb=700)
+      and not save(tag_quiet_from="23:00", tag_quiet_to="03:00") and not save(follow_quiet_from="22:00", follow_quiet_to="06:30"))
+CONFIG["pixiv_sync"] = part.config["pixiv_sync"] = dict(untouched)
+
+other = {"backfill_speed": "slow", "tag_quiet_from": "01:00", "tag_quiet_to": "07:30", "free_backfill_gb": 400, "free_sync_gb": 200,
+         "artists_per_day": 50, "files_per_day": 500, "galleries_per_day": 2, "tag_requests_per_day": 100, "feed_every_h": 36,
+         "follows_every_d": 9, "backfill_threshold": 30}
+wrong = {}
+for name, value in other.items():
+    if save(**{name: value}) or {n: readers["pixiv_sync." + n]() for n in fields} != dict(now_shown, **{name: value}):
+        wrong[name] = readers["pixiv_sync." + name]()
+    CONFIG["pixiv_sync"] = part.config["pixiv_sync"] = dict(untouched)
+check("each one saved alone, as the page does: it holds, and nothing else changes", not wrong, wrong)
+check("... half of the quiet hours too", settings.for_tags({"tag_quiet_to": "07:30"}) == {"quiet_hours": (2, 7.5)})
+
+wild = {"artists_per_day": 100000, "feed_every_h": 0, "follows_every_d": -3, "tag_requests_per_day": 10 ** 9, "free_sync_gb": 0,
+        "backfill_speed": "fast", "tag_quiet_from": "02:00", "tag_quiet_to": "02:05", "files_per_day": "many",
+        "galleries_per_day": True, "follow_quiet_from": 7}
+s = settings.for_follow(wild)
+check("config.json edited by hand: held to the bounds too", (s["sweep_interval_s"], s["feed_interval_s"], s["follows_refresh_s"],
+      s["free_floor_sync_gb"], s["backfill_gap_min_s"], s["files_per_day"], s["galleries_per_day"], s["quiet_hours"])
+      == (600, 12 * HOUR, DAY, 50, 1200, 0, 0, None) and settings.for_tags(wild) == {"daily_cap": 180}, (s, settings.for_tags(wild)))
+own = {"sweep_interval_s": 1, "feed_interval_s": 2 * DAY, "backfill_gap_min_s": 0, "request_gap_s": 0, "gap_ratio": 2,
+       "max_attempts": 99, "follows_refresh_s": "often", "backfill_threshold": 20, "server_url": "http://x"}
+s = settings.for_follow({}, own)
+check("the old settings file: slower holds, faster only as far as the page allows", (s["sweep_interval_s"], s["feed_interval_s"],
+      s["backfill_gap_min_s"], s["request_gap_s"], s["gap_ratio"], s["max_attempts"], s["follows_refresh_s"], s["backfill_threshold"])
+      == (600, 2 * DAY, 1200, 3, 2, 3, 7 * DAY, 20), s)
+check("... and what it does is said", "sweep_interval_s 600 (1 is not allowed)" in s["file_notes"]
+      and any("follows_refresh_s is no number" in note for note in s["file_notes"]), s["file_notes"])
+check("... the page shows it, and wins over it once it is saved", settings.shown({}, own)["backfill_threshold"] == 20
+      and settings.for_follow({"backfill_threshold": 10}, own)["backfill_threshold"] == 10
+      and not any("backfill_threshold" in note for note in settings.for_follow({"backfill_threshold": 10}, own)["file_notes"]))
+check("slow is slower at both ends", [settings.for_follow({"backfill_speed": "slow"})[k] for k in ("backfill_gap_min_s",
+      "backfill_gap_max_s")] == [HOUR, 8 * HOUR])
+
+
+def at_hour(h, m=0):
+    return time.mktime((2026, 12, 1, h, m, 0, 0, 0, -1))
+
+
+check("quiet hours past midnight", [settings.within((22, 6.5), at_hour(h, m)) for h, m in ((21, 59), (22, 0), (0, 0), (6, 29),
+      (6, 30), (12, 0))] == [False, True, True, True, False, False])
+check("... every minute is read as it is written", all(settings.within((settings.hour(settings.clock(m / 60)), 24), at_hour(m // 60, m % 60))
+      for m in range(24 * 60)))
+
+# ============================================================ the settings at work
+class Day:
+    """Galleries of `files` files each: a download is done ten minutes after it was queued."""
+
+    def __init__(self, artists=60, files=30, works=None):
+        w = self.w = World()
+        w.on.add("backfill")
+        w.site.follows = [(str(i), "N") for i in range(1000, 1000 + artists)]
+        w.site.works = works or {}
+        self.files, self.begun, queue = files, [], w.tasks.queue
+
+        def queue_and_finish(url):
+            made = queue(url)
+            self.begun.append(w.clock.t)
+            task = w.tasks.list[-1]
+            w.at(600, lambda: self.finish(task, url))
+            return made
+        w.services["downloads.queue"] = queue_and_finish
+
+    def finish(self, task, url):
+        member = url.rsplit("/", 1)[1]
+        folder = os.path.join(self.w.base, "web_files", "downloads", "pixiv", "N (%s)" % member)
+        os.makedirs(folder, exist_ok=True)
+        for i in range(self.files):
+            with open(os.path.join(folder, "%d_p0.jpg" % i), "wb") as fh:
+                fh.write(b"x")
+        task.update(status="Completed", started_at=self.w.clock.t - 600, completed_at=self.w.clock.t)
+
+    def until(self, day, hour_=0):
+        """Runs to this hour of the December day, the server going down and up again when it runs already."""
+        self.w.run("follow", time.mktime((2026, 12, day, hour_, 0, 0, 0, 0, -1)) - self.w.clock.t)
+
+    def on(self, day):
+        return [t for t in self.begun if time.localtime(t).tm_mday == day]
+
+
+d = Day()
+d.w.page["galleries_per_day"] = 3
+d.until(2)
+check("three galleries a day: the fourth does not begin that day", len(d.begun) == 3, len(d.begun))
+check("... the status says so, and what the day has brought", "3 of 3 whole galleries" in d.w.follow.text
+      and "today: 3 whole galleries begun, 90 new files" in d.w.follow.facts["lines"], (d.w.follow.text, d.w.follow.facts["lines"]))
+d.until(4)
+check("... the next day it goes on, a little after midnight and never on the minute", len(d.on(2)) == len(d.on(3)) == 3
+      and all(60 <= d.on(n)[0] - time.mktime((2026, 12, n, 0, 0, 0, 0, 0, -1)) <= 32 * 60 for n in (2, 3)), d.begun)
+n = d.w.state()
+check("... said once a day, not every minute", len([e for e in n["events"] if "the day's limit is reached" in e[1]]) == 3,
+      [e[1] for e in n["events"] if "limit" in e[1]])
+
+d = Day()
+d.w.page["galleries_per_day"] = 3
+d.w.new()
+while d.w.clock.t < NOON + 11 * HOUR:
+    d.w.run("follow", 1500)
+check("a server that restarts all day long begins no more than that", len(d.begun) == 3
+      and d.w.state()["daily"]["2026-12-01"] == {"galleries": 3, "files": 90}, (len(d.begun), d.w.state()["daily"]))
+d.w.page["galleries_per_day"] = 4
+d.w.run("follow", 50 * 60)
+check("raised in the middle of the day: one more, not four", len(d.begun) == 4 and len(d.on(1)) == 4, len(d.begun))
+d.w.page["galleries_per_day"] = 2
+d.until(3)
+check("lowered below what the day has had: nothing more, and two the next day", len(d.on(1)) == 4 and len(d.on(2)) == 2,
+      (len(d.on(1)), len(d.on(2))))
+
+d = Day()
+d.until(1, 20)
+had = len(d.begun)
+d.w.page["galleries_per_day"] = 5
+d.until(2)
+check("no limit until the evening, then one of five: what the day has had counts", had > 5 and len(d.begun) == had, (had, len(d.begun)))
+d.w.page["galleries_per_day"] = 0
+d.until(2, 12)
+check("... no limit again: at once as before", len(d.on(2)) > 5, len(d.on(2)))
+
+d = Day(files=200)
+d.w.page["files_per_day"] = 500
+d.until(2)
+check("500 new files a day: the gallery that passes them runs to its end, none begins after it", len(d.begun) == 3
+      and d.w.state()["daily"]["2026-12-01"]["files"] == 600 and "600 of 500 new files" in d.w.follow.text, d.w.follow.text)
+d.w.page["galleries_per_day"] = 2
+d.until(3)
+check("... with a limit for galleries as well, the one reached first counts", len(d.on(2)) == 2, len(d.on(2)))
+
+w = World()
+w.on.add("follow")
+w.page["files_per_day"] = 50
+queue = {str(i): [i] for i in range(1, 9)}
+follows = {m: {"name": "N", "backfill": "done", "mode": "artwork", "baseline": 0, "checked_at": NOON, "attempts": 0, "retry_at": 0,
+               "files_at_enroll": 99, "followed_seen_at": 1} for m in queue}
+w.write_state(follows=follows, order=list(queue), follows_refreshed_at=NOON, feed_checked_at=NOON, sync_queue=queue,
+              daily={"2026-12-01": {"galleries": 0, "files": 50}}, late={})
+w.run("follow", 11 * HOUR)
+check("the file limit holds for new works too", not w.tasks.queued and "50 of 50 new files" in w.follow.text, w.follow.text)
+w.page["files_per_day"] = 0
+w.page["galleries_per_day"] = 1
+w.write_state(**dict(w.state(), daily={"2026-12-01": {"galleries": 1, "files": 50}}))
+w.run("follow", 600)
+check("... the one for galleries does not", len(w.tasks.queued) == 1, (w.tasks.queued, w.follow.text))
+w = World()
+w.on.add("backfill")
+w.free = 300.0
+w.run("follow", HOUR)
+check("too little space for whole galleries", not w.tasks.queued and "floor: 500 GB" in w.follow.text, w.follow.text)
+w.page.update(free_sync_gb=100, free_backfill_gb=200)
+w.run("follow", HOUR)
+check("... enough once the page asks for less", len(w.tasks.queued) == 1)
+
+d = Day(artists=8, works={str(1000 + i): [] for i in range(8)})
+d.w.on.add("follow")
+d.w.page.update(follow_quiet_from="22:30", follow_quiet_to="06:00")
+d.until(4)
+asked = [time.localtime(t) for t in d.w.site.times("follow") + d.begun]
+quiet = [t for t in asked if t.tm_hour * 60 + t.tm_min >= 22 * 60 + 30 or t.tm_hour < 6]
+check("quiet hours of the follow job, past midnight: no request, no download", not quiet and len(asked) > 60, quiet[:3])
+firsts = [min(t for t in d.w.site.times("follow") if t > at_hour(6) + n * DAY) - at_hour(6) - n * DAY for n in (1, 2)]
+check("... and it goes on a little later than they end", all(60 <= f <= 32 * 60 for f in firsts) and firsts[0] != firsts[1], firsts)
+
+w = World()
+w.on.add("follow")
+w.site.follows, w.site.works = [("102", "B")], {}
+w.site.works = {"102": []}
+os.makedirs(os.path.join(w.base, "web_files", "downloads", "pixiv", "B (102)"))
+for i in range(12):
+    with open(os.path.join(w.base, "web_files", "downloads", "pixiv", "B (102)", f"{i}_p0.jpg"), "wb") as fh:
+        fh.write(b"x")
+w.new()
+w.at(5 * HOUR, lambda: w.page.update(artists_per_day=12))
+start = w.clock.t
+w.run("follow", 15 * HOUR)
+sweeps = [t - start for t, _, p in w.site.asked if "profile/all" in p]
+check("artists per day, changed while it runs: from one in 15 min to one in two hours", len([t for t in sweeps if t < 5 * HOUR])
+      in range(17, 21) and len([t for t in sweeps if t > 5 * HOUR]) in (4, 5), sweeps)
+check("... the status says the pace in force", "one artist every 2 h (12 a day)" in w.follow.status()["pace"][0]
+      and w.follow.facts["in_turn"] == 1, w.follow.status()["pace"])
+w.page.update(artists_per_day=144)
+n, start = len(w.site.asked), w.clock.t
+w.run("follow", 10 * HOUR)
+check("... at the most, one in ten minutes", 50 <= len(w.site.asked) - n <= 61, len(w.site.asked) - n)
+
+w = World(works=1200)
+limits.TAGS_BATCH = 1
+w.on.add("tags")
+w.page.update(tag_requests_per_day=40, tag_quiet_from="22:00", tag_quiet_to="04:30")
+w.run("tags", 5 * DAY)
+used = pace(w)[1]
+check("tags: 40 requests a day", max(used.values()) == 40 and len(w.site.asked) == sum(used.values()), used)
+late = [t for t in map(time.localtime, w.site.times("tags")) if t.tm_hour >= 22 or t.tm_hour * 60 + t.tm_min < 4 * 60 + 30]
+check("... none in the quiet hours that were set, past midnight", not late, late[:3])
+check("... and some at the hours that are quiet otherwise", any(t.tm_hour in (5, 6, 7) for t in map(time.localtime, w.site.times("tags"))))
+check("... the status says both", w.tags.status()["requests_limit"] == 40 and "at most 40 requests a day" in w.tags.status()["pace"][0]
+      and "22:00 to 04:30" in w.tags.status()["pace"][0], w.tags.status()["pace"])
+w = World(works=1200)
+w.on.add("tags")
+w.page["tag_requests_per_day"] = 20
+w.run("tags", 11 * HOUR)
+before = dict(pace(w)[1])
+w.page["tag_requests_per_day"] = 30
+w.run("tags", 55 * 60)
+w.page["tag_requests_per_day"] = 25
+w.run("tags", 4 * 60)
+check("... raised in the evening, with a restart: ten more at most, the count goes on", before == {"2026-12-01": 20}
+      and 20 < pace(w)[1]["2026-12-01"] <= 30, (before, pace(w)[1]))
+limits.TAGS_BATCH = 30
+
+
+def artist(files, backfill, mode, checked=0, **more):
+    return dict({"name": "N", "followed_seen_at": 1, "files_at_enroll": files, "backfill": backfill, "mode": mode, "baseline": 0,
+                 "checked_at": checked, "attempts": 0, "retry_at": 0}, **more)
+
+
+w = World()
+w.on.add("backfill")
+w.free = 1.0                    # nothing is downloaded here
+w.write_state(order=list("123456"), follows_refreshed_at=NOON, follows={
+    "1": artist(5, "pending", "member"), "2": artist(15, "skipped", None), "3": artist(15, "skipped", "artwork", 9, baseline=77),
+    "4": artist(15, "cancelled", "artwork", 9), "5": artist(40, "skipped", None), "6": artist(3, "done", "member", 9)})
+w.run("follow", 600)
+kinds = lambda: "".join(w.state()["follows"][m]["backfill"][0] for m in "123456")     # noqa: E731
+check("the threshold as it always was: nobody changes over", kinds() == "psscsd" and w.state()["threshold"] == 10, kinds())
+w.page["backfill_threshold"] = 20
+w.run("follow", 600)
+check("raised to 20: who had 15 files waits for the whole gallery, who was stopped by hand does not", kinds() == "pppcsd", kinds())
+w.page["backfill_threshold"] = 3
+w.run("follow", 600)
+st = w.state()["follows"]
+check("lowered to 3: nobody waits", kinds() == "ssscsd", kinds())
+check("... an artist never looked at is examined first, one that was keeps what was found", st["1"]["mode"] is None
+      and (st["3"]["mode"], st["3"]["baseline"]) == ("artwork", 77), (st["1"], st["3"]))
+w = World()
+w.on.add("backfill")
+w.free, w.page["backfill_threshold"] = 1.0, 20
+w.write_state(order=["2"], follows_refreshed_at=NOON, follows={"2": artist(15, "skipped", None)})
+w.run("follow", 600)
+check("set before the first run on the old program's state: it counts from the start", w.state()["follows"]["2"]["backfill"] == "pending")
 
 # ============================================================ what pixiv's answers mean
 site = Site(Clock())
