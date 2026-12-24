@@ -5,8 +5,9 @@
 
 A section that moves out of server.py into a module (SERVER_MODULES_PLAN.md) keeps its body, and the names of
 server.py it was written against come in through NAMES (core.bind). This lists what is missing from NAMES, and what
-NAMES asks for without using it, so a move does not end in a NameError at the first request. Exit 1 when a name is
-missing. Reads the files only; nothing is imported.
+NAMES asks for without using it, so a move does not end in a NameError at the first request. A stand-in that waits
+for core.bind (`require_admin = module_host.late_decorator(globals(), "require_admin")`) defines nothing: its name must be
+in NAMES too. Exit 1 when a name is missing. Reads the files only; nothing is imported.
 """
 import ast
 import builtins
@@ -25,16 +26,29 @@ def globals_used(code):
     return names
 
 
+def late_name(node):
+    """The name N of a top-level `N = module_host.late_decorator(globals(), "N")`, else None."""
+    call = node.value if isinstance(node, ast.Assign) else None
+    if not isinstance(call, ast.Call) or len(call.args) != 2 or not isinstance(call.args[1], ast.Constant):
+        return None
+    if getattr(call.func, "attr", getattr(call.func, "id", None)) != "late_decorator":
+        return None
+    return call.args[1].value
+
+
 def check(path):
     src = open(path, encoding="utf-8").read()
     tree = ast.parse(src, path)
-    defined, asked = set(), set()
+    defined, asked, late = set(), set(), set()
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             defined.add(node.name)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             defined |= {(a.asname or a.name).split(".")[0] for a in node.names}
         elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            if late_name(node):
+                late.add(late_name(node))
+                continue
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             for t in targets:
                 defined |= {n.id for n in ast.walk(t) if isinstance(n, ast.Name)}
@@ -43,7 +57,7 @@ def check(path):
     for node in ast.walk(tree):                     # names a function declares global and assigns
         if isinstance(node, ast.Global):
             defined |= set(node.names)
-    used = globals_used(compile(tree, path, "exec"))
+    used = globals_used(compile(tree, path, "exec")) | late
     missing = sorted(used - defined - asked - set(dir(builtins)) - {"__name__", "__file__", "__package__"})
     unused = sorted(asked - used)
     return missing, unused

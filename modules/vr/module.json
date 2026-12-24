@@ -1,7 +1,7 @@
 {
   "id": "vr",
   "name": "VR viewer",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Look at the library, single pictures and videos, the watch site and shared previews in a WebXR headset.",
   "install_default": true,
   "files": [

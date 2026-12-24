@@ -76,7 +76,8 @@
     <p class="vr-controls">In VR: point and select with the trigger. Scroll with the thumbstick or grip and drag. Home opens characters, faces, recent media and favourites.</p>
   </main>
 
-  <script src="/js/stereo3d.js"></script>
+  <!-- The 2D to 3D module puts its stereo3d.js here: without it the viewer shows everything in 2D. -->
+  <!--modules:before-->
   <script src="/js/discovery-grid.js"></script>
 <script type="module" src="/js/modules/vr/page.js"></script>
   <script src="/js/atrihord-user.js" defer></script>

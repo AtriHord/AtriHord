@@ -24,10 +24,18 @@ server.py and nothing in server.py imports a module:
     core.web_path("party.html")            one of the module's installed browser files (a page its own route serves)
     core.bind(globals(), NAMES)            a moved section keeps the names it was written against: each of NAMES
                                            becomes a global of the module file, taken from core.need()
+    core.settings(section, fields, ...)    fields for the settings page: a section of the module's own, or more
+                                           fields in one the server has (see Core.settings)
 
 A section of server.py that moves into a module keeps its body: its routes are collected with a module-level
 `routes = module_host.Routes()` and `@routes.route(...)` in place of `@app.route(...)`, and register(core) does
-`core.bind(globals(), NAMES)` and `routes.attach(core.blueprint())`.
+`core.bind(globals(), NAMES)` and `routes.attach(core.blueprint())`. A decorator of the server's that the section uses
+(`@require_admin`) is needed while the file is still being imported, before bind() has run: the file says
+`require_admin = module_host.late_decorator(globals(), "require_admin")` at its top.
+
+What the server announces (core.on): "favorite.changed" (username, root id, path, on, favourited at),
+"settings.changed" ({key: value} of what was saved), "gpu.changed" (the GPU setting or the vision worker is another
+one: what was cached about it is out of date).
 
 What the pages get of a module (its browser half, web_files/js/modules/<id>/), from its module.json:
     "pages":  {"music.html": {"head": [...css], "before": [...js], "after": [...js]}}
@@ -52,7 +60,10 @@ Rules this file keeps:
 Standalone on purpose: no import of server.py or Flask at module level, so a harness can drive it with a fake app
 (tests/server_checks/module_host_check.py).
 """
+import copy
+import functools
 import importlib.util
+import json
 import os
 import re
 import sys
@@ -97,6 +108,64 @@ class ModuleHostError(Exception):
     """A module asked for something the server does not offer."""
 
 
+def late_decorator(module_globals, name):
+    """A stand-in for a decorator of server.py that a moved section uses on its views, until core.bind() puts the real
+    one in its place:
+
+        require_admin = module_host.late_decorator(globals(), "require_admin")
+
+    A view decorated with it looks the name up when it is called. The name belongs in NAMES like any other: one that
+    is never bound makes every such view fail (RecursionError, a 500), it never lets a request through."""
+    def decorate(fn):
+        @functools.wraps(fn)
+        def call(*args, **kwargs):
+            return module_globals[name](fn)(*args, **kwargs)
+        return call
+    return decorate
+
+
+class Settings:
+    """What the settings page knows, for modules to add to: server.py's own SETTINGS_SCHEMA, DEFAULT_CONFIG and
+    CONFIG, SETTINGS_READERS ({key: function}: a value that is not simply what config.json holds) and SETTINGS_CHECKS
+    ([(keys, function)], asked when one of the keys is saved). They are filled in place, so server.py's settings
+    functions read one list and know nothing of modules."""
+
+    def __init__(self, schema, defaults, config, readers, checks):
+        self.schema, self.defaults, self.config = schema, defaults, config
+        self.readers, self.checks = readers, checks
+
+    def section(self, sid):
+        return next((s for s in self.schema if s["id"] == sid), None)
+
+    def keys(self):
+        return {f["key"] for s in self.schema for f in s["fields"]}
+
+    @staticmethod
+    def _place(items, new, after, name):
+        """Put `new` behind the item called `after`; "" = first, None or a name that is not there = last."""
+        at = next((i + 1 for i, item in enumerate(items) if item[name] == after), len(items))
+        items[0 if after == "" else at:0 if after == "" else at] = new
+
+    def apply(self, ask):
+        if ask["title"] is not None:
+            self._place(self.schema, [{"id": ask["section"], "title": ask["title"], "fields": list(ask["fields"])}],
+                        ask["after"], "id")
+        else:
+            self._place(self.section(ask["section"])["fields"], ask["fields"], ask["after"], "key")
+        for key, value in ask["defaults"].items():
+            self.defaults[key] = value
+            # The way load_config merges a block: config.json wins, what it lacks is filled in. In memory only; the
+            # next save writes it.
+            if key not in self.config:
+                self.config[key] = copy.deepcopy(value)
+            elif isinstance(value, dict) and isinstance(self.config[key], dict):
+                for part, default in value.items():
+                    self.config[key].setdefault(part, copy.deepcopy(default))
+        self.readers.update(ask["read"])
+        if ask["check"]:
+            self.checks.append((tuple(f["key"] for f in ask["fields"]), ask["check"]))
+
+
 def package_name(mid):
     return PACKAGE_PREFIX + mid.replace("-", "_")
 
@@ -117,6 +186,7 @@ class Core:
         self._probes = []
         self._exits = []
         self._listeners = []
+        self._settings = []
 
     def on(self, event, fn):
         self._listeners.append((event, fn))
@@ -183,17 +253,77 @@ class Core:
         for name in names:
             module_globals[name] = self.need(name)
 
+    def settings(self, section, fields, defaults=None, after=None, read=None, check=None):
+        """Fields on the settings page, drawn, checked and saved like the server's own.
+
+        section   {"id", "title"} for a section of the module's own, or the id of one that exists (the server's, or
+                  one this module made before: a call per field gives a field its own `check`)
+        fields    [{"key", "type", "label", ...}] as in SETTINGS_SCHEMA
+        defaults  {top-level config.json key: value}: what holds until somebody saves another value
+        after     where it goes: the id of the section (or, in an existing section, the key of the field) it follows;
+                  "" = first; None, or one that is not there because its module is not installed = last
+        read      {key: fn()} for a value that is not simply what config.json holds
+        check     fn({key: new value of everything being saved}) -> {key: what is wrong}, asked when one of these
+                  fields is saved; anything it returns refuses the whole save
+
+        The values stay in config.json when the module goes, and are used again when it comes back."""
+        book = self._host.settings
+        if book is None:
+            raise ModuleHostError("this server takes no settings from modules")
+        own = [a for a in self._settings if a["title"] is not None]
+        taken_ids = {s["id"] for s in book.schema} | {a["section"] for a in own}
+        title = None
+        if isinstance(section, dict):
+            if set(section) != {"id", "title"} or not all(isinstance(v, str) and v for v in section.values()):
+                raise ModuleHostError("a new settings section is {\"id\": ..., \"title\": ...}, not %r" % (section,))
+            section, title = section["id"], section["title"]
+            if section in taken_ids:
+                raise ModuleHostError("there is a settings section %r already" % section)
+        elif section not in taken_ids:
+            raise ModuleHostError("there is no settings section %r" % (section,))
+        fields = copy.deepcopy(list(fields))
+        defaults, read = copy.deepcopy(dict(defaults or {})), dict(read or {})
+        keys = [f.get("key") for f in fields]
+        if not fields or any(not isinstance(f.get(k), str) or not f[k] for f in fields for k in ("key", "type", "label")):
+            raise ModuleHostError("a settings field needs a key, a type and a label")
+        taken = book.keys() | {f["key"] for a in self._settings for f in a["fields"]}
+        twice = sorted({k for k in keys if k in taken or keys.count(k) > 1})
+        if twice:
+            raise ModuleHostError("settings that exist already: %s" % ", ".join(twice))
+        known = dict(book.defaults)
+        for ask in self._settings:
+            known.update(ask["defaults"])
+        clash = sorted(set(defaults) & set(known))
+        if clash:
+            raise ModuleHostError("defaults that exist already: %s" % ", ".join(clash))
+        known.update(defaults)
+        if set(read) - set(keys):
+            raise ModuleHostError("read names no field of this call: %s" % ", ".join(sorted(set(read) - set(keys))))
+        for key in keys:
+            node = known
+            for part in key.split("."):
+                node = node.get(part, KeyError) if isinstance(node, dict) else KeyError
+            if node is KeyError and key not in read:
+                raise ModuleHostError("the setting %r has no default" % key)
+        try:
+            json.dumps([fields, defaults])
+        except (TypeError, ValueError) as exc:
+            raise ModuleHostError("settings fields and defaults must be plain JSON: %s" % exc)
+        self._settings.append({"section": section, "title": title, "fields": fields, "defaults": defaults,
+                               "after": after, "read": read, "check": check})
+
     def log(self, text):
         self._host.log("[module %s] %s" % (self.id, text))
 
 
 class Host:
     def __init__(self, app, base_dir, exports=None, restart=None, blueprint_factory=None, dry_run=None, log=None,
-                 cache_s=5.0):
+                 settings=None, cache_s=5.0):
         self.app = app
         self.base_dir = base_dir
         self.exports = dict(exports or {})
         self.restart = restart
+        self.settings = settings    # a Settings, or None: modules cannot add any
         # With the real Flask (no factory given) the blueprints of a module are first registered on a scratch app:
         # a route that cannot be registered is found there, before anything touches the real one.
         self.dry_run = dry_run if dry_run is not None else (_flask_dry_run if blueprint_factory is None else None)
@@ -289,6 +419,8 @@ class Host:
         self._on_shutdown += core._on_shutdown
         for event, fn in core._listeners:
             self._listeners.setdefault(event, []).append(fn)
+        for ask in core._settings:
+            self.settings.apply(ask)
         if self.restart is not None:
             for label, fn in core._probes:
                 self.restart.add_probe(label, fn)

@@ -3,6 +3,8 @@
 worker replaced by a fake: config answers, the output rate (exact screen rates
 ?o= and the older ?m= multiplier, their ceilings and cache variant names),
 upload once per key, the stream relay, and worker errors turned into answers.
+Also the two routes of a shared link (/api/public/share/<token>/interp/...):
+what a link covers, and that a visitor only ever gets what is cached.
 
   venv/bin/python interp_server_check.py /tmp/.../server.py
 """
@@ -394,6 +396,100 @@ ns["root_visible_to"] = lambda u, root: True
 ns["get_authenticated_user"] = lambda: None
 check("download: 401 without a login", interp_get("media_interp_download")[0] == 401)
 ns["get_authenticated_user"] = lambda: user
+
+# ---- shared links (/api/public/share/<token>/interp/...): nobody is signed in, and a visitor gets only what is
+# cached already. Which paths a link covers is decided by the server's own code; the share itself is made up.
+for n in ("share_hidden_name", "share_root_of", "path_allowed_by_share", "_share_cached_source",
+          "public_share_interp_config", "public_share_interp_segment"):
+    load(n)
+ns["get_authenticated_user"] = lambda: None
+ns["find_share"] = {"tok": {"kind": "folder", "path": "shared", "root": "clips"}}.get
+ns["resolve_media_path"] = lambda root, rel: video.name if rel.endswith(".webm") else None
+share_asked = []
+share_worker = {"error": None}
+
+
+def share_urlopen(req, timeout=None):
+    share_asked.append((req.get_method(), req.full_url, dict(req.header_items())))
+    if share_worker["error"]:
+        raise share_worker["error"]
+    r = FakeResponse(b"CACHED")
+    r.headers = {"Content-Type": "application/json; charset=utf-8" if ".json" in req.full_url else "video/mp4"}
+    return r
+
+
+ns["urllib"].request.urlopen = share_urlopen
+
+
+def share_get(route, token="tok", **args):
+    """(status, response, what the worker was asked) of one share route."""
+    share_asked.clear()
+    with app.test_request_context(f"/api/public/share/{token}/interp/x", query_string=args):
+        r = ns[route](token)
+    return (r[1], r[0], list(share_asked)) if isinstance(r, tuple) else (r.status_code, r, list(share_asked))
+
+
+def share_seg(token="tok", **args):
+    return share_get("public_share_interp_segment", token,
+                     **{"path": "shared/a.webm", "o": "120", "mbps": "20", "name": "seg_00003.m4s", **args})
+
+
+status, r, sent = share_get("public_share_interp_config")
+check("share config: the caps and the ceiling, marked cache_only, without a login or the worker",
+      status == 200 and not sent and r.get_json() == {
+          "enabled": True, "available": True, "cache_only": True, "bitrates_mbps": [5, 10, 20, 40, 80, 0],
+          "default_mbps": 20, "max_output_fps": 240}, (status, r.get_json(), sent))
+check("share config: unknown link -> 404", share_get("public_share_interp_config", "nope")[0] == 404)
+
+status, r, sent = share_seg()
+check("share seg: a cached segment, as video/mp4, kept by nobody", status == 200 and r.get_data() == b"CACHED"
+      and r.mimetype == "video/mp4" and r.headers.get("Cache-Control") == "private, no-store", (status, dict(r.headers)))
+check("share seg: one GET with the token, to the cache only (nothing uploaded, nothing made)",
+      len(sent) == 1 and sent[0][0] == "GET" and "/v1/interp/cached/" in sent[0][1]
+      and sent[0][2].get("Authorization") == "Bearer tok", sent)
+shared_url = sent[0][1] if sent else ""
+check("share seg: 30 fps at o=120, cap 20 -> m4_h2160_r20", shared_url.endswith("/m4_h2160_r20/seg_00003.m4s"), shared_url)
+ns["get_authenticated_user"] = lambda: user
+ns["_interp_fps_cache"].clear()       # it still holds a frame rate from the checks above
+share_asked.clear()
+with app.test_request_context("/api/media/interp/seg?root=clips&path=shared/a.webm&o=120&mbps=20&name=seg_00003.m4s"):
+    ns["media_interp_segment"]()
+ns["get_authenticated_user"] = lambda: None
+check("share seg: the same key and variant as the library's player, so its cache is found",
+      shared_url and [c[1].replace("/seg/", "/cached/") for c in share_asked] == [shared_url], (share_asked, shared_url))
+status, r, sent = share_seg(name="meta.json", mbps="0", o="100")
+check("share seg: meta.json as JSON; no cap is r0, x3.33 is f100", status == 200 and r.mimetype == "application/json"
+      and sent[0][1].endswith("/f100_h2160_r0/meta.json"), (status, sent))
+
+for why, want, token, args in (
+        ("unknown link", 404, "nope", {}),
+        ("a file outside the shared folder", 403, "tok", {"path": "private/a.webm"}),
+        ("a folder whose name only starts the same", 403, "tok", {"path": "shared2/a.webm"}),
+        ("out of the folder with ..", 403, "tok", {"path": "shared/../private/a.webm"}),
+        ("the same path in another library", 403, "tok", {"root": "downloads"}),
+        ("no path", 403, "tok", {"path": ""}),
+        ("a file that is gone", 404, "tok", {"path": "shared/gone.mp4"}),
+        ("a file name the cache does not have", 400, "tok", {"name": "../../etc/passwd"}),
+        ("no file name", 400, "tok", {"name": ""}),
+        ("mbps=nan", 400, "tok", {"mbps": "nan"}), ("mbps=-1", 400, "tok", {"mbps": "-1"}),
+        ("mbps=1001", 400, "tok", {"mbps": "1001"}), ("mbps=x", 400, "tok", {"mbps": "x"}),
+        ("o=x", 400, "tok", {"o": "x"}), ("o=30 on 30 fps", 400, "tok", {"o": "30"})):
+    status, r, sent = share_seg(token, **args)
+    check(f"share seg: {why} -> {want}, the worker is not asked", status == want and not sent and r.is_json, (status, sent))
+ns["classify_media_path"] = lambda p: "image"
+status, r, sent = share_seg()
+check("share seg: not a video -> 400, the worker is not asked", status == 400 and not sent, (status, sent))
+ns["classify_media_path"] = lambda p: "video"
+
+for code in (404, 503):
+    share_worker["error"] = urllib.error.HTTPError("http://worker", code, "err", {}, io.BytesIO(b'{"error": "x", "upload": true}'))
+    status, r, sent = share_seg()
+    check(f"share seg: the worker says {code} -> {code}, asked once, nothing uploaded", status == code and len(sent) == 1
+          and r.get_json() == {"error": "Cached rendition unavailable"}, (status, sent))
+share_worker["error"] = urllib.error.URLError("connection refused")
+status, r, sent = share_seg()
+check("share seg: worker away -> 502, and its address is not told", status == 502
+      and r.get_json() == {"error": "Cached rendition unavailable"}, (status, r.get_json()))
 
 os.unlink(video.name)
 print("ALL PASS" if all(RESULTS) else f"{RESULTS.count(False)} FAILED")

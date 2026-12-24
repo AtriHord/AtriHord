@@ -59,7 +59,8 @@
     // Resolve the rendition before enabling the button so requestSession stays in the click gesture.
     Promise.all([
       AtriVr.loadVrApp(moduleUrl),
-      fetch(`${base}/3d/status?${new URLSearchParams({ root: file.root || '', path: file.path })}`)
+      !window.Stereo3d ? { state: 'none' }          // no 2D to 3D module on this server
+        : fetch(`${base}/3d/status?${new URLSearchParams({ root: file.root || '', path: file.path })}`)
         .then(r => r.ok ? r.json() : { state: 'none' }).then(playable).catch(() => ({ state: 'none' })),
     ]).then(([, st]) => {
       if (seq !== generation || item !== file) return;

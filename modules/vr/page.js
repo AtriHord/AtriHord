@@ -1,7 +1,7 @@
 /* Standalone discovery and the same immersive viewer used by desktop previews. */
 import { startVr } from './app.js';
 import { contextFromQuery, hasQueryContext, loadVrState, normalizeContext, sourceTitle } from './logic.js';
-import { discoverySpec, subjectItems, characterSource, HOME_LINKS } from './discovery.js';
+import { discoverySpec, subjectItems, characterSource, homeLinks } from './discovery.js';
 import { makeGetJson } from './sources.js';
 const $ = id => document.getElementById(id);
 let storage = null;
@@ -26,7 +26,7 @@ function destination(type, name, description, next) {
   $('vrDestinations').appendChild(b);
 }
 destination('home','Discover','Characters, faces and your library',{view:'home'});
-for (const [type,name,description] of HOME_LINKS) destination(type,name,description,{view:'wall',source:discoverySpec(type)});
+for (const [type,name,description] of homeLinks()) destination(type,name,description,{view:'wall',source:discoverySpec(type)});
 if (saved?.context) destination('resume','Resume last visit','Return to where you left off',saved.context);
 function renderSubjects(rows,append) {
   if(!append)grid.replaceChildren();

@@ -1,8 +1,8 @@
-"""2D -> 3D conversion (stereo3d.py + the /api/media/3d/* routes, the stereo3d
-settings and the config merge of a STAGED server.py), against a FAKE vision worker
+"""2D -> 3D conversion (the optional module modules/stereo3d: its engine.py, the /api/media/3d/*
+routes and its settings; and the config merge of a STAGED server.py), against a FAKE vision worker
 (a real HTTP server on localhost speaking /v1/stereo/*, vision_worker.py's contract)
 and a temp cache folder. The server's functions come out of its AST like in every
-other harness; stereo3d.py is imported from next to the server file.
+other harness; the module is loaded by module_part.py, with those functions as its exports.
 
   venv/bin/python stereo3d_check.py /tmp/.../server.py     (via writeguard.py in run_all.sh)
 
@@ -24,9 +24,12 @@ import urllib.parse
 BASE = os.environ.get("ATRIHORD_DIR") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SERVER = os.path.abspath(sys.argv[1])
 sys.path.insert(0, BASE)
-sys.path.insert(0, os.path.dirname(SERVER))      # stereo3d.py of the stage (or the repo) first
+sys.path.insert(0, os.path.dirname(SERVER))
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
-import stereo3d  # noqa: E402
+import module_part  # noqa: E402
+
+stereo3d = module_part.submodule(SERVER, "stereo3d", "engine")      # of the stage (or the repo) first
 
 TMP = tempfile.mkdtemp(prefix="stereo3d_check_")
 LIB = os.path.join(TMP, "lib")
@@ -1174,7 +1177,7 @@ svc_t3, _ = fresh("turn3.json")
 svc_t3.turn_fn = lambda r, p: 1 / 0               # a broken turn source must not break conversion
 media("downloads", "t/broken.mp4", 4020, 1_600_000_100)
 check("turn: an error in the turn lookup means no turn", svc_t3.request("downloads", "t/broken.mp4")["status"] == "queued")
-src_s = open(SERVER, encoding="utf-8").read()
+src_s = open(os.path.join(module_part.source(SERVER, "stereo3d"), "server", "__init__.py"), encoding="utf-8").read()
 check("wiring: the server hands the service its effective turn (turn_of)", "turn_fn=lambda r, p: turn_of(r, p)[0]" in src_s)
 svc_t.clear_queue()
 
@@ -1437,7 +1440,7 @@ check("gating: picture batching groups one lane only (viewing pictures together,
       len(jobs) == 1 and len(jobs[0]["names"]) == 2, [j["names"] for j in jobs])
 svc.clear_queue()
 
-# ================================================================== the routes, settings and config of server.py
+# ================================================================== the module's routes and settings, server.py's config
 tree = ast.parse(open(SERVER, encoding="utf-8").read())
 defs = {}
 ns = {"__name__": "harness", "__file__": os.path.join(BASE, "server.py")}
@@ -1472,24 +1475,50 @@ def load(name):
     resolve_names(lambda: exec(code, ns))
 
 
-check("server.py imports stereo3d", "stereo3d" in {a.name for n in tree.body if isinstance(n, ast.Import) for a in n.names})
-ns["stereo3d"] = stereo3d
+check("server.py itself has no 3D code: no import, no route, no settings", "stereo3d" not in {a.name for n in tree.body if isinstance(n, ast.Import) for a in n.names}
+      and not [n for n in defs if "stereo3d" in n.lower() or n.startswith(("media_3d_", "settings_3d", "public_share_3d_"))])
 ns["CONFIG_FILE"] = os.path.join(TMP, "config.json")
 ns["INDEXER_CONFIG_FILE"] = os.path.join(TMP, "indexer_config.json")
 ns["BASE_DIR"] = TMP
 user = {"username": "alice", "role": "admin"}
 ns["get_authenticated_user"] = lambda: user
-for n in ("app", "DEFAULT_CONFIG", "load_config", "stereo3d_settings", "is_admin", "require_admin", "media_3d_list",
-          "media_3d_status", "media_3d_convert", "media_3d_queue_delete", "media_3d_retry", "media_3d_file",
-          "settings_3d", "settings_3d_cache_clear", "content_disposition_header", "get_settings", "put_settings",
-          "_settings_field", "_coerce_setting", "settings_values", "SETTINGS_SCHEMA", "_settings_write_lock",
-          "_atomic_json_write", "_dig", "_read_indexer_config", "auto_trash_reasons", "_stereo3d_clean_path",
-          "media_3d_view", "_stereo3d_view_retry_after", "_STEREO3D_VIEW_RATE_PER_MIN", "_stereo3d_view_hits",
-          "_stereo3d_view_lock"):
+for n in ("app", "DEFAULT_CONFIG", "load_config", "is_admin", "require_admin", "content_disposition_header",
+          "get_settings", "put_settings", "_settings_field", "_coerce_setting", "settings_values", "SETTINGS_READERS",
+          "SETTINGS_CHECKS", "SETTINGS_SCHEMA", "_settings_write_lock", "_atomic_json_write", "_dig",
+          "_read_indexer_config", "auto_trash_reasons"):
     load(n)
 app = ns["app"]
 ns["CONFIG"] = json.loads(json.dumps(ns["DEFAULT_CONFIG"]))
 ns["DEFAULT_ROOT_ID"] = "downloads"
+check("without the module: no stereo3d defaults and no settings section", "stereo3d" not in ns["DEFAULT_CONFIG"]
+      and "stereo3d" not in {s["id"] for s in ns["SETTINGS_SCHEMA"]} and ns["_settings_field"]("stereo3d.enabled") is None)
+
+
+def server_name(name):
+    """What server.py exports: its own, or for what this harness never calls a stand-in that says so."""
+    if name in ns:
+        return ns[name]
+    try:
+        load(name)
+        return ns[name]
+    except Exception as exc:
+        def missing(*a, _name=name, _why=exc, **kw):
+            raise AssertionError("the harness has no %s (%s)" % (_name, _why))
+        return missing
+
+
+PART = module_part.load(SERVER, "stereo3d", server_name, base_dir=TMP, app=app, config=ns["CONFIG"],
+                        schema=ns["SETTINGS_SCHEMA"], defaults=ns["DEFAULT_CONFIG"], readers=ns["SETTINGS_READERS"],
+                        checks=ns["SETTINGS_CHECKS"])
+m = PART.names                     # the module's own names
+ns["MODULES"] = PART.host          # server.py asks it (module_feature, modules_emit)
+
+
+def both(name, value):
+    """Replace something of server.py, for server.py and for the module that was given it."""
+    ns[name] = m[name] = value
+
+
 
 # ---- defaults, schema, config merge
 d3 = ns["DEFAULT_CONFIG"]["stereo3d"]
@@ -1497,9 +1526,9 @@ check("defaults: the user's answers (2160 long side, 150 GB, 7 days backfill)", 
       and d3["cache_max_gb"] == 150 and d3["favorites_backfill_days"] == 7 and d3["divergence"] == 2.0
       and d3["convergence"] == 0.5 and d3["favorites_auto"] is True and (d3["mbps_1080"], d3["mbps_1440"], d3["mbps_2160"]) == (30, 50, 80), d3)
 check("defaults: no vr_share / SMB settings in the stereo3d section", not any("share" in k for k in d3))
-stereo_defaults_ast = next(v for k, v in zip(defs["DEFAULT_CONFIG"].value.keys,
-                                           defs["DEFAULT_CONFIG"].value.values)
-                           if isinstance(k, ast.Constant) and k.value == "stereo3d")
+stereo_defaults_ast = next(n.value for n in ast.parse(open(os.path.join(module_part.source(SERVER, "stereo3d"), "server",
+                           "settings.py"), encoding="utf-8").read()).body
+                           if isinstance(n, ast.Assign) and n.targets[0].id == "DEFAULTS")
 try:
     literal_defaults = ast.literal_eval(stereo_defaults_ast)
 except (ValueError, TypeError):
@@ -1546,29 +1575,35 @@ with app.test_request_context("/api/settings", method="PUT", json={"values": {"s
 saved = json.load(open(ns["CONFIG_FILE"]))
 check("settings: PUT stores the stereo3d keys in config.json and stereo3d_settings() merges them over the defaults",
       saved["stereo3d"]["cache_max_gb"] == 200 and saved["stereo3d"]["max_eye_long_side"] == 2560
-      and ns["stereo3d_settings"]()["cache_max_gb"] == 200 and ns["stereo3d_settings"]()["divergence"] == 2.0, saved.get("stereo3d"))
+      and m["stereo3d_settings"]()["cache_max_gb"] == 200 and m["stereo3d_settings"]()["divergence"] == 2.0, saved.get("stereo3d"))
 with app.test_request_context("/api/settings", method="PUT", json={"values": {"stereo3d.cache_max_gb": 1, "stereo3d.divergence": 2.5}}):
     resp = resolve_names(lambda: ns["put_settings"]())
 status = resp[1] if isinstance(resp, tuple) else resp.status_code
 check("settings: an out-of-range value rejects the whole PUT, nothing written",
       status == 400 and json.load(open(ns["CONFIG_FILE"]))["stereo3d"].get("divergence") != 2.5)
-# load_config merges a partial stereo3d block instead of replacing it
+# At start server.py reads config.json before the module is there; a partial stereo3d block gets the module's
+# defaults when it loads, and the file keeps what it says.
+PLAIN = {k: v for k, v in ns["DEFAULT_CONFIG"].items() if k != "stereo3d"}
 with open(ns["CONFIG_FILE"], "w") as fh:
     json.dump({"stereo3d": {"cache_max_gb": 99}}, fh)
+ns["DEFAULT_CONFIG"] = json.loads(json.dumps(PLAIN))
 cfg = ns["load_config"]()
-check("config: load_config deep-merges the stereo3d block (partial file keeps the other defaults)",
+check("config: load_config keeps the stereo3d block of config.json without the module",
+      cfg["stereo3d"] == {"cache_max_gb": 99} and json.load(open(ns["CONFIG_FILE"]))["stereo3d"] == {"cache_max_gb": 99}, cfg.get("stereo3d"))
+module_part.load(SERVER, "stereo3d", server_name, base_dir=TMP, config=cfg, defaults=ns["DEFAULT_CONFIG"])
+check("config: loading the module merges the stereo3d block (partial file keeps the other defaults)",
       cfg["stereo3d"]["cache_max_gb"] == 99 and cfg["stereo3d"]["divergence"] == 2.0 and cfg["stereo3d"]["max_eye_long_side"] == 2160, cfg["stereo3d"])
 
 # ---- routes against the real service and fake worker
 svc, qpath = fresh()
-ns["stereo3d_service"] = lambda: svc
-ns["CONFIG"] = {"stereo3d": dict(CFG)}
+m["stereo3d_service"] = lambda: svc
+both("CONFIG", {"stereo3d": dict(CFG)})
 VISIBLE = {"alice": {"downloads", "jellyfin"}, "guest1": {"downloads"}, None: set()}
 CUR = {"user": {"username": "alice", "role": "admin"}}
-ns["get_authenticated_user"] = lambda: CUR["user"]
-ns["root_visible_to"] = lambda u, root: root in VISIBLE.get((u or {}).get("username"), set())
-ns["user_favorites"] = lambda name: {"downloads": {"r/route.mp4": 1.0}} if name == "alice" else {}
-ns["stereo3d_settings"] = lambda: dict(CFG)
+both("get_authenticated_user", lambda: CUR["user"])
+both("root_visible_to", lambda u, root: root in VISIBLE.get((u or {}).get("username"), set()))
+both("user_favorites", lambda name: {"downloads": {"r/route.mp4": 1.0}} if name == "alice" else {})
+m["stereo3d_settings"] = lambda: dict(CFG)
 client = app.test_client()
 
 
@@ -1672,9 +1707,9 @@ check("route settings/3d/cache: DELETE clears the cache", r.get_json() == {"remo
 
 # ---- POST /api/media/3d/view (P8 V1): any signed-in role that sees the root, same answer as /status
 svc, qpath = fresh()
-ns["stereo3d_service"] = lambda: svc
+m["stereo3d_service"] = lambda: svc
 VISIBLE["user1"] = {"downloads"}
-ns["_stereo3d_view_hits"].clear()
+m["_stereo3d_view_hits"].clear()
 for rel in ("v/one.mp4", "v/two.mp4", "v/three.mp4", "v/pic.jpg"):
     media("downloads", rel, 6000 + len(rel))
 media("jellyfin", "j/hidden.mp4", 6100)
@@ -1801,7 +1836,7 @@ check("route view: leave:false is a view", view("downloads", "v/two.mp4", leave=
 as_role("alice", "admin")
 
 # rate limit: per user, 30 a minute, 429 with retry_after_s; other users unaffected
-ns["_stereo3d_view_hits"].clear()
+m["_stereo3d_view_hits"].clear()
 codes = [view("downloads", "v/three.mp4").status_code for _ in range(32)]
 r = view("downloads", "v/three.mp4")
 check("route view: 30 requests a minute pass, the 31st is 429", codes[:30] == [200] * 30 and codes[30:] == [429, 429]
@@ -1813,33 +1848,91 @@ check("route view: the 429 names retry_after_s (1..60) and sets Retry-After",
 as_role("guest1", "guest")
 check("route view: another user is not limited by it", view("downloads", "v/three.mp4").status_code == 200)
 as_role("alice", "admin")
-retry = ns["_stereo3d_view_retry_after"]
+retry = m["_stereo3d_view_retry_after"]
 t0 = time.time()
-ns["_stereo3d_view_hits"].clear()
+m["_stereo3d_view_hits"].clear()
 for _ in range(30):
     retry("rate_user", t0)
 check("route view: the window slides - blocked at +30 s, free again after a minute",
       retry("rate_user", t0 + 30) > 0 and retry("rate_user", t0 + 59) > 0 and retry("rate_user", t0 + 60.5) == 0)
 check("route view: refused requests are not counted (a 429 does not extend the block)",
-      (lambda: (ns["_stereo3d_view_hits"].clear(), [retry("u2", t0) for _ in range(30)], [retry("u2", t0 + 20) for _ in range(50)],
+      (lambda: (m["_stereo3d_view_hits"].clear(), [retry("u2", t0) for _ in range(30)], [retry("u2", t0 + 20) for _ in range(50)],
                 retry("u2", t0 + 61))[3])() == 0)
-ns["_stereo3d_view_hits"].clear()
+m["_stereo3d_view_hits"].clear()
 svc.clear_queue()
 
 # ---- the cache folder is never touched when it is missing: routes answer, nothing is created
 CFG["cache_dir"] = os.path.join(TMP, "still_missing")
-ns["stereo3d_settings"] = lambda: dict(CFG)
+m["stereo3d_settings"] = lambda: dict(CFG)
 check("routes with no cache folder: list is empty, settings/3d reports the problem, nothing created",
       do("get", "/api/media/3d/list").get_json()["items"] == []
       and "does not exist" in do("get", "/api/settings/3d").get_json()["cache"]["problem"]
       and not os.path.exists(CFG["cache_dir"]))
 CFG["cache_dir"] = CACHE
 
+# ---- the removal note: what stays on the disk
+svc.clear_cache()
+note = PART.host.get("stereo3d.leaves")
+check("removing: nothing is said about an empty cache", note() == "", note())
+media("downloads", "z/kept.mp4", 5000)
+svc.request("downloads", "z/kept.mp4", stereo3d.LANE_MANUAL, "alice")
+drive(svc, 1)
+zk = next(k for k, i in svc.queue.items.items() if i["path"] == "z/kept.mp4")
+FW.finish(zk)
+svc.step()
+check("removing: the note names the number of conversions, the size and the folder", CACHE in note()
+      and "%d conversions" % len(svc.index().entries) in note() and " GB in " in note(), note())
+
+# ---- what the server asks the module, and the restart
+check("provided: the finished conversions, the redo counts, the worker page's part",
+      ("downloads", "z/kept.mp4") in PART.host.get("stereo3d.ready_paths")()
+      and PART.host.get("stereo3d.redo_counts")() == svc.redo_counts()
+      and set(PART.host.get("stereo3d.worker_status")()) == {"enabled", "queue"})
+
+for name in ("three_d_filter", "is_three_d"):
+    load(name)
+
+
+def only_3d(root, path):
+    ready = resolve_names(lambda: ns["three_d_filter"]({"stereo": "1"}))
+    return resolve_names(lambda: ns["is_three_d"](ready, root, path))
+
+
+check("3D only: finds a converted file and one that is 3D by nature, not the rest; no filter unless asked",
+      only_3d("downloads", "z/kept.mp4") and only_3d("downloads", "z/Show VR180.mp4") and not only_3d("downloads", "z/other.mp4")
+      and ns["three_d_filter"]({}) is None)
+del ns["MODULES"]
+check("3D only without the module: still the files that are 3D by nature, and only those",
+      only_3d("downloads", "z/Show VR180.mp4") and not only_3d("downloads", "z/kept.mp4"))
+ns["MODULES"] = PART.host
+
+
+class Restart:
+    def __init__(self):
+        self.probes, self.exits = {}, {}
+
+    def add_probe(self, label, fn):
+        self.probes[label] = fn
+
+    def on_exit(self, label, fn):
+        self.exits[label] = fn
+
+
+restart = Restart()
+again = module_part.load(SERVER, "stereo3d", server_name, base_dir=TMP, restart=restart)
+probe = restart.probes["3D conversion"]
+idle = list(probe() or [])
+again.names["_stereo3d_stepping"].set()
+check("restart: it waits for a dispatcher step and saves the 3D queue on the way out", idle == []
+      and list(probe()) == ["3D dispatcher step (upload or collect)"] and list(restart.exits) == ["3D queue"], (idle, probe()))
+
 # ---- threads and wiring present in the source
-src = open(SERVER, encoding="utf-8").read()
+src = open(os.path.join(module_part.source(SERVER, "stereo3d"), "server", "__init__.py"), encoding="utf-8").read()
 check("wiring: dispatcher and maintenance threads are started", "target=_stereo3d_loop" in src and "target=_stereo3d_maintenance_loop" in src)
+check("wiring: the threads start with the server, not when the module is loaded", "core.on_start(stereo3d_start)" in src
+      and not [t.name for t in threading.enumerate() if t.name.startswith("stereo3d")])
 check("wiring: the service is built with the app dir and /data2 forbidden", 'forbidden_dirs=(BASE_DIR, "/data2")' in src)
-check("wiring: no vr_share/SMB hook in the stereo3d code", "_vr_sync_now" not in src[src.index("# 2D -> 3D conversion (stereo3d.py)"):src.index("# Settings page (web_files")])
+check("wiring: no vr_share/SMB hook in the stereo3d code", "_vr_sync_now" not in src)
 
 shutil.rmtree(TMP, ignore_errors=True)
 print("ALL PASS" if all(RESULTS) else f"{RESULTS.count(False)} FAILED")

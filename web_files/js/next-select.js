@@ -792,6 +792,7 @@
     $("nxSelDownload").addEventListener("click", bulkDownload);
     $("nxSelShare").addEventListener("click", bulkShare);
     $("nxSel3d").addEventListener("click", bulkConvert3d);
+    $("nxSel3d").hidden = !window.Stereo3d;          // the 2D -> 3D module is not installed
     $("nxSelDelete").addEventListener("click", () => openDeleteDialog(selectedItems(), null));
     const mode = $("selectModeBtn");
     if (mode) mode.addEventListener("click", () => setDragMode(!dragMode));

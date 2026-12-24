@@ -8,7 +8,8 @@ No Flask, no server.py, nothing outside a temp folder: modules are written into 
 module_manager and loaded into a fake app. Covers: the manifest rules for server files; that a module with server
 code waits for the next server start and is then put in place, both halves or neither; that the code a running
 server loaded is never changed under it; every door of Core; all-or-nothing on a failing module; "requires";
-events; what state() and overview() say along the way.
+events; settings from modules; the stand-in for the server's decorators, and that tools/module_names.py knows it;
+what state() and overview() say along the way.
 """
 import json
 import os
@@ -528,6 +529,145 @@ def register(core):
     os.makedirs(web("aslots"))
     for mid in ("aslots", "bslots"):
         shutil.rmtree(web(mid))
+
+    # ---- settings from modules ------------------------------------------------------------------------------------------
+    SETTER = """
+def problems(clean):
+    return {"tint.cap": "must be one of the caps"} if clean.get("tint.cap") not in (None, 10, 20) else {}
+
+def register(core):
+    core.settings({"id": "tint", "title": "Tint"},
+                  [{"key": "tint.on", "type": "bool", "label": "On"}],
+                  defaults={"tint": {"on": True, "cap": 10, "list": [1]}, "loose": 3}, after=%r)
+    core.settings("tint", [{"key": "tint.cap", "type": "int", "label": "Cap"}], after="", check=problems)
+    core.settings("general", [{"key": "loose", "type": "int", "label": "Loose"}], after="b")
+    core.settings("general", [{"key": "first", "type": "int", "label": "First"}], after="", read={"first": lambda: 7})
+    core.settings("general", [{"key": "tint.list", "type": "ints", "label": "Last"}], after="nobody has this key")
+"""
+
+    def book(config=None):
+        return module_host.Settings(
+            [{"id": "general", "title": "General", "fields": [{"key": k, "type": "int", "label": k} for k in ("a", "b", "c")]},
+             {"id": "zoo", "title": "Zoo", "fields": [{"key": "z", "type": "int", "label": "z"}]}],
+            {"a": 1, "b": 2, "c": 3, "z": 4}, {"a": 1, "b": 2, "c": 3, "z": 4} if config is None else config, {}, [])
+
+    def with_module(server, config=None, extra=()):
+        """A start with these modules only: (host, settings book)."""
+        for mid in mm.server_installed():
+            shutil.rmtree(srv(mid))
+            shutil.rmtree(web(mid), ignore_errors=True)
+        for mid, text in [("setter", server)] + list(extra):
+            write_module(mid, server={"__init__.py": text})
+            mm.install_local(mid)
+        b = book(config)
+        return restart(settings=b), b
+
+    before = json.dumps([book().schema, book().defaults])
+    h, b = with_module(SETTER % "general")
+    general = [f["key"] for f in b.section("general")["fields"]]
+    check(h.running("setter") and [s["id"] for s in b.schema] == ["general", "tint", "zoo"], "a module's section goes behind the one it names")
+    check([f["key"] for f in b.section("tint")["fields"]] == ["tint.cap", "tint.on"], "more fields in the module's own section; \"\" puts them first")
+    check(general == ["first", "a", "b", "loose", "c", "tint.list"],
+          "fields in one of the server's sections: first, behind a named field, and last when that field is not there")
+    check(b.defaults["tint"]["cap"] == 10 and b.defaults["loose"] == 3, "the defaults are the server's defaults")
+    check(b.config["tint"] == {"on": True, "cap": 10, "list": [1]} and b.config["loose"] == 3
+          and b.config["tint"] is not b.defaults["tint"] and b.config["tint"]["list"] is not b.defaults["tint"]["list"],
+          "what config.json lacks is filled in, with a copy")
+    check(b.readers["first"]() == 7 and len(b.checks) == 1 and b.checks[0][0] == ("tint.cap",)
+          and b.checks[0][1]({"tint.cap": 11}) == {"tint.cap": "must be one of the caps"} and b.checks[0][1]({"tint.cap": 20}) == {},
+          "a reader for its key; a check with the keys of its own call")
+    cfg = {"a": 1, "tint": {"cap": 20, "old": "kept"}, "loose": 9}
+    h, b = with_module(SETTER % "general", cfg)
+    check(cfg["tint"] == {"cap": 20, "old": "kept", "on": True, "list": [1]} and cfg["loose"] == 9, "what config.json holds wins over the defaults")
+    cfg = {"tint": "broken by hand"}
+    h, b = with_module(SETTER % "general", cfg)
+    check(h.running("setter") and cfg["tint"] == "broken by hand", "a block that is no block in config.json is left as it is")
+    h, b = with_module(SETTER % "a section of a module that is not installed")
+    check([s["id"] for s in b.schema] == ["general", "zoo", "tint"], "a section whose \"after\" is not there goes last")
+    h, b = with_module(SETTER % "")
+    check([s["id"] for s in b.schema] == ["tint", "general", "zoo"], "after \"\": the first section")
+
+    h, b = with_module(SETTER % "general" + "    raise RuntimeError('late')\n")
+    check(not h.running("setter") and json.dumps([b.schema, b.defaults]) == before and not b.readers and not b.checks
+          and "tint" not in b.config, "a module that fails after asking leaves no setting behind")
+    one = 'def register(core):\n    core.settings(%s)\n'
+    ok_field = '[{"key": "new", "type": "int", "label": "New"}]'
+    for args, needle, what in (
+            ('"general", [{"key": "a", "type": "int", "label": "A"}]', "exist already: a", "a key the server has"),
+            ('"nowhere", %s, defaults={"new": 1}' % ok_field, "no settings section 'nowhere'", "a section that does not exist"),
+            ('{"id": "zoo", "title": "Zoo"}, %s, defaults={"new": 1}' % ok_field, "section 'zoo' already", "a new section with a taken id"),
+            ('{"id": "x"}, %s, defaults={"new": 1}' % ok_field, "a new settings section is", "a new section without a title"),
+            ('"general", %s' % ok_field, "'new' has no default", "a field without a default"),
+            ('"general", %s, defaults={"new": 1, "z": 5}' % ok_field, "defaults that exist already: z", "a default the server has"),
+            ('"general", [{"key": "new", "type": "int"}], defaults={"new": 1}', "needs a key, a type and a label", "a field without a label"),
+            ('"general", [], defaults={"new": 1}', "needs a key", "no field at all"),
+            ('"general", %s, defaults={"new": {1}}' % ok_field, "plain JSON", "a default that is no JSON"),
+            ('"general", %s, defaults={"new": 1}, read={"other": len}' % ok_field, "names no field of this call", "a reader for another key")):
+        h, b = with_module(one % args)
+        err = h.state()["setter"]["error"] or ""
+        check(needle in err and json.dumps([b.schema, b.defaults]) == before, "refused: %s (%s)" % (what, err))
+    h, b = with_module(one % ('"general", %s, defaults={"new": 1}' % ok_field),
+                       extra=[("setter-two", one % ('"general", %s, defaults={"new": 2}' % ok_field))])
+    check(h.running("setter") and not h.running("setter-two") and b.defaults["new"] == 1, "two modules cannot have the same key: the second is left out")
+    h = restart()
+    check("takes no settings" in h.state()["setter"]["error"], "a host without settings refuses the module that asks for some")
+    for mid in ("setter", "setter-two"):
+        shutil.rmtree(srv(mid))
+        shutil.rmtree(web(mid))
+
+    # ---- decorators of the server on a moved section's views --------------------------------------------------------------
+    LATE = """import module_host
+NAMES = ("guard",)
+guard = module_host.late_decorator(globals(), "guard")
+
+@guard
+def view(x):
+    "what it does"
+    return "in " + x
+
+def register(core):
+    core.provide("late.view", view)
+    core.provide("late.unbound", module_host.late_decorator({}, "nobody")(lambda: "in"))
+    core.bind(globals(), NAMES)
+"""
+    door = {"open": False}
+
+    def guard(fn):
+        return lambda *a: fn(*a) if door["open"] else "refused"
+    h, b = with_module(LATE)
+    check("does not export 'guard'" in (h.state()["setter"]["error"] or ""), "the name of a late decorator is asked for like any other")
+    h = restart(exports={"guard": guard})
+    view = h.get("late.view")
+    check(h.running("setter") and view.__name__ == "view" and view.__doc__ == "what it does", "a view under a late decorator keeps its name")
+    check(view("x") == "refused", "... and is refused by the server's real decorator")
+    door["open"] = True
+    check(view("x") == "in x", "... which also lets it through")
+    try:
+        got = h.get("late.unbound")()
+    except (KeyError, RecursionError) as exc:
+        got = type(exc).__name__
+    check(got == "KeyError", "a late decorator nobody bound never runs the view (%s)" % got)
+    space = {}
+    space["g"] = module_host.late_decorator(space, "g")
+    try:
+        got = space["g"](lambda: "in")()
+    except (KeyError, RecursionError) as exc:
+        got = type(exc).__name__
+    check(got == "RecursionError", "... nor one that still stands for itself (%s)" % got)
+    for mid in ("setter",):
+        shutil.rmtree(srv(mid))
+        shutil.rmtree(web(mid))
+    names_tool = os.path.join(ROOT, "tools", "module_names.py")
+    if os.path.isfile(names_tool):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("module_names", names_tool)
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        path = os.path.join(tmp, "late.py")
+        for text, want in ((LATE, ([], [])), (LATE.replace('("guard",)', "()"), (["guard"], []))):
+            with open(path, "w") as f:
+                f.write(text)
+            check(tool.check(path) == want, "module_names.py: a late decorator counts as asked for only when NAMES has it %s" % (want,))
 
     # ---- the modules in this checkout ---------------------------------------------------------------------------------
     real = os.path.join(ROOT, "modules")

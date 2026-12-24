@@ -3,10 +3,11 @@ favourites lane; audio, folders and guests are ignored; unfavouriting takes a st
 item back out, leaves a running job alone and drops the eviction protection (unless another
 admin keeps the file); a manual request moves an item to the manual lane; the backfill queues
 exactly the favourites inside the window, newest first, idempotently, and respects the
-evicted-for-space record. Out of a STAGED server.py's AST (set_favorite, the hook, the
-admin-favourites feed, media_favorite, put_settings, the backfill loop) over the real
-stereo3d.py next to it (a temp queue, cache and library; the vision worker is never reached -
-nothing here needs one, and a dead address proves it).
+evicted-for-space record. Out of a STAGED server.py's AST (set_favorite, media_favorite,
+put_settings and what they announce to modules) over the real module modules/stereo3d (the hook,
+the admin-favourites feed, the backfill loop; loaded by module_part.py) with a temp queue, cache
+and library; the vision worker is never reached - nothing here needs one, and a dead address
+proves it.
 
   venv/bin/python favorites3d_check.py /tmp/.../server.py     (via writeguard.py in run_all.sh)
 """
@@ -24,9 +25,12 @@ import types
 BASE = os.environ.get("ATRIHORD_DIR") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SERVER = os.path.abspath(sys.argv[1])
 sys.path.insert(0, BASE)
-sys.path.insert(0, os.path.dirname(SERVER))      # stereo3d.py of the stage (or the repo) first
+sys.path.insert(0, os.path.dirname(SERVER))
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
-import stereo3d  # noqa: E402
+import module_part  # noqa: E402
+
+stereo3d = module_part.submodule(SERVER, "stereo3d", "engine")      # of the stage (or the repo) first
 
 TMP = tempfile.mkdtemp(prefix="favorites3d_check_")
 LIB = os.path.join(TMP, "lib")
@@ -87,20 +91,19 @@ def load(name):
 
 
 src = open(SERVER, encoding="utf-8").read()
-ns["stereo3d"] = stereo3d
+msrc = open(os.path.join(module_part.source(SERVER, "stereo3d"), "server", "__init__.py"), encoding="utf-8").read()
 ns["FAVORITES_FILE"] = os.path.join(TMP, "favorites.json")
 ns["CONFIG_FILE"] = os.path.join(TMP, "config.json")
 ns["INDEXER_CONFIG_FILE"] = os.path.join(TMP, "indexer_config.json")
 ns["BASE_DIR"] = TMP
 for n in ("app", "DEFAULT_ROOT_ID", "DEFAULT_CONFIG", "is_admin", "require_admin", "_favorites", "_favorites_lock",
-          "user_favorites", "_favorite_listeners", "set_favorite", "media_favorite", "_stereo3d", "_stereo3d_admin_names",
-          "stereo3d_is_favourite", "stereo3d_favorite_changed", "stereo3d_admin_favourites",
-          "_stereo3d_backfill_signature", "_stereo3d_backfill_wake", "_stereo3d_backfill_loop", "_atomic_json_write",
-          "get_settings", "put_settings", "_settings_field", "_coerce_setting", "settings_values", "SETTINGS_SCHEMA",
+          "user_favorites", "_favorite_listeners", "_announce_favorite", "set_favorite", "media_favorite", "_atomic_json_write",
+          "get_settings", "put_settings", "_settings_field", "_coerce_setting", "settings_values", "SETTINGS_READERS",
+          "SETTINGS_CHECKS", "SETTINGS_SCHEMA",
           "_settings_write_lock", "_dig", "_read_indexer_config", "auto_trash_reasons", "load_config"):
     load(n)
 app = ns["app"]
-ns["_favorite_listeners"].append(ns["stereo3d_favorite_changed"])     # what server.py does at import
+ns["_favorite_listeners"].append(ns["_announce_favorite"])            # what server.py does at import
 ns["CONFIG"] = json.loads(json.dumps(ns["DEFAULT_CONFIG"]))
 
 USERS = [{"username": "alice", "role": "admin"}, {"username": "bob", "role": "admin"},
@@ -119,10 +122,30 @@ def lib_resolve(root, path):
 
 ns["resolve_media_path"] = lib_resolve
 
+
+def server_name(name):
+    """What server.py exports: its own, or for what this harness never calls a stand-in that says so."""
+    if name in ns:
+        return ns[name]
+    try:
+        load(name)
+        return ns[name]
+    except Exception as exc:
+        def missing(*a, _name=name, _why=exc, **kw):
+            raise AssertionError("the harness has no %s (%s)" % (_name, _why))
+        return missing
+
+
+PART = module_part.load(SERVER, "stereo3d", server_name, base_dir=TMP, app=app, config=ns["CONFIG"],
+                        schema=ns["SETTINGS_SCHEMA"], defaults=ns["DEFAULT_CONFIG"], readers=ns["SETTINGS_READERS"],
+                        checks=ns["SETTINGS_CHECKS"])
+m = PART.names                     # the module's own names
+ns["MODULES"] = PART.host          # server.py announces "favorite.changed" and "settings.changed" to it
+
 CFG = {"enabled": True, "cache_dir": CACHE, "cache_max_gb": 150, "max_eye_long_side": 2160, "divergence": 2.0,
        "convergence": 0.5, "mbps_1080": 30, "mbps_1440": 50, "mbps_2160": 80, "favorites_auto": True,
        "favorites_backfill_days": 7, "max_attempts": 2}
-ns["stereo3d_settings"] = lambda: dict(CFG)
+m["stereo3d_settings"] = lambda: dict(CFG)
 DEAD = "http://127.0.0.1:1"          # nothing listens: any worker call fails at once
 svc_box = {}
 
@@ -134,15 +157,15 @@ def new_service():
         if os.path.exists(f):
             os.remove(f)
     ns["_favorites"].update(loaded=False, data={})
-    ns["_stereo3d"]["admins"] = (0.0, frozenset())
+    m["_stereo3d"]["admins"] = (0.0, frozenset())
     CFG.update(enabled=True, cache_dir=CACHE, cache_max_gb=150, favorites_auto=True, favorites_backfill_days=7)
     q = os.path.join(TMP, "queue.json")
     if os.path.exists(q):
         os.remove(q)
-    svc = stereo3d.Service(q, lambda: dict(CFG), lib_resolve, lambda: (DEAD, "tok"), ns["stereo3d_is_favourite"],
+    svc = stereo3d.Service(q, lambda: dict(CFG), lib_resolve, lambda: (DEAD, "tok"), m["stereo3d_is_favourite"],
                            forbidden_dirs=(BASE, "/data2"))
     svc_box["svc"] = svc
-    ns["stereo3d_service"] = lambda: svc
+    m["stereo3d_service"] = lambda: svc
     return svc
 
 
@@ -181,8 +204,9 @@ media("jellyfin", "j/film.mkv")
 
 # ================================================================== the hook
 check("wiring: set_favorite calls the 3D hook after its lock, the backfill thread is started and the settings page wakes it",
-      "listener(username, root_id, rel_path, on, stamp)" in src and "_favorite_listeners.append(stereo3d_favorite_changed)" in src
-      and "target=_stereo3d_backfill_loop" in src and "_stereo3d_backfill_wake.set()" in src)
+      "listener(username, root_id, rel_path, on, stamp)" in src and "_favorite_listeners.append(_announce_favorite)" in src
+      and 'core.on("favorite.changed", stereo3d_favorite_changed)' in msrc
+      and "target=_stereo3d_backfill_loop" in msrc and "_stereo3d_backfill_wake.set()" in msrc)
 
 svc = new_service()
 t0 = time.time()
@@ -242,13 +266,13 @@ CUR["user"] = USERS[0]
 
 # a failing 3D side never breaks favouriting
 svc = new_service()
-ns["stereo3d_service"] = lambda: (_ for _ in ()).throw(RuntimeError("queue file unreadable"))
+m["stereo3d_service"] = lambda: (_ for _ in ()).throw(RuntimeError("queue file unreadable"))
 count = fav("alice", "downloads", "a/one.mp4")
 check("hook: a failing 3D side does not break favouriting (count returned, favourite stored)", count == 1
       and "a/one.mp4" in ns["user_favorites"]("alice")["downloads"])
 count = fav("alice", "downloads", "a/one.mp4", False)
 check("hook: ... nor unfavouriting", count == 0)
-ns["stereo3d_service"] = lambda: svc
+m["stereo3d_service"] = lambda: svc
 
 # ================================================================== unfavourite
 svc = new_service()
@@ -269,10 +293,10 @@ check("unfavourite: a guest removing their own favourite of the same file leaves
 fav("bob", "downloads", "a/one.mp4")
 fav("alice", "downloads", "a/one.mp4", False)
 check("unfavourite: another admin still has it - the item stays queued and protected",
-      ("downloads", "a/one.mp4") in items(svc) and ns["stereo3d_is_favourite"]("downloads", "a/one.mp4"))
+      ("downloads", "a/one.mp4") in items(svc) and m["stereo3d_is_favourite"]("downloads", "a/one.mp4"))
 fav("bob", "downloads", "a/one.mp4", False)
 check("unfavourite: the last admin lets go - item dequeued, protection gone",
-      ("downloads", "a/one.mp4") not in items(svc) and not ns["stereo3d_is_favourite"]("downloads", "a/one.mp4"))
+      ("downloads", "a/one.mp4") not in items(svc) and not m["stereo3d_is_favourite"]("downloads", "a/one.mp4"))
 
 # a running job keeps running
 fav("alice", "downloads", "a/two.mp4")
@@ -312,11 +336,11 @@ k1 = cached(svc, "downloads", "a/one.mp4", last_watched=100.0)
 k2 = cached(svc, "downloads", "a/two.mp4", last_watched=200.0)
 k3 = cached(svc, "downloads", "a/pic3.jpg", last_watched=300.0)
 fav("alice", "downloads", "a/one.mp4")
-order = stereo3d.eviction_order(svc.index().entries, ns["stereo3d_is_favourite"], time.time())
+order = stereo3d.eviction_order(svc.index().entries, m["stereo3d_is_favourite"], time.time())
 check("protection: with both favourited the non-favourite goes first, the favourites last in LRU order",
       order == [k3, k1, k2], order)
 fav("alice", "downloads", "a/one.mp4", False)
-order = stereo3d.eviction_order(svc.index().entries, ns["stereo3d_is_favourite"], time.time())
+order = stereo3d.eviction_order(svc.index().entries, m["stereo3d_is_favourite"], time.time())
 check("protection: unfavourited, the cached entry stays but loses its protection (now evicted among the plain ones, LRU)",
       order == [k1, k3, k2] and k1 in svc.index().entries and svc.index().files_ok(k1), order)
 
@@ -441,21 +465,21 @@ ns["_favorites"].update(loaded=True, data={
     "alice": {"downloads": {"a/one.mp4": NOW - DAY, "a/song.mp3": NOW}},
     "bob": {"jellyfin": {"j/film.mkv": NOW - 2 * DAY}},
     "guest1": {"downloads": {"a/two.mp4": NOW}}})
-feed = sorted(ns["stereo3d_admin_favourites"]())
+feed = sorted(m["stereo3d_admin_favourites"]())
 check("feed: the admins' favourites only, with their stamps and roots (guests left out)",
       {(r, p) for _, r, p in feed} == {("downloads", "a/one.mp4"), ("downloads", "a/song.mp3"), ("jellyfin", "j/film.mkv")}
       and {p: ts for ts, r, p in feed}["j/film.mkv"] == NOW - 2 * DAY, feed)
-res = svc.backfill(ns["stereo3d_admin_favourites"]())
+res = svc.backfill(m["stereo3d_admin_favourites"]())
 check("feed -> backfill: the guest's file, audio and nothing else are left out", set(items(svc)) ==
       {("downloads", "a/one.mp4"), ("jellyfin", "j/film.mkv")} and res["queued"] == 2, sorted(items(svc)))
-sig0 = ns["_stereo3d_backfill_signature"]()
+sig0 = m["_stereo3d_backfill_signature"]()
 CFG["favorites_backfill_days"] = 14
 check("signature: the window, favorites_auto, enabled and the cache cap all move it",
-      ns["_stereo3d_backfill_signature"]() != sig0)
+      m["_stereo3d_backfill_signature"]() != sig0)
 CFG["favorites_backfill_days"] = 7
-check("signature: back to the old values, the old signature", ns["_stereo3d_backfill_signature"]() == sig0)
+check("signature: back to the old values, the old signature", m["_stereo3d_backfill_signature"]() == sig0)
 CFG["cache_max_gb"] = 151
-check("signature: a bigger cache (unblocks evicted favourites) moves it", ns["_stereo3d_backfill_signature"]() != sig0)
+check("signature: a bigger cache (unblocks evicted favourites) moves it", m["_stereo3d_backfill_signature"]() != sig0)
 CFG["cache_max_gb"] = 150
 
 # ================================================================== the loop: start-up run, then only on a change
@@ -493,9 +517,9 @@ class FastEvent:
 
 
 wake = FastEvent()
-ns["_stereo3d_backfill_wake"] = wake
-ns["time"] = types.SimpleNamespace(sleep=lambda s: None, time=time.time, strftime=time.strftime)
-th = threading.Thread(target=ns["_stereo3d_backfill_loop"], daemon=True)
+m["_stereo3d_backfill_wake"] = wake
+m["time"] = types.SimpleNamespace(sleep=lambda s: None, time=time.time, strftime=time.strftime)
+th = threading.Thread(target=m["_stereo3d_backfill_loop"], daemon=True)
 th.start()
 time.sleep(0.6)
 n1 = len(calls)
@@ -511,25 +535,36 @@ ns["_favorites"]["data"]["alice"]["downloads"]["a/mid.mp4"] = NOW - 9 * DAY
 time.sleep(0.5)
 check("loop: ... also without a wake-up (it looks every 30 s in production), and takes in the new window",
       len(calls) == 3 and ("downloads", "a/mid.mp4") in items(svc), len(calls))
-ns["time"] = time
+m["time"] = time
 
 # ================================================================== the settings page wakes it
 CUR["user"] = USERS[0]
-ns["_stereo3d_backfill_wake"] = threading.Event()
+
+
+class Recorded(threading.Event):
+    """Counts its wake-ups: the loop of the check above still runs and clears the event as soon as it is set."""
+    woken = 0
+
+    def set(self):
+        self.woken += 1
+        super().set()
+
+
+wake = m["_stereo3d_backfill_wake"] = Recorded()
 with app.test_request_context("/api/settings", method="PUT", json={"values": {"stereo3d.favorites_backfill_days": 14}}):
     resp = resolve_names(lambda: ns["put_settings"]())
 status = resp[1] if isinstance(resp, tuple) else resp.status_code
-check("settings: saving a stereo3d setting wakes the backfill", status == 200 and ns["_stereo3d_backfill_wake"].is_set())
+check("settings: saving a stereo3d setting wakes the backfill", status == 200 and wake.woken >= 1, (status, wake.woken))
 check("settings: the backfill window is a setting (0..3650 days, default 7)",
       ns["DEFAULT_CONFIG"]["stereo3d"]["favorites_backfill_days"] == 7
       and ns["_settings_field"]("stereo3d.favorites_backfill_days")["max"] == 3650)
-ns["_stereo3d_backfill_wake"].clear()
+wake.woken = 0
 other = next(f["key"] for s in ns["SETTINGS_SCHEMA"] if s["id"] != "stereo3d" for f in s["fields"]
              if f.get("type") == "bool" and not f["key"].startswith("indexer."))
 cur = ns["_dig"](ns["CONFIG"], other) if "_dig" in ns else None
 with app.test_request_context("/api/settings", method="PUT", json={"values": {other: bool(cur)}}):
     resp = resolve_names(lambda: ns["put_settings"]())
-check("settings: saving something else does not wake it", not ns["_stereo3d_backfill_wake"].is_set())
+check("settings: saving something else does not wake it", wake.woken == 0, wake.woken)
 
 shutil.rmtree(TMP, ignore_errors=True)
 print("ALL PASS" if all(RESULTS) else f"{RESULTS.count(False)} FAILED")

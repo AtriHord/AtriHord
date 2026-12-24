@@ -4,7 +4,7 @@
     python tests/ui/settings_preview_server.py [port]     # default 8793 -> http://127.0.0.1:8793/media.html#settings
 
 Serves web_files/. The settings, GPU and environment routes are the REAL ones, taken out of server.py and run
-on throw-away files; the rest of the API answers with small made-up data. The vision worker is a fake that keeps the
+on throw-away files; the 2D to 3D module (modules/stereo3d) is loaded beside them; the rest of the API answers with small made-up data. The vision worker is a fake that keeps the
 GPU setting with the real vision/gpus.py. What it shows is chosen with /__worker?cards=1|2|0 and
 /__worker?state=ok|down|old. Needs flask, numpy, pillow, psutil."""
 import ast
@@ -146,7 +146,9 @@ for name in ("get_settings", "put_settings", "settings_environment", "get_gpu_se
 ns["GPU"].sync()
 app = ns["app"]
 
-from flask import jsonify, request, send_from_directory      # noqa: E402
+from flask import jsonify, request, send_file, send_from_directory      # noqa: E402
+
+import module_pages                          # noqa: E402
 
 NOW = time.time()
 CANNED = {
@@ -204,12 +206,41 @@ def overview_3d():
                               {"key": "k2", "path": "a.jpg", "kind": "picture", "lane": "favorite", "state": "failed", "error": "NVENC open failed", "attempts": 2}]})
 
 
+def server_name(name):
+    """What server.py exports to a module."""
+    if name not in ns:
+        load_with_what_it_uses(name)
+    return ns[name]
+
+
+class Exports(dict):
+    def __missing__(self, name):
+        return server_name(name)
+
+
+# The 2D to 3D module, for its section and its settings; its card is answered above (that route came first), and its
+# threads are never started.
+module_pages.temp_install(("stereo3d",), "settings_preview_modules_")
+module_host = module_pages.imports()[0]
+MODULES = module_host.Host(app, TMP, cache_s=0, settings=module_host.Settings(
+    ns["SETTINGS_SCHEMA"], ns["DEFAULT_CONFIG"], ns["CONFIG"], ns["SETTINGS_READERS"], ns["SETTINGS_CHECKS"]))
+MODULES.exports = Exports()
+MODULES.load_all()
+ns["MODULES"] = MODULES
+
+
 @app.route("/<path:path>", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
 def anything(path):
     if "/" + path in CANNED:
         return jsonify(CANNED["/" + path])
     if path.startswith("api/"):
         return jsonify({}), (200 if request.method == "GET" else 501)
+    if path.startswith("js/modules/stereo3d/"):
+        full = module_pages.file("stereo3d", path[len("js/modules/stereo3d/"):])
+        return send_file(full, mimetype=module_pages.content_type(full)) if full else ("", 404)
+    if path == "media.html":
+        with open(os.path.join(WEB, path), encoding="utf-8") as fh:
+            return MODULES.page_html(path, fh.read())
     resp = send_from_directory(WEB, path)
     resp.headers["Cache-Control"] = "no-store"
     return resp

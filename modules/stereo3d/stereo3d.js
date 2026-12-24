@@ -1,15 +1,18 @@
 "use strict";
 
-/* The 2D -> 3D conversion, as the browser sees it (backend: stereo3d.py,
- * routes /api/media/3d/*). Shared by the media page (context menu, preview
- * button, select mode) and the settings page (the 3D card), so the wording of
- * a status and the rule for what can be converted live in one place.
+/* The 2D -> 3D conversion, as the browser sees it (backend: this module's
+ * server/, routes /api/media/3d/*). Shared by the media page (context menu,
+ * preview button, select mode) and the settings page (settings-3d.js), so the
+ * wording of a status and the rule for what can be converted live in one place.
+ *
+ * window.Stereo3d is also how a page - the VR viewer's included - knows that
+ * this module is there: without it none of them asks /api/media/3d/* anything.
  *
  * Converting is admin-only on the server; the pages only decide whether to
  * SHOW the controls, the server decides whether a request is allowed. */
 
 (function () {
-  // The same extension sets as stereo3d.py (VIDEO_EXTS / PICTURE_EXTS): audio,
+  // The same extension sets as stereo_names.py (VIDEO_EXTS / PICTURE_EXTS): audio,
   // animated GIFs and folders are not offered at all rather than refused later.
   const VIDEO_EXTS = [".mp4", ".webm", ".mkv", ".mov", ".avi", ".m4v"];
   const PICTURE_EXTS = [".jpg", ".jpeg", ".jfif", ".png", ".webp", ".bmp"];

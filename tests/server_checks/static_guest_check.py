@@ -58,7 +58,7 @@ def load(name):
 WEB = os.path.join(tmp, "web_files")
 files = {"index.html": "admin", "settings.html": "admin", "media.html": "m", "music.html": "m", "genres.html": "g",
          "music_share.html": "s", "public_share.html": "p", "js/app.js": "a", "js/settings.js": "s",
-         "js/media.js": "m", "js/stereo3d.js": "3", "js/media-select.js": "ms", "js/vendor/leaflet.js": "t",
+         "js/media.js": "m", "js/media-select.js": "ms", "js/vendor/leaflet.js": "t",
          "js/vendor/leaflet.LICENSE.txt": "lic",
          "js/media.js.bak_sourceid": "bak", "js/public_share.js": "ps", "css/main.css": "c", "downloads/x.jpg": "d"}
 for rel, text in files.items():
@@ -82,6 +82,13 @@ MANIFEST = {"id": "vr", "name": "VR viewer", "version": "1.0.0", "description": 
 SOURCE = os.path.join(tmp, "modules")
 for rel, text in dict(VR_FILES, **{"module.json": json.dumps(MANIFEST)}).items():
     full = os.path.join(SOURCE, "vr", *rel.split("/"))
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    open(full, "w").write(text)
+# ... and one of the 2D to 3D module's, browser-only here: only where its script may be loaded is looked at.
+for rel, text in {"module.json": json.dumps({"id": "stereo3d", "name": "2D to 3D", "version": "1.0.0", "description": "stand-in",
+                                             "files": ["module.json", "module.js", "stereo3d.js"], "public": ["stereo3d.js"]}),
+                  "module.js": "m", "stereo3d.js": "3"}.items():
+    full = os.path.join(SOURCE, "stereo3d", rel)
     os.makedirs(os.path.dirname(full), exist_ok=True)
     open(full, "w").write(text)
 mm.INSTALL_DIR = os.path.join(WEB, "js", "modules")
@@ -113,7 +120,7 @@ def get(filename, user):
 GUEST = {"username": "g", "role": "guest"}
 USERR = {"username": "u", "role": "user"}
 ADMIN = {"username": "a", "role": "admin"}
-SCRIPTS = ["js/stereo3d.js", "js/media-select.js", "js/vendor/leaflet.js", "js/media.js", "js/public_share.js"]
+SCRIPTS = ["js/modules/stereo3d/stereo3d.js", "js/media-select.js", "js/vendor/leaflet.js", "js/media.js", "js/public_share.js"]
 VR_SCRIPTS = ["js/modules/vr/vr-viewer.js", "js/modules/vr/vr-logic.js", "js/modules/vr/vendor/three.module.min.js",
               "js/modules/vr/app.js", "js/modules/vr/host.js", "js/modules/vr/page.js"]
 for who, u in (("guest", GUEST), ("user", USERR)):
@@ -122,6 +129,7 @@ for who, u in (("guest", GUEST), ("user", USERR)):
 check("admin: without the VR module vr.html is a 404", get("vr.html", ADMIN)[0] == 404, get("vr.html", ADMIN))
 check("the list no longer names vr.html: it comes with the module", "vr.html" not in ns["GUEST_ALLOWED_FILES"])
 mm.install_local("vr", source_dir=SOURCE)
+mm.install_local("stereo3d", source_dir=SOURCE)
 check("the VR stand-in is installed and brings vr.html", HOST.root_pages().get("vr.html", "").endswith("vr.html"), HOST.root_pages())
 for who, u in (("guest", GUEST), ("user", USERR)):
     check("%s: the VR module's scripts incl. its vendored library are 200" % who, all(get(s, u)[0] == 200 for s in VR_SCRIPTS),
@@ -157,7 +165,7 @@ check("admin: everything incl. admin pages, scripts and vendor, and vr.html",
                                             "js/modules/vr/vendor/three.module.min.js")))
 check("anonymous: the VR scripts, vendor and admin pages get the login redirect, nothing served",
       all(get(s, None) == (302, "/login-elsewhere") for s in
-          ("js/modules/vr/vr-viewer.js", "js/modules/vr/vr-logic.js", "js/stereo3d.js", "js/modules/vr/vendor/three.module.min.js",
+          ("js/modules/vr/vr-viewer.js", "js/modules/vr/vr-logic.js", "js/modules/stereo3d/stereo3d.js", "js/modules/vr/vendor/three.module.min.js",
            "js/media-select.js", "index.html", "settings.html", "media.html", "js/app.js", "vr.html", "js/modules/vr/app.js",
            "js/modules/vr/scene.webp")))
 check("anonymous: the public share's own scripts and css are unchanged",

@@ -1,5 +1,5 @@
 """The GPU setting on the server side (gpu_control.py, its routes in a STAGED server.py, media_indexer.py and
-stereo3d.py): on, off, a missing GPU, a worker that is unreachable, too old or not set up, and a restart.
+the engine of modules/stereo3d): on, off, a missing GPU, a worker that is unreachable, too old or not set up, and a restart.
 Everything runs on temporary files against a fake worker on localhost that keeps the setting
 the way vision/gpus.py does.
 
@@ -21,6 +21,7 @@ SERVER = os.path.abspath(sys.argv[1])
 STAGE = os.path.dirname(SERVER)
 sys.path.insert(0, BASE)
 sys.path.insert(0, STAGE)
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 tmp = tempfile.mkdtemp(prefix="gpu_setting_check_")
 os.environ.pop("MEDIA_VISION_WORKER", None)
 CONFIG_FILE = os.path.join(tmp, "config.json")
@@ -29,7 +30,10 @@ with open(CONFIG_FILE, "w") as fh:
 
 import gpu_control                          # noqa: E402
 import media_indexer                        # noqa: E402
-import stereo3d                             # noqa: E402
+import module_part                          # noqa: E402
+
+stereo3d = module_part.submodule(SERVER, "stereo3d", "engine")
+stereo3d_settings = module_part.submodule(SERVER, "stereo3d", "settings").DEFAULTS
 
 ok = True
 
@@ -152,8 +156,10 @@ for name in ("BASE_DIR", "app"):
 ns["BASE_DIR"] = tmp
 for name in ("CONFIG", "_worker_config", "_worker_call_lock", "_worker_call_cache", "_interp_worker", "_worker_status_cache", "_settings_write_lock",
              "_atomic_json_write", "_gpu_worker_call", "_gpu_save", "_gpu_changed", "GPU", "get_gpu_settings", "put_gpu_settings",
-             "upscale_settings", "_run_upscale", "interp_settings", "stereo3d_settings"):
+             "upscale_settings", "_run_upscale", "interp_settings"):
     load(name)
+HAS = {"stereo3d": True}                       # the optional modules that are running
+ns["MODULES"] = type("Modules", (), {"running": staticmethod(lambda mid: HAS.get(mid, False)), "emit": staticmethod(lambda *a: None)})()
 app, GPU = ns["app"], ns["GPU"]
 
 
@@ -197,6 +203,15 @@ check("the machine and its card are listed", [(m["host"], m["state"], m["sync"],
 check("the worker was asked with its token, which stays here", W["auth"] == {"Bearer tok"} and "tok" not in json.dumps(d).replace("token", ""))
 check("every task says what happens without a GPU", all(t["when_off"] and t["effect"] in ("waits", "unavailable", "partly") for t in d["tasks"]))
 check("no refusal while on", all(GPU.refusal(t) is None for t in gpu_control.TASK_IDS))
+
+check("3D is one of the tasks while its module is there; no row says which module it is of",
+      "stereo" in [t["id"] for t in d["tasks"]] and not any("module" in t for t in d["tasks"]), d["tasks"])
+before = GPU.policy()
+HAS["stereo3d"] = False
+rows = [t["id"] for t in call("get_gpu_settings", "/api/settings/gpu")[1]["tasks"]]
+check("without the 3D module its row is gone, the others and the stored policy stay",
+      rows == [t["id"] for t in d["tasks"] if t["id"] != "stereo"] and GPU.policy() == before and "stereo" in before["tasks"], (rows, before))
+HAS["stereo3d"] = True
 
 # ---------------------------------------------------------------- off
 status, d = put(enabled=False)
@@ -252,7 +267,7 @@ with open(video, "wb") as fh:
 
 
 def service(holds=True):
-    return stereo3d.Service(queue, lambda: dict(ns["stereo3d_settings"](), cache_dir=cache), lambda r, p: video, lambda: (URL, "tok"),
+    return stereo3d.Service(queue, lambda: dict(stereo3d_settings, cache_dir=cache), lambda r, p: video, lambda: (URL, "tok"),
                             gpu_off_fn=lambda: GPU.refusal("stereo"), worker_holds_fn=lambda: holds)
 
 

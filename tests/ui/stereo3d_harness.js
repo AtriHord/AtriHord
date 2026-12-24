@@ -3097,6 +3097,63 @@ async function vrBackRace() {
   window.removeEventListener("unhandledrejection", onrej);
 }
 
+// ---------------------------------------------------------------- a server without the 2D to 3D module
+
+async function without3d() {
+  xrState.mode = "supported";
+  await configure({ role: "admin", no3d: true, allowlist: "", files: FILES, status: { "a.mp4": DONE("a.mp4", "video") }, multiroot: false, tree: {}, with_big: false });
+  await clearLog();
+  let w = await openPage("/media.html");
+  await waitFor(() => tileOf(w, "a.mp4"));
+  await sleep(300);
+  await check("no 3D module: the page has none of its scripts", !w.Stereo3d && !w.AtriSettingsSections && !!w.AtriVr, `Stereo3d=${typeof w.Stereo3d}`);
+  const m = await menuFor(w, tileOf(w, "a.mp4"));
+  await check("no 3D module: the menu is there without a 3D row", labels(m).length > 2 && !labels(m).some((l) => /3D/.test(l)), labels(m));
+  await openPreview(w, "a.mp4");
+  await check("no 3D module: the preview has no 3D button and no 3D status", w.document.getElementById("mediaConvert3dBtn").hidden
+    && w.document.getElementById("mediaConvert3dStatus").hidden, "visible");
+  await waitFor(() => !vrOff(vrBtnOf(w)));
+  await check("no 3D module: the preview's VR button still works", !vrBtnOf(w).hidden && !vrOff(vrBtnOf(w)), `hidden=${vrBtnOf(w).hidden} off=${vrOff(vrBtnOf(w))}`);
+  await closePreview(w);
+  w.document.getElementById("selectModeBtn").click();
+  tileOf(w, "b.jpg").click();
+  await sleep(200);
+  const shown = (id) => w.getComputedStyle(w.document.getElementById(id)).display !== "none";
+  await check("no 3D module: the selection bar has its buttons but no Convert to 3D", shown("nxSelBar") && shown("nxSelFav") && !shown("nxSel3d"),
+    ["nxSelBar", "nxSelFav", "nxSel3d"].map((id) => `${id}=${shown(id)}`).join(" "));
+  w = await openPage("/media.html#settings");
+  await waitFor(() => w.document.querySelectorAll("#settingsNav a").length > 5);
+  const nav = Array.from(w.document.querySelectorAll("#settingsNav a")).map((a) => a.textContent);
+  await check("no 3D module: the settings have no 2D to 3D section", nav.length > 5 && !nav.some((t) => t.startsWith("2D to 3D")), nav.join(" | "));
+  let errs = (await errorsOf(w)).filter((e) => !/reading 'find'/.test(e));
+  await check("no 3D module: no console errors in the settings", errs.length === 0, errs.join(" | "));
+
+  // the VR app, which runs in this page: without window.Stereo3d it asks for nothing 3D and shows the originals
+  const kept = window.Stereo3d;
+  delete window.Stereo3d;
+  try {
+    const D = await import("/js/modules/vr/discovery.js");
+    await check("no 3D module: VR home has no Ready in 3D tile, the others stay", D.homeItems().map((i) => i.special).join() === "recent,favorites,characters,people,folder",
+      D.homeItems().map((i) => i.special).join());
+    const A = await import("/js/modules/vr/app.js");
+    const h = await A.startVr({ view: "item", item: { root: "downloads", path: "e.png", name: "e.png", kind: "picture" },
+      source: { kind: "folder", root: "downloads", path: "", query: "", filters: "", sort: { key: "name", dir: "asc" }, offset: 0 } },
+    { preview: true, storage: memStorage(), settingsStorage: memStorage(), autoPollMs: 150, mediaTimeoutMs: 8000 });
+    await waitFor(() => h.screen && h.screen.mounted, 12000);
+    await sleep(800);
+    const s = h.snapshot();
+    await check("no 3D module: VR shows the 2D original", s.screen && s.screen.mode === "mono", JSON.stringify(s.screen));
+    await h.end();
+    window.Stereo3d = kept;
+    await check("with the 3D module: VR home has the Ready in 3D tile", D.homeItems().some((i) => i.special === "3d"), "missing");
+  } finally {
+    window.Stereo3d = kept;
+  }
+  const calls = (await requests("/api/")).filter((r) => /\/3d(\/|$|\?)/.test(r.path));
+  await check("no 3D module: not one 3D request was made by the pages or by VR", calls.length === 0, JSON.stringify(calls));
+  await configure({ no3d: false, status: {} });
+}
+
 const ONLY = new URLSearchParams(location.search).get("only");
 (async () => {
   try {
@@ -3105,6 +3162,7 @@ const ONLY = new URLSearchParams(location.search).get("only");
     if (ONLY === "decoder") { await vrDecoderHud(); await stub("/__stub/done", {}); return; }
     if (ONLY === "video") { await vrVideoHud(); await stub("/__stub/done", {}); return; }
     if (ONLY === "pages") { await mediaPageAdmin(); await mediaPageGuest(); await stub("/__stub/done", {}); return; }
+    if (ONLY === "without3d") { await without3d(); await stub("/__stub/done", {}); return; }
     if (ONLY === "settings") { await settingsPage(); await stub("/__stub/done", {}); return; }
     if (ONLY === "entry") { await vrButton(); await vrGuestAllowlist(); await vrContextAtClick(); await vrShim(); await stub("/__stub/done", {}); return; }
     if (ONLY === "cycles") { await vrAppPreview(); await vrCycles(); await vrPage(); await stub("/__stub/done", {}); return; }
@@ -3131,6 +3189,7 @@ const ONLY = new URLSearchParams(location.search).get("only");
     await vrVideoHud();
     await vrDecoderHud();
     await vrScale();
+    await without3d();
   } catch (e) {
     await check("harness ran to the end", false, e && e.stack || e);
   }

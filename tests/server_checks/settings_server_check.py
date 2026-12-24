@@ -18,6 +18,8 @@ sys.path.insert(0, BASE)
 # The staged server's own modules come first: a new one (song_covers.py) is
 # not on the live server yet, and a changed one must be read from the stage.
 sys.path.insert(0, os.path.dirname(SERVER))
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 
 tmp = tempfile.mkdtemp(prefix="settings_check_")
 for name in ("config.json", "indexer_config.json", "pipeline_usage.json", "download_volume.json"):
@@ -77,6 +79,16 @@ for name in ("_read_roots_unlocked", "_read_users_unlocked", "_read_usage_unlock
 app = ns["app"]
 
 
+def server_name(name):
+    """What server.py exports to a module; nothing here calls more than the settings of one."""
+    if name not in ns:
+        try:
+            load(name)
+        except Exception:
+            ns[name] = None
+    return ns[name]
+
+
 def call(fn, path, method="GET", body=None, args=()):
     with app.test_request_context(path, method=method, json=body):
         resp = resolve(lambda: ns[fn](*args))
@@ -95,6 +107,14 @@ def check(label, cond, detail=""):
     print(("PASS " if cond else "FAIL ") + label + (f"  ({detail})" if detail else ""))
 
 
+#        without its module a feature has no section, no field and no way to save one
+status, data = call("get_settings", "/api/settings")
+check("without the 2D to 3D module: no section, no value", status == 200 and "stereo3d" not in [s["id"] for s in data["schema"]]
+      and not [k for k in data["values"] if k.startswith("stereo3d.")])
+status, out = call("put_settings", "/api/settings", "PUT", {"values": {"stereo3d.enabled": False}})
+check("... and its settings are refused", status == 400 and "stereo3d.enabled" in out["errors"], out)
+module_part.load(SERVER, "stereo3d", server_name, base_dir=tmp, app=app, config=ns["CONFIG"], schema=ns["SETTINGS_SCHEMA"],
+                 defaults=ns["DEFAULT_CONFIG"], readers=ns["SETTINGS_READERS"], checks=ns["SETTINGS_CHECKS"])
 status, data = call("get_settings", "/api/settings")
 ids = [s["id"] for s in data["schema"]]
 #        vr_share is in the repo's server.py only until it is deployed; stereo3d (2D to 3D) is last

@@ -89,15 +89,30 @@ ns["get_authenticated_user"] = lambda: CURRENT["user"]
 # BASE_DIR first: helpers that catch their own exceptions hide a NameError.
 for name in ("BASE_DIR", "CONFIG", "DEFAULT_CONFIG", "app", "DEFAULT_WORKER_URL", "is_admin", "require_admin",
              "WORKER_CALL_CACHE_S", "_worker_call_cache", "_worker_call_lock", "_worker_config", "worker_call",
-             "vision_worker_status", "stereo_queue_counts", "_worker_status_cache", "indexer_heartbeat",
+             "vision_worker_status", "_worker_status_cache", "indexer_heartbeat",
              "indexer_wait_reason", "media_worker_status", "media_indexing_status", "_indexing_cache",
-             "INDEXING_CACHE_S", "stereo3d_settings"):
+             "INDEXING_CACHE_S"):
     load(name)
 ns["BASE_DIR"] = tmp                                   # every file the server reads sits here
-ns["STEREO3D_QUEUE_FILE"] = os.path.join(tmp, "stereo3d_queue.json")
 ns["library_file_count"] = lambda rows: 0
 ns["get_media_index"] = lambda: []
 app = ns["app"]
+
+
+def server_name(name):
+    """What server.py exports to a module; the 3D part of the status page needs hardly any of it."""
+    if name not in ns:
+        try:
+            load(name)
+        except Exception:
+            ns[name] = None
+    return ns[name]
+
+
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
+MODULES = module_part.load(SERVER, "stereo3d", server_name, base_dir=tmp, config=ns["CONFIG"]).host
+ns["MODULES"] = MODULES
 check("server imports the staged media_ai", ns.get("media_ai") is media_ai)
 
 # ---------------------------------------------------------------- a fake vision worker
@@ -338,6 +353,13 @@ reset()
 st, d = get()
 check("an unreadable 3D queue file is reported, the rest still shows",
       st == 200 and d["stereo"]["queue"]["state"] == "unreadable" and d["worker"]["state"] == "ok", d["stereo"]["queue"])
+
+# ---------------------------------------------------------------- without the 2D to 3D module
+del ns["MODULES"]
+reset()
+st, d = get()
+check("without the 3D module: no 3D part, the worker is not asked about it, the rest still shows",
+      st == 200 and "stereo" not in d and HITS["stereo"] == 0 and d["worker"]["state"] == "ok" and "tagging" in d, (st, d, HITS))
 
 httpd.shutdown()
 shutil.rmtree(tmp, ignore_errors=True)

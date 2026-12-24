@@ -26,7 +26,7 @@ import * as THREE from "./vendor/three.module.min.js";
 import { createXrHost, createPreviewHost, optionalFeaturesFor, sessionErrorText } from "./host.js";
 import { createStereoScreen, MEDIA_TIMEOUT_MS } from "./stereo-screen.js";
 import { createPanel, createPanelHit, drawDock, drawSettings, drawScenes, fitText, roundRect, FONT } from "./ui.js";
-import { itemDisplay, dockLayout, hitButton, dockPose, DOCK, tracksRows, applyTracksChoice, tracksOffered } from "./logic.js";
+import { has3d, itemDisplay, dockLayout, hitButton, dockPose, DOCK, tracksRows, applyTracksChoice, tracksOffered } from "./logic.js";
 import { settingsLayout, normalizeScene, sceneKey, sameScene, chooseScene, pageAfter, pickerModel, pickerLayout } from "./settings.js";
 import * as W from "./watch-logic.js?v=20261202sc";
 
@@ -768,6 +768,7 @@ async function runWatchVr(start, opts) {
   let saveTimer = 0, endTimer = -1;
 
   async function fetchStatus(it) {
+    if (!has3d()) return { state: "none" };
     try {
       const { data } = await getJson(`/api/media/3d/status?${new URLSearchParams({ root: it.root || "", path: it.path })}`);
       return data && typeof data === "object" ? data : { state: "none" };

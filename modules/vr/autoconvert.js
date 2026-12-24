@@ -9,8 +9,9 @@
  *   getStatus(item) -> Promise<json | null>      GET /api/media/3d/status
  *   setTimer(fn, ms) / clearTimer(id)
  *   onState({ phase, item, status?, message? })  phases: "requested" | "converting" | "done" | "failed" | "backoff" | "off"
- * 429 -> back off for retry_after_s, then ask again while the item is still open. 403/404/409 (not allowed, or the
- * feature is off) -> stay 2D, silently, for the rest of the session (no request storm). */
+ * 429 -> back off for retry_after_s, then ask again while the item is still open. 403/404/405/409 (not allowed, the
+ * feature is off, or the server has no such route: 405 is what it answers a POST then) -> stay 2D, silently, for the
+ * rest of the session (no request storm). */
 
 export const AUTO = { pollMs: 3000, defaultBackoffS: 30, maxBackoffS: 300, transientRetryMs: 8000, maxTransient: 3 };
 
@@ -75,7 +76,7 @@ export function createAutoConvert(io) {
       t.timer = c.setTimer(() => request(t), s * 1000);
       return;
     }
-    if (r.status === 401 || r.status === 403 || r.status === 404 || r.status === 409) {
+    if (r.status === 401 || r.status === 403 || r.status === 404 || r.status === 405 || r.status === 409) {
       off = true;
       t.viewed = false;
       emit({ phase: "off", item: t.item });
