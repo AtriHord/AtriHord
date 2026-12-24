@@ -74,7 +74,7 @@ ns["_gpu_changed"] = lambda: None                  # a new token asks the worker
 ns["GPU"] = type("NoWorker", (), {"sync": staticmethod(lambda: None)})()
 for name in ("_read_roots_unlocked", "_read_users_unlocked", "_read_usage_unlocked", "app", "get_settings", "put_settings", "settings_users",
              "migrate_user_tokens", "user_api_tokens", "public_token_info", "API_TOKEN_SCOPES",
-             "API_TOKEN_LABEL_MAX", "settings_user_tokens", "settings_user_token_revoke", "settings_stats", "auto_trash_reasons", "settings_dimensions_run"):
+             "API_TOKEN_LABEL_MAX", "settings_user_tokens", "settings_user_token_revoke", "settings_stats", "settings_dimensions_run"):
     load(name)
 app = ns["app"]
 
@@ -130,9 +130,20 @@ check("... and its settings are refused", status == 400 and "live_upscale.enable
 status, out = call("put_settings", "/api/settings", "PUT", {"values": {"trash_purge_days": 12}})
 check("... saving others keeps what was set for it", status == 200
       and json.load(open(os.path.join(tmp, "config.json"), encoding="utf-8"))["live_upscale"]["cache_days"] == 9, out)
-for module in ("interp", "upscale", "stereo3d"):
-    module_part.load(SERVER, module, server_name, base_dir=tmp, app=app, config=ns["CONFIG"], schema=ns["SETTINGS_SCHEMA"],
-                     defaults=ns["DEFAULT_CONFIG"], readers=ns["SETTINGS_READERS"], checks=ns["SETTINGS_CHECKS"])
+ns["CONFIG"]["auto_trash_reasons"] = ["photo on pixiv"]
+status, data = call("get_settings", "/api/settings")
+check("without the review module: no field, no value", status == 200 and "auto_trash_reasons" not in data["values"]
+      and "auto_trash_reasons" not in [f["key"] for s in data["schema"] for f in s["fields"]])
+status, out = call("put_settings", "/api/settings", "PUT", {"values": {"auto_trash_reasons": ["no subject"]}})
+check("... and it is refused", status == 400 and "auto_trash_reasons" in out["errors"], out)
+status, out = call("put_settings", "/api/settings", "PUT", {"values": {"trash_purge_days": 13}})
+check("... saving others keeps what was set for it", status == 200
+      and json.load(open(os.path.join(tmp, "config.json"), encoding="utf-8"))["auto_trash_reasons"] == ["photo on pixiv"], out)
+parts = {}
+for module in ("interp", "upscale", "stereo3d", "review"):
+    parts[module] = module_part.load(
+        SERVER, module, server_name, base_dir=tmp, app=app, config=ns["CONFIG"], schema=ns["SETTINGS_SCHEMA"],
+        defaults=ns["DEFAULT_CONFIG"], readers=ns["SETTINGS_READERS"], checks=ns["SETTINGS_CHECKS"])
 status, data = call("get_settings", "/api/settings")
 ids = [s["id"] for s in data["schema"]]
 #        vr_share is in the repo's server.py only until it is deployed; stereo3d (2D to 3D) is last
@@ -149,6 +160,9 @@ for values, good in (({"interpolation.default_mbps": 7}, False), ({"interpolatio
     status, out = call("put_settings", "/api/settings", "PUT", {"values": values})
     check("the cap to start with must be one on offer: %s" % json.dumps(values), status == (200 if good else 400) and (
         good or out["errors"] == {"interpolation.default_mbps": "must be one of the caps above"}), out)
+fields = [f["key"] for s in data["schema"] if s["id"] == "image_processing" for f in s["fields"]]
+check("the rules that trash without review stand where they were, with what was saved", data["values"]["auto_trash_reasons"] == ["photo on pixiv"]
+      and fields[fields.index("auto_trash_reasons") - 1:][:3] == ["indexer.prep_workers", "auto_trash_reasons", "dimensions_backfill.enabled"], fields)
 #        a setting nobody can reach is a setting that was lost: everything in config.json has a field, but for
 #        the GPU setting (its own section and routes) and what only a restart can change (Server start)
 def leaves(node, prefix=""):
@@ -195,7 +209,7 @@ check("per-site map merged, other sites kept", sites_after.get("twitter") == 9
       and all(sites_after.get(k) == v for k, v in before_sites.items() if k != "twitter"), sites_after)
 check("indexer_config.json written, worker untouched", indexer.get("pass_budget_s") == 900 and indexer.get("worker"),
       {k: indexer.get(k) for k in ("pass_budget_s", "worker", "pipeline")})
-check("auto_trash_reasons() follows config", tuple(resolve(lambda: ns["auto_trash_reasons"]())) == ("no subject",))
+check("auto_trash_reasons() follows config", parts["review"].names["auto_trash_reasons"]() == ("no subject",))
 
 snapshot = open(os.path.join(tmp, "config.json")).read()
 bad = {"live_upscale.view_seconds": 0, "indexer.pipeline": ["tags", "tags"], "youtube_playlist_sleep.min_seconds": 500,

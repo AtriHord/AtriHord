@@ -171,9 +171,6 @@
       <!-- Admin only: shown once /api/me says admin (next-shell.js). -->
       <div class="nx-group" id="nxAdminGroup" hidden>
         <div class="nx-group-label">Admin</div>
-        <button type="button" class="nx-row" id="reviewBtn" data-nav="review"  title="Files that may not belong to the profile they came from"><svg class="nx-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg><span class="nx-label">Review</span><span id="reviewBadge" class="media-filter-count" hidden>0</span></button>
-        <button type="button" class="nx-row" id="trainingBtn" data-nav="training"  title="Judge random files blind, to measure how good the suggestions are"><svg class="nx-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7l1.5 1.5L8 6M4 13l1.5 1.5L8 12M4 19l1.5 1.5L8 18M11 7h9M11 13h9M11 19h9"/></svg><span class="nx-label">Training</span></button>
-        <button type="button" class="nx-row" id="checkBtn" data-nav="check"  title="Look back over the answers you gave in the training queue"><svg class="nx-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.5"/></svg><span class="nx-label">Check</span></button>
         <button type="button" class="nx-row" id="navLibraries" data-nav="libraries"  title="Libraries on the server"><svg class="nx-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg><span class="nx-label">Libraries</span></button>
         <a href="/media.html#settings" id="settingsLink" data-nav="settings" class="nx-row" title="Settings" hidden><svg class="nx-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="nx-label">Settings</span></a>
       </div>
@@ -201,121 +198,6 @@
       <div id="charactersEmpty" class="media-empty" hidden>
         Nothing tagged yet - the indexer has not reached enough files.
       </div>
-    </div>
-
-    <div id="reviewCard" class="card media-browser-card" hidden>
-      <div class="media-browser-header">
-        <h3 style="margin:0">Suggested for deletion</h3>
-        <span id="reviewCount" class="media-sort-status"></span>
-        <button type="button" id="reviewProfilesBtn" class="btn btn-quiet"
-                title="Which account is expected to post what">Profiles</button>
-        <button type="button" id="reviewScanBtn" class="btn btn-quiet"
-                title="Look at every tagged file again">Rescan</button>
-        <button type="button" id="reviewClose" class="btn btn-quiet">Back to files</button>
-      </div>
-      <!-- Said out loud, on the screen where it matters: this is a proposal
-           list and the machine has not touched anything. -->
-      <div class="media-search-note">
-        Nothing here has been deleted. Each file is a guess that it does not
-        match the profile it came from — <b>Keep</b> dismisses it for good,
-        <b>Delete</b> moves it to the trash and bans it from coming back.
-      </div>
-      <div class="review-filter">
-        <label for="reviewReason" class="review-filter-label">Rule</label>
-        <select id="reviewReason" class="review-filter-select">
-          <option value="">All rules</option>
-        </select>
-      </div>
-      <div id="reviewProfiles" class="review-profiles" hidden></div>
-      <div id="reviewGrid" class="review-grid"></div>
-      <div id="reviewBar" class="training-bar" hidden>
-        <span id="reviewSelected" class="training-staged"></span>
-        <button type="button" id="reviewSelectAll" class="btn btn-quiet">Select all</button>
-        <button type="button" id="reviewKeep" class="btn btn-quiet"
-                title="The suggestion was wrong - these do belong">Not a mismatch</button>
-        <button type="button" id="reviewKeepAnyway" class="btn btn-quiet"
-                title="The suggestion was right, but keep the files anyway">Keep anyway</button>
-        <button type="button" id="reviewDelete" class="btn review-del"
-                title="Move to the trash and ban them from coming back">Delete selected</button>
-      </div>
-      <div id="reviewEmpty" class="media-empty" hidden>
-        Nothing looks out of place — or the tag pass has not reached enough files yet.
-      </div>
-    </div>
-
-    <div id="trainingCard" class="card media-browser-card" hidden>
-      <div class="media-browser-header">
-        <h3 style="margin:0">Training queue</h3>
-        <span id="trainingStats" class="media-sort-status"></span>
-        <button type="button" id="trainingMoreBtn" class="btn btn-quiet">Another batch</button>
-        <a id="trainingExport" class="btn btn-quiet" href="/api/media/labels/export"
-           download="media-labels.jsonl" title="Every label so far, as JSON lines">Export</a>
-        <button type="button" id="trainingClose" class="btn btn-quiet">Back to files</button>
-      </div>
-      <!-- The point of this screen, said plainly, because a labeller who does
-           not know what is being asked produces labels nobody can use. -->
-      <div class="media-search-note">
-        <b>One question only:</b> does the big picture look like the
-        <b>small ones underneath it</b>? Those are other files from the same
-        account, so you never need to know or look up whether it is an artist
-        or a cosplayer — if the strip is drawings and the picture is a
-        photograph, it does not fit, and the other way round. Food, memes and
-        screenshots of text do not fit either account.
-        <br>
-        It is <b>not</b> “is this the same person” — a cosplayer posting a
-        photo of someone else still fits. It is <b>not</b> “is this any good”,
-        and <b>not</b> “do I want this file”; keeping something you like is the
-        review queue’s <b>Keep anyway</b>. Nothing here is deleted.
-        <br>
-        If the strip is too mixed to tell, press <b>?</b> — that is a real
-        answer and it is left out of the numbers.
-        <br>
-        The sample is <b>random</b> and you are not told what the rules think,
-        on purpose: that is the only way to measure <b>what they miss</b>,
-        which the review queue can never show.
-      </div>
-      <div id="trainingGrid" class="review-grid"></div>
-      <div id="trainingBar" class="training-bar" hidden>
-        <span id="trainingStaged" class="training-staged"></span>
-        <button type="button" id="trainingClear" class="btn btn-quiet">Clear answers</button>
-        <button type="button" id="trainingSubmit" class="btn">Submit answers</button>
-      </div>
-      <div id="trainingEmpty" class="media-empty" hidden>
-        Nothing left to sample — every tagged file with an account has been judged.
-      </div>
-    </div>
-
-    <div id="checkCard" class="card media-browser-card" hidden>
-      <div class="media-browser-header">
-        <h3 style="margin:0">Check my answers</h3>
-        <span id="checkCount" class="media-sort-status"></span>
-        <select id="checkVerdict" class="people-show" title="Which answers to look at">
-          <option value="disagree">Where we disagreed</option>
-          <option value="not_belongs">I said: does not fit</option>
-          <option value="belongs">I said: fits</option>
-          <option value="unsure">I said: not sure</option>
-          <option value="all">Everything I answered</option>
-        </select>
-        <button type="button" id="checkClose" class="btn btn-quiet">Back to files</button>
-      </div>
-      <div class="media-search-note">
-        <b>Where you and the tagger disagreed</b> — the useful half of this
-        screen. Two directions, and they mean opposite things:
-        <br>
-        <b>The tagger flagged it and you kept it</b> — outlined <b>red</b>, and
-        listed first. A rule fired wrongly; these are rare and each one is a
-        rule to reconsider.
-        <br>
-        <b>The tagger missed it</b> — plain outline. You said “does not fit”
-        and the rules said nothing. Blind spots, and the pile a learned rule
-        would be trained on.
-        <br>
-        The other filters list your answers back instead, and there an
-        <b>amber</b> outline means the consistency checks queried that answer —
-        a different question entirely, which is why it is not shown here.
-      </div>
-      <div id="checkGrid" class="review-grid"></div>
-      <div id="checkEmpty" class="media-empty" hidden>Nothing answered that way yet.</div>
     </div>
 
     <div id="peopleCard" class="card media-browser-card" hidden>
@@ -784,8 +666,8 @@
   <script src="/js/next-upload.js?v=1"></script>
   <script src="/js/next-account.js?v=1"></script>
   <script src="/js/next-downloads.js?v=5"></script>
-  <script src="/js/next-settings.js?v=3"></script>
-  <script src="/js/next-shell.js?v=17"></script>
+  <script src="/js/next-settings.js?v=4"></script>
+  <script src="/js/next-shell.js?v=18"></script>
   <script src="/js/atrihord-user.js" defer></script>
 </body>
 </html>

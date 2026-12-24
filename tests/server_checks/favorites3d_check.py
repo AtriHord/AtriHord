@@ -100,7 +100,7 @@ for n in ("app", "DEFAULT_ROOT_ID", "DEFAULT_CONFIG", "is_admin", "require_admin
           "user_favorites", "_favorite_listeners", "_announce_favorite", "set_favorite", "media_favorite", "_atomic_json_write",
           "get_settings", "put_settings", "_settings_field", "_coerce_setting", "settings_values", "SETTINGS_READERS",
           "SETTINGS_CHECKS", "SETTINGS_SCHEMA",
-          "_settings_write_lock", "_dig", "_read_indexer_config", "auto_trash_reasons", "load_config"):
+          "_settings_write_lock", "_dig", "_read_indexer_config", "load_config"):
     load(n)
 app = ns["app"]
 ns["_favorite_listeners"].append(ns["_announce_favorite"])            # what server.py does at import

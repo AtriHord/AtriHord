@@ -38,6 +38,22 @@ host") and `module_setup.py` checks them.
 anything for non-commercial use only). The ids are in `vision/features.json`. Settings → Modules then says what the worker lacks
 and shows the command for the GPU machine. The module is loaded all the same, so it has to say itself when its feature is not there.
 
+## When a module adds a view to the media page
+
+A script in the `after` slot of `media.html` (so it runs after `media.js` and before `next-shell.js`) puts the view's markup and its
+sidebar row (`button.nx-row[data-nav="<name>"]`) into the page and calls `registerPageView(name, view)`. The comment above that
+function in `web_files/js/media.js` lists what `view` can hold.
+
+- A **browse view** (`?view=<name>`, over the folder, like Characters) has `card`, the id of its card in `#nxMain`:
+  `registerPageView('review', { card: 'reviewCard', open: () => loadReview(), admin: true })`. Its row needs a click handler that calls
+  `setBrowseView('<name>')`. Example: `modules/review/review.js`.
+- A **destination** (`#<name>`, a place of its own, like the trash) has no `card`:
+  `registerPageView('<name>', { open: () => ..., admin: true })`. The module's styles show it with
+  `body[data-dest="<name>"]`, and hide `#foldersPane` the same way; the shell handles the row's click, Back and a reload.
+
+`admin: true` keeps guests out of the view's address; the row needs `data-admin-only` or a place in the admin group, and the
+routes check for themselves. A name can be registered once. Without the module its address opens the folder.
+
 ## What happens while something is missing on the host
 
 A module never starts with a required part missing. `python3 module_manager.py setup` shows what is missing and asks before
