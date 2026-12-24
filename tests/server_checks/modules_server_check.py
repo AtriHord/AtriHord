@@ -22,6 +22,7 @@ SERVER = os.path.abspath(sys.argv[1])
 sys.path.insert(0, os.path.dirname(SERVER))
 import module_host  # noqa: E402
 import module_manager  # noqa: E402
+import worker_features  # noqa: E402
 
 SRC = open(SERVER, encoding="utf-8").read()
 FAILS = []
@@ -59,6 +60,7 @@ mm.BASE_URL = "http://127.0.0.1:9/modules/"          # the online repo is unreac
 mm.online_index = lambda force=False: (_ for _ in ()).throw(mm.ModuleError("offline in this harness"))
 
 USER = {"who": None}
+WORKER = {"asked": [], "answer": {"state": "unreachable", "error": ""}}      # the GPU worker; worker_features_check.py has the rest
 
 
 def get_authenticated_user():
@@ -160,7 +162,8 @@ def boot():
           "BASE_DIR": tmp, "WEB_FILES_DIR": os.path.join(tmp, "web"), "SHUTTING_DOWN": None, "RESTART": FakeRestart(),
           "login_redirect_for": None, "resolve_media_path": None, "send_media_file": None,
           "SETTINGS_SCHEMA": [{"id": "general", "title": "General", "fields": []}], "DEFAULT_CONFIG": {}, "CONFIG": {},
-          "SETTINGS_READERS": {}, "SETTINGS_CHECKS": []}
+          "SETTINGS_READERS": {}, "SETTINGS_CHECKS": [], "worker_features": worker_features,
+          "worker_call": lambda path: (WORKER["asked"].append(path), WORKER["answer"])[1]}
     for name in EXPORTS.values():           # the rest of what server.py exports: not used by the modules of this check
         ns.setdefault(name, None)
     exec(compile(ASK, "server.py:asking modules", "exec"), ns)
@@ -220,6 +223,19 @@ try:
           row["installed"] is None and row["pending"] == {"action": "install", "version": "1.0.0"} and row["server"], row)
     check("... and what the server will do with it",
           row["server_state"] == {"version": None, "running": False, "error": None, "restart": "load", "note": None}, row)
+    check("the GPU worker is not asked for a module that needs nothing of it", body["overview"]["worker"] is None and not WORKER["asked"], WORKER)
+    m_file = os.path.join(mm.SOURCE_DIR, "echo", "module.json")
+    needy = dict(json.load(open(m_file)), worker=["interp"])
+    json.dump(needy, open(m_file, "w"))
+    c.post("/api/modules/echo/install", json={"source": "local"})
+    WORKER["asked"].clear()
+    WORKER["answer"] = {"state": "ok", "data": {"features": {"interp": {"ok": False, "missing": ["vidinterp-gpu"]}}}}
+    ov = c.get("/api/modules").get_json()
+    check("a module that needs the GPU worker: the list says what the worker lacks and the command for it",
+          WORKER["asked"] == ["/v1/features"] and ov["worker"]["command"].endswith("vision/install.sh --features +interp")
+          and next(m for m in ov["modules"] if m["id"] == "echo")["worker"]["needs"][0]["state"] == "missing", ov)
+    write_module("1.0.0", MODULE)
+    c.post("/api/modules/echo/install", json={"source": "local"})
     check("the overview lists it under restart_needed", body["overview"]["restart_needed"] == ["echo"])
     check("neither half is in place before the restart",
           not os.path.exists(os.path.join(mm.INSTALL_DIR, "echo")) and not os.path.exists(os.path.join(mm.SERVER_INSTALL_DIR, "echo")))

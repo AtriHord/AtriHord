@@ -21,6 +21,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import atri_ed25519        # noqa: E402
 import module_manager as mm  # noqa: E402
+import worker_features     # noqa: E402
 
 
 def read_key(path):
@@ -36,6 +37,9 @@ def build_index():
     for mid, m in mm.local_sources().items():
         if "error" in m:
             raise SystemExit("module %s: %s" % (mid, m["error"]))
+        unknown = worker_features.unknown_ids(m, worker_features.catalogue())
+        if unknown:                 # no install refuses it (worker_features.problem says why), so it has to be said here
+            raise SystemExit("module %s: not in vision/features.json: %s" % (mid, ", ".join(unknown)))
         folder = os.path.join(mm.SOURCE_DIR, mid)
         hashes, sizes = {}, {}
         for rel in m["files"]:

@@ -10,6 +10,9 @@ through module_manager. Installs go into a temp folder; the "online repo" is thi
 
 No module code runs here. A module with server code waits for a restart, like on the real server; open
 /stub/restart to play that restart (what waits is put in place) and look at the page again.
+
+The GPU worker is a made-up answer; /stub/worker?ok (has everything), ?none (lacks everything), ?dll, or a state of
+server.py's worker_call (?not_configured, ?unavailable, ?unreachable, ?refused) changes it.
 """
 import json
 import os
@@ -21,6 +24,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 sys.path.insert(0, ROOT)
 import module_manager as mm  # noqa: E402
+import worker_features  # noqa: E402
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8792
 TMP = tempfile.mkdtemp(prefix="modstub-")
@@ -35,7 +39,17 @@ mm.SOURCE_DIR = sys.argv[2] if len(sys.argv) > 2 else os.path.join(TMP, "no-chec
 def overview():
     ov = mm.overview(online=True)
     ov["restart_needed"] = sorted(mid for mid in mm.pending() if not mm.held_back(mid))
-    return ov
+    return worker_features.add(ov, lambda: worker_answer(WORKER["is"]))
+
+
+WORKER = {"is": "none"}
+
+
+def worker_answer(state):
+    lacks = {"ok": [], "none": ["vidinterp-gpu", "lsfg-vk.dll"], "dll": ["lsfg-vk.dll"]}.get(state)
+    if lacks is None:
+        return {"state": state, "error": ""}
+    return {"state": "ok", "data": {"features": {f: {"ok": not lacks, "missing": lacks} for f in worker_features.catalogue()}}}
 
 
 class H(SimpleHTTPRequestHandler):
@@ -71,6 +85,9 @@ class H(SimpleHTTPRequestHandler):
                 except mm.ModuleError:
                     pass
             return self._json(200, overview())
+        if self.path.startswith("/stub/worker?"):
+            WORKER["is"] = self.path.split("?", 1)[1]
+            return self._json(200, WORKER)
         if self.path == "/stub/restart":
             return self._json(200, {"put in place": mm.apply_pending()})
         return super().do_GET()

@@ -144,6 +144,23 @@ the question before removing.
 A manager from before this refuses the **whole** online list when one module has a `setup/` file, so `module_setup.py` has to
 be on the servers before the first `modules/index2.json` is published.
 
+**What a module needs from the GPU worker** (`worker_features.py`). Any module can declare it in `module.json`:
+
+    "worker": ["stereo3d"]                    features of the worker it cannot work without
+    "worker_extra": ["stereo3d-pictures"]     works without them, does more with them
+
+- The ids are those of `vision/features.json`, the one list that the worker's installer, the worker and the server read. The
+  worker says what is really installed there: `GET /v1/features`, with the token.
+- Settings → Modules shows per module what of it is there, and one command for a person to type on the GPU machine, e.g.
+  `bash vision/install.sh --features +interp`. The server never runs it. While no worker is set up it is a full list, because
+  `+` on a new machine also brings the installer's usual choice, for instance upscaling without its module.
+- **A module is loaded all the same.** Only what the worker itself reports as missing counts as missing; a worker that is away,
+  refuses the token or is too old to say is "not known", and nothing is refused because of that.
+- What is for non-commercial use only belongs into `worker_extra`: it is mentioned with that note, never put into the command.
+- `check_manifest` checks the shape of the two keys, **not** whether the id is known: it reads the whole online list, and a
+  module with a newer feature would take that list away from every older server. `tools/publish_modules.py` and
+  `worker_features_check.py` refuse an unknown id. A manager from before this ignores both keys.
+
 **What the pages get of a module.** Features like watch together are wired into pages with plain `<script>` tags, in
 an order the page scripts rely on. That stays: a page marks where modules may add files with `<!--modules:head-->`
 (styles), `<!--modules:before-->` and `<!--modules:after-->` (scripts before and after the page's own), and the
@@ -235,6 +252,10 @@ and share pages) and holds only "Turn the picture" on the media page; no setting
 
 **Deploying the setup part.** `module_setup.py` is a new file next to `server.py`; `module_manager.py` and `module_host.py`
 import it at start, so the three go together.
+
+**Deploying the worker's features.** `worker_features.py` is a new file next to `server.py`; `server.py` and `module_manager.py`
+import it at start. `vision/features.json` and `vision/models.json` have to be in the server's folder too (without them the page
+shows ids for names). A worker that was not updated yet answers 404, and the page says to update it.
 
 Every phase changes `server.py` and is a **gated deploy**. S1 needs `module_host.py` deployed together with
 `server.py` and `module_manager.py`: `server.py` imports it at start. Before the first module with server code is

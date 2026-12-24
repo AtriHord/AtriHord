@@ -1,9 +1,12 @@
 {
   "id": "interp",
   "name": "Smooth motion",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Plays videos at the frame rate of the viewer's screen: the vision worker makes the in-between frames (Lossless Scaling frame generation) and keeps them for the next time. Each viewer turns it on in the player.",
   "install_default": true,
+  "worker": [
+    "interp"
+  ],
   "files": [
     "module.json",
     "module.js",
