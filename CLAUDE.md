@@ -1,9 +1,8 @@
 # Architecture map
 
 `server.py` is one Flask process (systemd unit `atrihord`, `Restart=always`,
-`ExecStart=venv/bin/python -u server.py`) that runs the gallery, the music
-site and their background workers, and loads the optional modules (the
-download pipelines among them). The
+`ExecStart=venv/bin/python -u server.py`) that runs the gallery and its background workers, and loads the optional
+modules (the download pipelines, the music and watch sites among them). The
 other top-level modules are imported by it; `tests/server_checks/` holds the
 harnesses (`run_all.sh <stage dir>` on the media VM).
 
@@ -85,7 +84,12 @@ sync is `modules/sync/` (requires `downloads`): both jobs run as threads of the 
 helper process on PixivUtil2's Python, each job off until switched on in Settings, schedules and limits in
 `server/limits.py`, the pace kept across restarts (checks `sync_module_check.py`, `pixiv_follow_check.py`,
 `pixiv_tag_sync_check.py`). The old systemd units are gone; "Deploying the sync" in `SERVER_MODULES_PLAN.md` has the
-one-time host steps. A page left in
+one-time host steps. The music site is `modules/music/` (catalogue, playlists, radios, genre map, song covers and
+merges, Beat Saber; checks `music_site_check.py`, `music_check.py`; site addresses as for watch: `music_site.addresses`,
+`/music`); it offers the others `music.catalog`, `music.sources` and `music.cover_response`. `cover_frames.py` and
+`music_names.py` stay in core for the downloader. The page a share link of some kind opens is `"share_pages"` in
+`module.json`. Modules that ask each other for names must be deployed in matching versions: "Deploying S10" in
+`SERVER_MODULES_PLAN.md`. A page left in
 `web_files/` hides a module's page of the same name (a warning says so): delete the old one on the host. What `server.py` asks of a module goes
 through `module_running(id)`, `module_feature(name)` (what a module gave with `core.provide`, or None) and
 `modules_emit(event, ...)`; every background thread of `server.py` is started in one block after

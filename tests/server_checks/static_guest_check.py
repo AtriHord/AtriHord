@@ -56,8 +56,7 @@ def load(name):
 
 
 WEB = os.path.join(tmp, "web_files")
-files = {"index.html": "admin", "settings.html": "admin", "media.html": "m", "music.html": "m", "genres.html": "g",
-         "music_share.html": "s", "public_share.html": "p", "js/app.js": "a", "js/settings.js": "s",
+files = {"index.html": "admin", "settings.html": "admin", "media.html": "m", "public_share.html": "p", "js/app.js": "a", "js/settings.js": "s",
          "js/media.js": "m", "js/media-select.js": "ms", "js/vendor/leaflet.js": "t",
          "js/vendor/leaflet.LICENSE.txt": "lic",
          "js/media.js.bak_sourceid": "bak", "js/public_share.js": "ps", "css/main.css": "c", "downloads/x.jpg": "d"}
@@ -100,7 +99,6 @@ HOST.load_all()
 ns["MODULES"] = HOST
 USER = {"cur": None}
 ns["get_authenticated_user"] = lambda: USER["cur"]
-ns["is_music_host"] = lambda: False
 ns["static_filter_options"] = lambda: {}
 ns["login_redirect_for"] = lambda url: ns["redirect"]("/login-elsewhere")
 ns["send_from_directory"] = lambda d, p: ns["app"].response_class(open(os.path.join(d, p)).read(), 200)
@@ -141,7 +139,7 @@ for who, u in (("guest", GUEST), ("user", USERR)):
     check("%s: every front-end script incl. js/vendor/ is 200" % who, all(get(s, u)[0] == 200 for s in SCRIPTS),
           [(s, get(s, u)) for s in SCRIPTS if get(s, u)[0] != 200])
     check("%s: the listed pages and css/downloads still work" % who,
-          all(get(s, u)[0] == 200 for s in ("media.html", "music.html", "genres.html", "css/main.css", "downloads/x.jpg")))
+          all(get(s, u)[0] == 200 for s in ("media.html", "css/main.css", "downloads/x.jpg")))
     check("%s: vr.html (the standalone VR page) is served" % who, get("vr.html", u)[0] == 200, get("vr.html", u))
     check("%s: vr.html's look-alikes are not: another page, a path trick and a directory" % who,
           all(get(s, u) == (302, "/media.html") for s in ("vr.htm", "vr.html/", "VR.html", "js/vr.html", "vr")),

@@ -1,5 +1,5 @@
 """libchromaprint through ctypes: audio fingerprints without a Python package. For everything that compares sound: the
-song merge (song_merge.py) and the watch site's intros and outros (modules/watch/server/watch_skip.py)."""
+song merge (modules/music/server/song_merge.py) and the watch site's intros and outros (modules/watch/server/watch_skip.py)."""
 _cp = None
 
 

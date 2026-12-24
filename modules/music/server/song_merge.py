@@ -481,7 +481,7 @@ def retag(path, title, artist):
 def _own_tags(path):
     """(title, artist) as the file's own tags say them, the artist as the
     catalogue shows it (no " - Topic"); None for what they do not say."""
-    import music_library
+    from . import music_library
     info = music_library.probe(path)
     return (info.get("title") or None, music_library.clean_artist(info.get("artist") or "") or None)
 
@@ -1057,7 +1057,7 @@ def set_video_id(path, video_id):
 
 
 def read_id(path):
-    import music_library
+    from . import music_library
     return music_library.probe(path).get("video_id")
 
 
@@ -1066,7 +1066,7 @@ def run_plan(plan, songs, roots, default_root, downloads, store_path, shared=fro
     """Applies a decided plan (see above) to the catalogue's `songs`. Returns
     {"merged", "skipped", "failed", "batch", "entries": [...]}."""
     log = log or (lambda msg: None)
-    import song_covers
+    from . import song_covers
     decisions = Decisions(store_path)
     by_name = {}
     for idx, s in enumerate(songs):
@@ -1090,7 +1090,7 @@ def run_plan(plan, songs, roots, default_root, downloads, store_path, shared=fro
             jpeg = None
             if entry.get("cover") and tuple(entry["cover"]) != tuple(entry["keep"]) and entry["cover"][0] in roots:
                 import io
-                import song_covers
+                from . import song_covers
                 jpeg = song_covers.read_cover(os.path.join(roots[entry["cover"][0]], entry["cover"][1]))
                 try:
                     from PIL import Image
@@ -1147,7 +1147,7 @@ def run_plan(plan, songs, roots, default_root, downloads, store_path, shared=fro
             touched = False
             notes = []
             if jpeg:
-                import song_covers
+                from . import song_covers
                 ok = song_covers.write_cover(keep_full, jpeg)
                 touched = touched or bool(ok)
                 notes.append("cover " + ("replaced" if ok else "NOT written"))

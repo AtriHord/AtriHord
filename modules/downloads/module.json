@@ -1,7 +1,7 @@
 {
   "id": "downloads",
   "name": "Downloads",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Fetches videos, music and pictures from links into the library: YouTube and YouTube Music playlists, Twitter / X, Pixiv, Instagram, Bluesky and others. Has a queue per site and keeps yt-dlp and gallery-dl up to date.",
   "install_default": true,
   "needs": {

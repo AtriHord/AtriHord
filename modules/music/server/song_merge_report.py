@@ -4,21 +4,29 @@ listens to every candidate pair and writes each pair's verdict and the file
 that would stay. Reads the library only - the tag cache is a copy and the
 decisions go to a temp file.
 
-  venv/bin/python song_merge_report.py OUT.json [--store song_merges.json]
+  venv/bin/python server_modules/music/server/song_merge_report.py OUT.json [--store song_merges.json]
 """
 import argparse
+import importlib
 import json
 import os
 import shutil
 import sys
 import tempfile
 import time
+import types
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import music_library          # noqa: E402
-import song_merge             # noqa: E402
+HERE = os.path.dirname(os.path.abspath(__file__))
+# The server's folder: three up from server_modules/music/server/ and from modules/music/server/ alike.
+BASE_DIR = os.environ.get("ATRIHORD_DIR") or os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+sys.path.insert(0, BASE_DIR)
+# This folder as a package of its own, without the __init__.py that needs the running server.
+_package = types.ModuleType("music_files")
+_package.__path__ = [HERE]
+sys.modules["music_files"] = _package
+music_library = importlib.import_module("music_files.music_library")
+song_merge = importlib.import_module("music_files.song_merge")
 
-BASE_DIR = os.environ.get("ATRIHORD_DIR") or os.path.dirname(os.path.abspath(__file__))
 DOWNLOADS = os.path.join(BASE_DIR, "web_files", "downloads")
 
 

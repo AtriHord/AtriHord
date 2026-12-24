@@ -1,6 +1,6 @@
 """music.example.org: music_library's catalogue over a temp library of real
 audio (made with ffmpeg), and the server's /api/music/* routes and host mapping
-out of a STAGED server.py's AST. Nothing of the real library is read.
+out of the music module on a STAGED server.py's AST. Nothing of the real library is read.
 
   venv/bin/python music_check.py <staged server.py>
 """
@@ -24,9 +24,16 @@ tmp = tempfile.mkdtemp(prefix="music_check_")
 atexit.register(shutil.rmtree, tmp, True)
 os.environ["MEDIA_AI_DIR"] = os.path.join(tmp, "ai")
 os.makedirs(os.environ["MEDIA_AI_DIR"])
-import music_library as ml  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 
-assert os.path.dirname(os.path.abspath(ml.__file__)) == STAGE, ml.__file__
+# The music module (modules/music) on the staged server.py's names: `ns` is both.
+ns = module_part.Names(SERVER, BASE, beside="downloads")     # the sync of a playlist is the downloads module's
+ns["BASE_DIR"] = tmp
+ns.use_module("music", tmp)
+ns["MUSIC_BAKE_ENABLED"] = False           # it rewrites the files measured here; music_bake_check.py has it
+load, resolve = ns.load, ns.resolve
+ml = ns.file("music_library")
 ok = True
 
 
@@ -313,54 +320,16 @@ check("another account has none of it", ls.summary("bob") == {"events": [], "rad
       and ls.radio("bob", RADIO["id"]) is None)
 
 # ---- the server ----------------------------------------------------------------------------
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import module_part  # noqa: E402
-
-tree = module_part.with_module(SERVER, "downloads")
-defs = {}
-ns = {"__name__": "harness", "__file__": os.path.join(BASE, "server.py")}
-for node in tree.body:
-    if isinstance(node, (ast.Import, ast.ImportFrom)):
-        try:
-            exec(compile(ast.Module(body=[node], type_ignores=[]), SERVER, "exec"), ns)
-        except Exception:
-            pass
-    elif isinstance(node, (ast.FunctionDef, ast.ClassDef)):
-        defs[node.name] = node
-    elif isinstance(node, ast.Assign):
-        for t in node.targets:
-            if isinstance(t, ast.Name):
-                defs.setdefault(t.id, node)
-
-
-def resolve(thunk):
-    for _ in range(300):
-        try:
-            return thunk()
-        except NameError as exc:
-            missing = getattr(exc, "name", None) or str(exc).split("'")[1]
-            if missing in ns or missing not in defs:
-                raise
-            load(missing)
-    raise RuntimeError("names did not resolve")
-
-
-def load(name):
-    code = compile(ast.Module(body=[defs[name]], type_ignores=[]), SERVER, "exec")
-    resolve(lambda: exec(code, ns))
-
-
-check("the server imports music_library from its own directory", ns.get("music_library") is ml)
 for name in ("app", "DEFAULT_ROOT_ID", "MUSIC_COVER_SIZES", "MUSIC_REF_RE", "USER_PLAYLIST_ID_RE", "_music_lock",
              "_music", "_music_stores", "GUEST_ALLOWED_FILES", "task_lock", "active_tasks", "MUSIC_REBUILD_MIN_S",
-             # what pages get of the optional modules: with no MODULES in this namespace they change nothing
-             "module_page_html", "module_page_response", "module_root_page", "module_asset_ok", "module_public_page_html"):
+             "module_page_html", "module_page_response", "module_root_page", "module_asset_ok", "module_public_page_html",
+             "guest_script_ok"):
     load(name)
 ns["BASE_DIR"] = tmp
 ns["DOWNLOADS_DIR"] = down
 ns["WEB_FILES_DIR"] = os.path.join(tmp, "web_files")
 os.makedirs(os.path.join(tmp, "web_files"))
-for page in ("index.html", "music.html", "music_share.html", "public_share.html"):
+for page in ("index.html", "public_share.html"):
     open(os.path.join(tmp, "web_files", page), "w").write(page)
 ns["MUSIC_SOURCES_FILE"] = os.path.join(tmp, "music_sources.json")
 ns["MUSIC_PLAYLISTS_FILE"] = os.path.join(tmp, "music_playlists.json")
@@ -391,7 +360,17 @@ ns["resolve_media_path"] = lambda rid, rel: os.path.join({"downloads": down, "li
     if rid in ("downloads", "lib1") and ".." not in rel else None
 app = ns["app"]
 state = {"catalog": None, "building": True}
+real_catalog = ns["music_catalog"]
 ns["music_catalog"] = lambda force=False: (state["catalog"], state["building"])
+# What the server asks the music page for by name (module_feature): the same functions.
+SERVICES = {"music.catalog": "music_catalog", "music.sources": "music_sources", "music.share_preview": "music_share_preview"}
+
+
+def feature(name):
+    return ns.get(SERVICES.get(name))
+
+
+ns["module_feature"] = ns.server["FEATURE"] = feature      # server.py's name for it and the downloads module's
 
 
 def call(fn, path, method="GET", body=None, host="media.example.org", kw=None, **ctx):
@@ -719,7 +698,7 @@ code, _ = call("public_share_music_cover", f"/api/public/share/{token}/music/cov
 check("a song the link does NOT hold: 403", code == 403)
 
 code, resp = call("public_share_page", f"/share/{token}", kw={"token": token})
-check("a music link opens the music viewer", code == 200 and b"music_share.html" in resp.get_data(),
+check("a music link opens the music viewer", code == 200 and b"/js/modules/music/music_share.js" in resp.get_data(),
       (code, resp.get_data()[:60]))
 
 # The preview a chat app draws for the link (user, 2026-09-23: "A music share
@@ -767,8 +746,6 @@ check("... and every other link still opens the file viewer",
 # page", and "target the highest adjusted felt volume that does not cause
 # cut-off". Real measurements (ffmpeg) of the temp library; Astronomia gets a
 # music video 12 dB louder than its song, as a separate quiet .m4a copy was.
-import music_loudness as mlo  # noqa: E402
-check("the server imports music_loudness from its own directory", ns.get("music_loudness") is mlo)
 ns["MUSIC_LOUDNESS_FILE"] = os.path.join(tmp, "music_loudness.json")
 load("MUSIC_LOUDNESS_WORKERS")
 rebuilds = []
@@ -862,7 +839,7 @@ check("... a rebuild asked for during a build runs once it ends",
 check("... and the new catalogue is handed to the song merge (song_merge.py)",
       len(merge_rounds) == 1 and merge_rounds[0] is ns["_music"]["catalog"], merge_rounds)
 ns["get_media_index"] = lambda: lindex
-load("music_catalog")
+ns["music_catalog"] = real_catalog
 with ns["_music_lock"]:
     ns["_music"].update(building=True, again=False)
 ns["music_catalog"](force=True)
@@ -879,11 +856,12 @@ load("serve_static")
 ns["login_redirect_for"] = lambda url: ("login", 302)
 code, resp = call("serve_static", "/", host="music.example.org", kw={"filename": "index.html"})
 resp.direct_passthrough = False
-check("music.example.org/ is the music page", code == 200 and resp.get_data() == b"music.html", resp.get_data()[:40])
+check("music.example.org/ is the music page", code == 200 and b"/js/modules/music/music.js" in resp.get_data(), resp.get_data()[:40])
 code, resp = call("serve_static", "/", host="media.example.org", kw={"filename": "index.html"})
 resp.direct_passthrough = False
 check("every other host keeps its own front page", code == 200 and resp.get_data() == b"index.html")
-check("guests may open the music page and its script", {"music.html", "js/music.js"} <= ns["GUEST_ALLOWED_FILES"])
+check("guests may open the music page and its script", ns["module_root_page"]("music.html")
+      and ns["guest_script_ok"]("js/modules/music/music.js"))
 
 print("ALL PASS" if ok else "SOME CHECKS FAILED")
 sys.exit(0 if ok else 1)

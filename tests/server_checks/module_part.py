@@ -15,6 +15,7 @@ in the repo this file is in. Nothing it starts by itself runs: the on_start hook
 `exports` is what server.py exports: a dict of values, or a function (name) -> value that is asked for every name in
 the module's NAMES - a harness that has the server's functions out of its AST hands over its lookup.
 """
+import ast
 import atexit
 import json
 import os
@@ -149,6 +150,128 @@ def with_module(server_py, mid):
     known = set().union(*(names(node) for node in tree.body))
     tree.body += [node for node in moved.body if not names(node) & known]
     return tree
+
+
+class Names:
+    """For a harness that was written while a feature was still in server.py: the staged server's top-level names, loaded
+    from its AST one at a time, with a module's names over them. ns["x"] is the module's x if it has one, else the
+    server's; ns["x"] = fake puts the fake where either looks for it. Put fakes for what the module asks of the
+    server (its NAMES) in before use_module().
+
+        ns = module_part.Names(SERVER, BASE)
+        ns["get_authenticated_user"] = lambda: USER
+        ns.use_module("music", tmp)
+        ns.resolve(lambda: ns["music_cover"]())        names still missing are loaded on the way
+    """
+
+    def __init__(self, server_py, base, tolerate=Exception, beside=None):
+        """beside: a second module whose functions are tested with the first one's, as with_module() finds them."""
+        self.server_py, self.defs, self.part = server_py, {}, None
+        stage = os.path.dirname(os.path.abspath(server_py))
+        if stage not in sys.path:
+            sys.path.insert(0, stage)           # the server's own imports
+        self.server = {"__name__": "harness", "__file__": os.path.join(base, "server.py")}
+        with open(server_py, encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
+        if beside:
+            tree = with_module(server_py, beside)
+        for node in tree.body:
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                try:
+                    self._run(node)
+                except tolerate:
+                    pass
+            elif isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+                self.defs[node.name] = node
+            elif isinstance(node, ast.Assign):
+                for t in node.targets:
+                    if isinstance(t, ast.Name):
+                        self.defs.setdefault(t.id, node)
+
+    def _run(self, node):
+        exec(compile(ast.Module(body=[node], type_ignores=[]), self.server_py, "exec"), self.server)
+
+    def use_module(self, mid, base_dir):
+        """Put the module on this server's app. Returns module_part.load()'s result."""
+        self.part = load_beside(self.server_py, mid, self.server, self.load, base_dir)
+        self.server["MODULES"] = self.part.host
+        return self.part
+
+    def file(self, name):
+        """One file of the module's server part, the same object its routes use."""
+        import importlib
+        return importlib.import_module(self.part.package.__name__ + "." + name)
+
+    def load(self, name):
+        if name not in self:
+            self._load(name)
+
+    def _load(self, name):
+        self.resolve(lambda: self._run(self.defs[name]))
+
+    def load_deep(self, name):
+        """load() with everything its code mentions, for code that catches its own exceptions: there a name still
+        missing would never come up."""
+        todo = [name]
+        while todo:
+            name = todo.pop()
+            if name in self or name not in self.defs:
+                continue
+            self.load(name)
+            codes = [compile(ast.Module(body=[self.defs[name]], type_ignores=[]), self.server_py, "exec")]
+            while codes:
+                code = codes.pop()
+                todo += code.co_names
+                codes += [c for c in code.co_consts if hasattr(c, "co_names")]
+
+    def resolve(self, thunk):
+        for _ in range(400):
+            try:
+                return thunk()
+            except NameError as exc:
+                missing = getattr(exc, "name", None) or str(exc).split("'")[1]
+                if missing in self.server or missing not in self.defs:
+                    raise
+                self._load(missing)         # also one the module has too: it was not the module's code that missed it
+        raise RuntimeError("names did not resolve")
+
+    def __contains__(self, name):
+        return name in self.server or (self.part is not None and name in self.part.names)
+
+    def __getitem__(self, name):
+        names = self.part.names if self.part is not None else {}
+        return names[name] if name in names else self.server[name]
+
+    def __setitem__(self, name, value):
+        if self.part is not None and name in self.part.names:
+            self.part.names[name] = value
+            if name not in self.server and name not in self.defs:
+                return
+        self.server[name] = value
+
+    def get(self, name, default=None):
+        return self[name] if name in self else default
+
+
+def files_of(server_py, mid):
+    """The .py files of a module's server part as a package, without running its __init__ (no Flask, no server):
+    files_of(SERVER, "music")("music_library")."""
+    import importlib
+    folder = os.path.join(source(server_py, mid), "server")
+    stage = os.path.dirname(os.path.abspath(server_py))
+    if stage not in sys.path:
+        sys.path.insert(0, stage)
+    package = types.ModuleType("%s_files" % mid.replace("-", "_"))
+    package.__path__ = [folder]
+    sys.modules[package.__name__] = package
+
+    def file(name):
+        write_bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+        try:
+            return importlib.import_module(package.__name__ + "." + name)
+        finally:
+            sys.dont_write_bytecode = write_bytecode
+    return file
 
 
 def submodule(server_py, mid, name):

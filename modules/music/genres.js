@@ -160,7 +160,7 @@ const thumbUrl = (t) => `/api/media/thumbnail?path=${enc(t.path)}&root=${enc(t.r
 function libraryUrl(t) {
   const cut = t.path.lastIndexOf('/');
   const dir = cut >= 0 ? t.path.slice(0, cut) : '';
-  return `/media.html?path=${enc(dir)}&root=${enc(t.root)}&file=${enc(t.path)}&fileRoot=${enc(t.root)}`;
+  return `${(window.AtriSites || {}).main || ''}/media.html?path=${enc(dir)}&root=${enc(t.root)}&file=${enc(t.path)}&fileRoot=${enc(t.root)}`;
 }
 
 function styleCounts(g) {

@@ -1,0 +1,88 @@
+{
+  "id": "music",
+  "name": "Music",
+  "version": "1.0.0",
+  "description": "The library's songs as a music page, at /music or on a host name of its own: playlists, artists, radios, a genre map, shared music links, and the background work behind it (loudness, tempo, duplicate songs, better covers).",
+  "install_default": true,
+  "hosts": {
+    "music": "music.html"
+  },
+  "root_pages": [
+    "music.html",
+    "genres.html"
+  ],
+  "share_pages": {
+    "music": "music_share.html"
+  },
+  "files": [
+    "module.json",
+    "module.js",
+    "music.html",
+    "music.js",
+    "music.css",
+    "listen_time.js",
+    "music_share.html",
+    "music_share.js",
+    "genres.html",
+    "genres.js",
+    "genres.css",
+    "merges.html",
+    "settings-music.js",
+    "server/__init__.py",
+    "server/beat_tempo.py",
+    "server/beatsaber_gen.py",
+    "server/beatsaber_levels.py",
+    "server/companion.py",
+    "server/genre_categories.py",
+    "server/genre_map.py",
+    "server/music_bake.py",
+    "server/music_library.py",
+    "server/music_listened.py",
+    "server/music_loudness.py",
+    "server/music_tempo.py",
+    "server/settings.py",
+    "server/song_covers.py",
+    "server/song_merge.py",
+    "server/song_merge_report.py",
+    "server/video_offsets.py"
+  ],
+  "pages": {
+    "music.html": {
+      "head": [
+        "music.css"
+      ],
+      "before": [
+        "listen_time.js"
+      ],
+      "after": [
+        "music.js"
+      ]
+    },
+    "genres.html": {
+      "head": [
+        "genres.css"
+      ],
+      "after": [
+        "genres.js"
+      ]
+    },
+    "music_share.html": {
+      "head": [
+        "music.css"
+      ],
+      "after": [
+        "music_share.js"
+      ]
+    },
+    "media.html": {
+      "before": [
+        "listen_time.js",
+        "settings-music.js"
+      ]
+    }
+  },
+  "public": [
+    "music_share.js",
+    "music.css"
+  ]
+}

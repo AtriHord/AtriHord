@@ -142,7 +142,7 @@ ns["CONFIG"]["youtube_playlist_sleep"]["threshold_count"] = 17
 status, data = call("get_settings", "/api/settings")
 section = next(s for s in data["schema"] if s["id"] == "downloads")
 check("without the downloads module: its section has only what the library does with new files",
-      [f["key"] for f in section["fields"]] == ["twitter_stitch.enabled", "image_dedup.enabled", "song_merge.enabled"]
+      [f["key"] for f in section["fields"]] == ["twitter_stitch.enabled", "image_dedup.enabled"]
       and not [k for k in data["values"] if k.startswith(("youtube_playlist_sleep", "pipeline_wait", "max_displayed"))], section)
 status, out = call("put_settings", "/api/settings", "PUT", {"values": {"youtube_playlist_sleep.min_seconds": 3}})
 check("... and its settings are refused", status == 400 and "youtube_playlist_sleep.min_seconds" in out["errors"], out)
@@ -153,7 +153,7 @@ status, data = call("settings_stats", "/api/settings/stats")
 check("... and the stats have no queue, but the rest", status == 200 and sorted(data) == [
     "dimensions", "server_time", "volume_1h_bytes", "volume_24h_bytes"], data)
 parts = {}
-for module in ("downloads", "interp", "upscale", "stereo3d", "review"):
+for module in ("downloads", "interp", "music", "upscale", "stereo3d", "review"):
     parts[module] = module_part.load(
         SERVER, module, server_name, base_dir=tmp, app=app, config=ns["CONFIG"], schema=ns["SETTINGS_SCHEMA"],
         defaults=ns["DEFAULT_CONFIG"], readers=ns["SETTINGS_READERS"], checks=ns["SETTINGS_CHECKS"])
@@ -161,7 +161,7 @@ status, data = call("get_settings", "/api/settings")
 ids = [s["id"] for s in data["schema"]]
 #        vr_share is in the repo's server.py only until it is deployed; stereo3d (2D to 3D) is last
 check("GET schema sections", status == 200 and [i for i in ids if i != "vr_share"] ==
-      ["general", "shares", "downloads", "image_processing", "vision_worker", "interpolation", "character_blacklist",
+      ["general", "shares", "downloads", "music", "image_processing", "vision_worker", "interpolation", "character_blacklist",
        "video_trim", "song_covers", "live_upscale", "stereo3d"], ids)
 check("Live upscaling's saved cache time is used again, its other defaults are filled in", data["values"]["live_upscale.cache_days"] == 9
       and data["values"]["live_upscale.view_seconds"], {k: v for k, v in data["values"].items() if k.startswith("live_up")})

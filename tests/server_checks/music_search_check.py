@@ -22,10 +22,12 @@ SERVER = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(
     os.path.dirname(__file__), "..", "..", "server.py"))
 STAGE = os.path.dirname(SERVER)
 sys.path.insert(0, STAGE)
-import genre_categories as gc  # noqa: E402
-import music_library  # noqa: E402
-import music_tempo  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 import numpy as np  # noqa: E402
+
+music = module_part.files_of(SERVER, "music")
+gc, music_library, music_tempo = (music(n) for n in ("genre_categories", "music_library", "music_tempo"))
 
 tmp = tempfile.mkdtemp(prefix="music_search_check_")
 ok = True
@@ -107,7 +109,7 @@ check("a result is kept across restarts: [bpm, confidence, changes, lo, hi]", ag
       again.get(st))
 check("a failed or beatless file stores [None], which is not 'never measured'", music_tempo.row_of(None) == [None])
 check("the key changes with the version", cache.key(st).startswith("t%d:" % music_tempo.TEMPO_VERSION)
-      and cache.key(st) != music_loudness_key if (music_loudness_key := __import__("music_loudness").LoudnessCache.key(st)) else True)
+      and cache.key(st) != music_loudness_key if (music_loudness_key := music("music_loudness").LoudnessCache.key(st)) else True)
 check("plan leaves out files with no tempo",
       music_tempo.plan({("r", "a"): [128.0, 0.9, 0, 127.0, 129.0], ("r", "b"): [None]}) == {"r": {"a": [128.0, 0.9, 0, 127.0, 129.0]}})
 
@@ -166,7 +168,7 @@ music_tempo._Child.__init__ = orig_child
 # ---- the beat tracker on a real beat (needs librosa) ---------------------------------------------------
 try:
     import librosa  # noqa: F401
-    import beat_tempo
+    beat_tempo = music("beat_tempo")
     have_librosa = shutil.which("ffmpeg") is not None
 except ImportError:
     have_librosa = False
@@ -245,11 +247,12 @@ check("a saved search radio keeps its query as key", ls.summary("u")["radios"][0
       and ls.radio("u", 'search:{"g":["House"]}')["played"] == ["p:r:a.opus"])
 
 # ---- the server's wiring ------------------------------------------------------------------------------------
-src = open(SERVER, encoding="utf-8").read()
+PART = os.path.join(module_part.source(SERVER, "music"), "server", "__init__.py")
+src = open(PART, encoding="utf-8").read()
 tree = ast.parse(src)
 funcs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
 for name in ("music_tempo_cache", "music_tempo_measurer", "_music_tempo_plan", "music_categories"):
-    check(f"server.py defines {name}", name in funcs)
+    check(f"the module defines {name}", name in funcs)
 check("the catalogue build plans the tempo", '"tempo"] = _music_tempo_plan(catalog, names)' in src)
 check("the library route passes the categories", "categories=music_categories()" in src)
 check("a search radio is accepted by the radio check", "music_library.RADIO_KINDS" in src)
@@ -267,7 +270,7 @@ class FakeMeasurer:
 
 ns["music_tempo_cache"] = lambda: cache2
 ns["music_tempo_measurer"] = lambda: FakeMeasurer()
-exec(compile(ast.Module([funcs["_music_tempo_plan"]], []), SERVER, "exec"), ns)
+exec(compile(ast.Module([funcs["_music_tempo_plan"]], []), PART, "exec"), ns)
 fresh = os.path.join(tmp, "new.bin")
 open(fresh, "wb").write(b"zz")
 cache2.put(files[0][1], [140.0, 0.8, 0, 139.0, 141.0])

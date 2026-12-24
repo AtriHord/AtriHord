@@ -42,6 +42,7 @@ import threading
 import time
 import traceback
 import types
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -241,7 +242,7 @@ class Trash:
 class World:
     """One server: a Flask app with the music site on it, its libraries, and what it needs of the staged server.py."""
 
-    def __init__(self, name, with_music):
+    def __init__(self, name, with_music, config=None):
         self.dir = os.path.join(TMP, name)
         self.base = os.path.join(self.dir, "server")            # BASE_DIR: the state files
         self.web = os.path.join(self.dir, "web_files")
@@ -249,6 +250,9 @@ class World:
         self.second = os.path.join(self.dir, "second")
         for d in (self.base, self.downloads, self.second):
             os.makedirs(d)
+        if config is not None:                  # what an earlier process of this server saved
+            with open(os.path.join(self.base, "config.json"), "w", encoding="utf-8") as fh:
+                json.dump(config, fh)
         self.roots = [{"id": "downloads", "name": "Downloads", "path": self.downloads, "guest_visible": True},
                       {"id": "second", "name": "Second", "path": self.second}]
         self.trash = Trash(os.path.join(self.dir, "trashed"))
@@ -294,7 +298,8 @@ class World:
                 raise RuntimeError("the routes are not in server.py and there is no modules/music in " + ", ".join(PLACES))
             mm.install_local("music", source_dir=source)
             asked = self.asked_for(os.path.join(source, "music", "server"))
-        self.make_host(asked)
+        # What module_host itself asks for, about the addresses of the sites.
+        self.make_host(set(asked) | {"PUBLIC_URL", "AUTH_URLS", "WEB_FILES_DIR"})
         if with_music and MODE == "module":
             for key in [k for k in sys.modules if k.split(".")[0] == PACKAGE]:
                 del sys.modules[key]
@@ -305,7 +310,7 @@ class World:
                 for fn in SERVER_ROUTES.get(rule, ()):
                     self.load_deep(fn)
             self.load_deep("beatsaber_jobs")        # the line that registers the Beat Saber routes
-        for fn in CORE_VIEWS:
+        for fn in CORE_VIEWS + (("get_settings", "put_settings") if MODE == "module" else ()):
             self.load_deep(fn)
         if with_music:
             self.quieten()
@@ -455,6 +460,10 @@ class World:
         if host:
             headers["Host"] = host
         return self.app.test_client().open(url, method=method, json=body, headers=headers)
+
+    def saved_config(self):
+        with open(os.path.join(self.base, "config.json"), encoding="utf-8") as fh:
+            return json.load(fh)
 
     def call(self, method, url, body=None, user="ann"):
         """(status, JSON) of one request."""
@@ -733,7 +742,85 @@ def page_checks(w):
           and w.raw("GET", "/", user=None, host="music.example.org").status_code == 302)
     html = w.raw("GET", "/media.html").get_data(as_text=True)
     check("the media page links to the music page and the genre map",
-          'href="/music.html"' in html and 'href="/genres.html"' in html)
+          'href="%s"' % ("/music" if MODE == "module" else "/music.html") in html and 'href="/genres.html"' in html)
+
+
+def save_addresses(w, lines):
+    """What the settings page does; the status and the answer."""
+    return w.call("PUT", "/api/settings", {"values": {"music_site.addresses": lines}})
+
+
+def address_checks(w):
+    """Where the page answers is a setting (Settings > Music); /music is there whatever it says. That any other kind of
+    entry is refused, and how links between the sites are made, is module_host_check.py's and watch_check.py's."""
+    old, own, main = "music.example.org", "songs.other.test", "media.example.org"
+
+    def is_music(host, path="/", user="ann"):
+        return b"/music.js" in w.raw("GET", path, user=user, host=host).get_data()
+
+    def media_link(host):
+        html = w.raw("GET", "/media.html", host=host).get_data(as_text=True)
+        return re.search(r'<a [^>]*href="([^"]*)" data-site="music"', html).group(1)
+    got = w.raw("GET", "/api/settings").get_json()
+    section = next((s for s in got["schema"] if s["id"] == "music"), None)
+    check("Settings has a Music section with the addresses, music.* by default", section is not None
+          and [f["key"] for f in section["fields"]] == ["music_site.addresses", "song_merge.enabled"]
+          and got["values"]["music_site.addresses"] == ["music.*"] and got["values"]["song_merge.enabled"] is True, section)
+    ids = [s["id"] for s in got["schema"]]
+    check("... after the downloads', and the song covers' where it always was, after the trimmed videos'",
+          ids[ids.index("downloads") + 1] == "music" and ids[ids.index("video_trim") + 1] == "song_covers", ids)
+    check("/music is the page on every host", all(is_music(h, "/music") for h in (old, own, main)) and is_music(main, "/music", "gus"))
+    out = w.raw("GET", "/music?party=x", user=None)
+    check("... signed out it goes to the login and comes back with its query", out.status_code == 302
+          and out.headers["Location"].endswith(urllib.parse.quote("/music?party=x", safe="")), out.headers.get("Location"))
+    out = w.raw("GET", "/music/?party=x")
+    check("... /music/ leads to it", out.status_code == 302 and out.headers["Location"].endswith("/music?party=x"), out.headers)
+    check("the library links to /music while the page has no address of its own", media_link(main) == "/music", media_link(main))
+
+    status, out = save_addresses(w, ["music.*", "https://" + own])
+    check("an address on another domain: its front page is the music page", status == 200 and is_music(own) and is_music(own, user="gus"), out)
+    check("... music.* stays, the main address keeps its own front page", is_music(old) and not is_music(main))
+    check("... the library links to it in full", media_link(main) == "https://" + own + "/", media_link(main))
+    page = w.raw("GET", "/", host=own).get_data(as_text=True)
+    check("... and the page leads back to the main address", 'href="%s/media.html" data-site="main"' % SITE in page)
+    check("... the page's own requests and pages work there", w.raw("GET", "/api/music/library", host=own).status_code == 200
+          and w.raw("GET", "/genres.html", host=own).status_code == 200)
+
+    status, out = save_addresses(w, ["https://" + own])
+    check("music.* can be deleted, at once", status == 200 and not is_music(old) and is_music(own), out)
+    status, out = save_addresses(w, [])
+    check("... and the last address too", status == 200 and not is_music(old) and not is_music(own)
+          and w.raw("GET", "/", host=old).get_data() == w.raw("GET", "/", host=main).get_data(), out)
+    check("... /music and /music.html still open the site, for a guest too",
+          all(is_music(h, p, u) for h in (main, old) for p in ("/music", "/music.html") for u in ("ann", "gus")))
+    check("... Settings shows the empty list, not the default",
+          w.raw("GET", "/api/settings").get_json()["values"]["music_site.addresses"] == [])
+    again = World("restarted", with_music=True, config=w.saved_config())
+    check("... it stays deleted after a restart", again.ns["CONFIG"]["music_site"]["addresses"] == []
+          and b"/music.js" not in again.raw("GET", "/", host=old).get_data()
+          and b"/music.js" in again.raw("GET", "/music", host=old).get_data(), again.ns["CONFIG"].get("music_site"))
+    removed = World("removed", with_music=False, config=w.saved_config())
+    status, out = removed.call("PUT", "/api/settings", {"values": {"trash_purge_days": 31}})
+    kept = removed.saved_config()
+    check("... and while the module is away, whatever else is saved", status == 200 and kept["trash_purge_days"] == 31
+          and kept["music_site"] == {"addresses": []} and kept["song_covers"] == w.saved_config()["song_covers"], (status, out))
+    back = World("back", with_music=True, config=kept)
+    check("... so it is still deleted when the module comes back", back.ns["CONFIG"]["music_site"]["addresses"] == [])
+    status, out = save_addresses(w, ["music.*"])
+    check("music.* can be entered again", status == 200 and is_music(old) and not is_music(own), out)
+
+
+def names_checks():
+    """Every file of the server part uses only names it has: a name lost in a move shows up only when its line runs."""
+    folder = next(os.path.join(p, "modules", "music", "server") for p in PLACES if os.path.isdir(os.path.join(p, "modules", "music", "server")))
+    tool = next((p for p in (os.path.join(q, "tools", "module_names.py") for q in PLACES) if os.path.isfile(p)), None)
+    if tool is None:
+        say("     tools/module_names.py is not here: the names were not looked at")
+        return
+    out = subprocess.run([sys.executable, tool] + [os.path.join(folder, n) for n in sorted(os.listdir(folder)) if n.endswith(".py")],
+                         capture_output=True, text=True)
+    check("no file of the server part uses a name it does not have", out.returncode == 0,
+          [l.strip() for l in (out.stdout + out.stderr).splitlines() if "not defined" in l or "Error" in l])
 
 
 # ---------------------------------------------------------------- 4. a shared music link
@@ -1027,12 +1114,13 @@ def absent_checks(before):
             got = w.raw(method, url, None if method == "GET" else {}).status_code
             # 405: only the catch-all page route knows the address, and it takes no other method
             check("without the module: %s %s is not there" % (method, rule), got == 404 or (got == 405 and method != "GET"), got)
-    for page in ("/music.html", "/genres.html", "/merges.html"):
+    for page in ("/music", "/music.html", "/genres.html", "/merges.html"):
         got = [w.raw("GET", page, user=u) for u in ("ann", "gus")]
         check("... %s is gone, a guest is sent to the media page" % page, got[0].status_code == 404
               and got[1].status_code == 302, [r.status_code for r in got])
     html = w.raw("GET", "/media.html").get_data(as_text=True)
-    check("... and nothing on the media page links to it", "/music.html" not in html and "/genres.html" not in html)
+    check("... and nothing on the media page links to it", '"/music"' not in html
+          and "/music.html" not in html and "/genres.html" not in html and "data-site=\"music\"" not in html)
     check("... the music.* host has the normal front page",
           w.raw("GET", "/", host="music.example.org").data == w.raw("GET", "/", host="media.example.org").data)
     page = w.raw("GET", "/share/" + token, user=None)
@@ -1087,9 +1175,12 @@ try:
     page_checks(world)
     share_checks(world, TOKEN)
     copies_checks(world)
+    if MODE == "module":
+        names_checks()
     decide_checks(world)
     delete_checks(world)
     if MODE == "module":
+        address_checks(world)           # makes more servers, so nothing after it may reach into the module of this one
         absent_checks(the_share)
     origin_checks()
     check("no request left the machine", not OUTSIDE, OUTSIDE)

@@ -291,7 +291,9 @@ def write_map(base_dir: str, data) -> str:
 
 
 def main(argv):
-    base_dir = os.path.abspath(argv[1] if len(argv) > 1 else os.path.dirname(__file__))
+    if len(argv) != 2:
+        sys.exit("usage: genre_map.py <the server's folder> (which has to be on PYTHONPATH: media_ai.py)")
+    base_dir = os.path.abspath(argv[1])
     try:
         os.nice(10)                          # a background job beside the web server
     except (AttributeError, OSError):

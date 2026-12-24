@@ -50,6 +50,8 @@ What the pages get of a module (its browser half, web_files/js/modules/<id>/), f
     "public": [...]   the files a signed-out visitor may load (Host.public_files, /api/public/assets/)
     "hosts":  {"watch": "watch.html"}      a root page that is a site: "/" on the hosts of its setting (<name>_site in
               config.json; the default, watch.*, is every host whose name starts with "watch."), and /watch everywhere
+    "share_pages": {"music": "music_share.html"}      the page a shared link of that kind opens (Host.share_page). Without
+              the module such a link opens the general share page
 A core page keeps a piece of a module's in <!--module:watch-->...<!--/module:watch-->: it is there while the module
 is. A link marked data-site="watch" or data-site="main" gets the full address when the site has a host of its own;
 scripts find the same in window.AtriSites (Host.site_links).
@@ -187,8 +189,12 @@ class Settings:
 
     @staticmethod
     def _place(items, new, after, name):
-        """Put `new` behind the item called `after`; "" = first, None or a name that is not there = last."""
-        at = next((i + 1 for i, item in enumerate(items) if item[name] == after), len(items))
+        """Put `new` behind the item called `after`; "" = first, None or a name that is not there = last. Of several
+        names (a tuple) the first one that is there."""
+        for one in after if isinstance(after, (tuple, list)) else (after,):
+            at = next((i + 1 for i, item in enumerate(items) if item[name] == one), len(items))
+            if at < len(items) or (items and items[-1][name] == one):
+                break
         items[0 if after == "" else at:0 if after == "" else at] = new
 
     def apply(self, ask):
@@ -310,7 +316,8 @@ class Core:
                   one this module made before: a call per field gives a field its own `check`)
         fields    [{"key", "type", "label", ...}] as in SETTINGS_SCHEMA
         defaults  {top-level config.json key: value}: what holds until somebody saves another value
-        after     where it goes: the id of the section (or, in an existing section, the key of the field) it follows;
+        after     where it goes: the id of the section (or, in an existing section, the key of the field) it follows, or a
+                  tuple of them: the first that is there (another module's section may not be);
                   "" = first; None, or one that is not there because its module is not installed = last
         read      {key: fn()} for a value that is not simply what config.json holds
         check     fn({key: new value of everything being saved}) -> {key: what is wrong}, asked when one of these
@@ -747,6 +754,14 @@ class Host:
             if names:
                 out[mid] = "web_files/%s hides what this module brings under that name; delete it" % ", web_files/".join(names)
         return out
+
+    def share_page(self, view):
+        """The file of the page a shared link of this kind opens, or None. Of two modules the one whose id sorts first."""
+        for mid, manifest in sorted(self.active().items()):
+            name = (manifest.get("share_pages") or {}).get(view)
+            if name:
+                return os.path.join(module_manager.INSTALL_DIR, mid, name)
+        return None
 
     def root_pages(self):
         """{"vr.html": path}: the pages the active modules bring that the server also serves at /<name>. Where two

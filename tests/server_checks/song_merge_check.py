@@ -1,11 +1,12 @@
 """song_merge.py (one song, one title) over a temp library of real audio made
-with ffmpeg, and its wiring out of a STAGED server.py's AST. Nothing of the real
+with ffmpeg, and its wiring out of the music module next to a STAGED server.py. Nothing of the real
 library is read.
 
   venv/bin/python song_merge_check.py <staged server.py>
 """
 import ast
 import atexit
+import hashlib
 import json
 import os
 import shutil
@@ -22,11 +23,12 @@ sys.path.insert(0, BASE)
 sys.path.insert(0, STAGE)
 tmp = tempfile.mkdtemp(prefix="song_merge_check_")
 atexit.register(shutil.rmtree, tmp, True)
-import music_library as ml               # noqa: E402
-import song_merge as sm                  # noqa: E402
 import youtube_music_extractor as ext    # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 
-assert os.path.dirname(os.path.abspath(sm.__file__)) == STAGE, sm.__file__
+music = module_part.files_of(SERVER, "music")
+ml, sm = music("music_library"), music("song_merge")
 ok = True
 
 
@@ -216,8 +218,9 @@ check("... and nothing on disk changed", all(os.stat(full(k)).st_ino == before[k
       and not os.path.exists(os.path.join(down, ".trash")))
 
 
-# ---- the server's round, out of the staged server.py ----------------------------
-tree = ast.parse(open(SERVER, encoding="utf-8").read())
+# ---- the server's round, out of the module's __init__.py ----------------------------
+PART = os.path.join(module_part.source(SERVER, "music"), "server", "__init__.py")
+tree = ast.parse(open(PART, encoding="utf-8").read())
 defs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
 calls = {"fav": [], "trashed": [], "forget": [], "rebuild": 0, "invalidate": 0}
 favorites = {"alice": {"downloads": {P["sakura"]: 1.0, P["alone"]: 2.0}}}
@@ -225,7 +228,8 @@ MERGE_FILE = os.path.join(tmp, "song_merges.json")
 ns = {
     "os": os, "time": time, "threading": threading, "song_merge": sm, "music_store": ext, "print": print,
     "CONFIG": {"song_merge": {"enabled": False}}, "busy": [False],
-    "_song_merge_lock": threading.Lock(),
+    "_song_merge_lock": threading.Lock(), "_proposals_lock": threading.Lock(), "json": json, "hashlib": hashlib,
+    "SONG_MERGE_PROPOSALS_FILE": os.path.join(tmp, "song_merge_proposals.json"),
     "_song_merge": {"running": False, "started": 0.0, "finished": 0.0, "last": None, "error": None},
     "SONG_MERGE_FILE": MERGE_FILE, "SONG_MERGE_PLAN_FILE": os.path.join(tmp, "no_plan.json"), "DEFAULT_ROOT_ID": "downloads", "DOWNLOADS_DIR": down,
     "get_all_roots": lambda: [{"id": k, "path": p} for k, p in ROOTS.items()],
@@ -242,8 +246,9 @@ ns = {
     "music_catalog": lambda force=False: calls.__setitem__("rebuild", calls["rebuild"] + 1),
 }
 ns["downloads_busy"] = lambda: ns["busy"][0]
-for name in ("song_merge_enabled", "maybe_merge_songs", "_shared_names", "_song_merged", "_song_merge_round"):
-    exec(compile(ast.Module(body=[defs[name]], type_ignores=[]), SERVER, "exec"), ns)
+for name in ("song_merge_enabled", "maybe_merge_songs", "_shared_names", "_song_merged", "_song_merge_round", "_proposals_read",
+             "_proposals_write", "_proposal_id", "_song_merge_propose"):
+    exec(compile(ast.Module(body=[defs[name]], type_ignores=[]), PART, "exec"), ns)
 
 
 def wait_round():
@@ -264,8 +269,25 @@ kept_sakura = os.stat(full("sakura_up"))
 check("server: idle and on, a round starts", ns["maybe_merge_songs"](cat) is True)
 wait_round()
 last = ns["_song_merge"]["last"] or {}
-check("... and merges the four", last.get("merged") == 4 and last.get("failed") == 0 and not ns["_song_merge"]["error"],
-      (last.get("merged"), last.get("failed"), ns["_song_merge"]["error"], [p.get("result") for p in last.get("pairs", [])]))
+# Owner 2026-11-28 ("Only after review"): the server's round never merges by itself.
+with open(ns["SONG_MERGE_PROPOSALS_FILE"], encoding="utf-8") as fh:
+    proposed = json.load(fh)
+check("... it proposes the four and merges nothing", last.get("merged") == 0 and last.get("same") == 4 and not ns["_song_merge"]["error"]
+      and len(proposed["open"]) == 4 and not proposed["declined"], (last.get("merged"), last.get("same"), ns["_song_merge"]["error"]))
+check("... nothing on disk changed, no new catalogue is asked for", all(os.stat(full(k)).st_ino == before[k] for k in P)
+      and not os.path.exists(os.path.join(down, ".trash")) and calls["rebuild"] == 0 and calls["invalidate"] == 0, calls)
+
+
+def merge_round(catalog):
+    """The same round, merging what it finds, with what the server does around a merge."""
+    return sm.run(catalog["songs"], ROOTS, "downloads", down, MERGE_FILE, shared=ns["_shared_names"](),
+                  record_song=ext.record_song, on_merged=ns["_song_merged"])
+
+
+# The round above remembered its decisions; the pairs it found one recording are not listened to again.
+last = merge_round(cat)
+check("merging: the four", last.get("merged") == 4 and last.get("failed") == 0,
+      (last.get("merged"), last.get("failed"), [p.get("result") for p in last.get("pairs", [])]))
 
 # Sakura: the upload's opus (192k) stays, as "Sakura" by Geoxor & Canonblade.
 new_home = "youtube_music/Geoxor & Canonblade/Sakura.opus"
@@ -322,8 +344,6 @@ check("Twilight: the better file is the other root's untagged .mka - kept, and g
 check("... the store's name is a name of it now, as .mka",
       os.path.samefile(os.path.join(down, "youtube_music/Geoxor/Twilight.mka"), twi)
       and not os.path.lexists(full("twilight")))
-check("the round asked for a new catalogue", calls["rebuild"] == 1 and calls["invalidate"] == 1, calls)
-
 store_data = json.load(open(MERGE_FILE, encoding="utf-8"))
 check("the renamed names are remembered",
       store_data["renamed"].get("downloads:" + P["sakura"]) == "downloads:" + new_home
@@ -355,21 +375,16 @@ check("the page gets the aliases to resolve history and radios",
 check("a song's own ref is never an alias", not any(r == "v:vidAAAAAAAA" for r in view["aliases"]))
 
 # ---- the next round: nothing left, nothing listened to again ----------------------
-calls["rebuild"] = 0
-ns["maybe_merge_songs"](cat2)
-wait_round()
+last = merge_round(cat2)
 check("the next round merges nothing (it may listen once to the remix beside the retitled file)",
-      (ns["_song_merge"]["last"] or {}).get("merged") == 0 and calls["rebuild"] == 0)
-ns["maybe_merge_songs"](catalog(renamed=sm.load_renamed(MERGE_FILE)))
-wait_round()
-last = ns["_song_merge"]["last"] or {}
+      last.get("merged") == 0, last)
+last = merge_round(catalog(renamed=sm.load_renamed(MERGE_FILE)))
 check("... and the one after: the remix pair is remembered, nothing listened to",
-      last.get("merged") == 0 and last.get("listened") == 0 and last.get("different") == 1 and calls["rebuild"] == 0,
+      last.get("merged") == 0 and last.get("listened") == 0 and last.get("different") == 1,
       {k: last.get(k) for k in ("candidates", "listened", "same", "different", "merged")})
 os.utime(full("remix"), ns=(time.time_ns(), time.time_ns() + 5_000_000_000))
-ns["maybe_merge_songs"](catalog(renamed=sm.load_renamed(MERGE_FILE)))
-wait_round()
-check("... a file changed since: listened to again", (ns["_song_merge"]["last"] or {}).get("listened") == 1)
+last = merge_round(catalog(renamed=sm.load_renamed(MERGE_FILE)))
+check("... a file changed since: listened to again", last.get("listened") == 1)
 
 # ---- retitling a Matroska file, in place -----------------------------------------
 mka = os.path.join(tmp, "t", "song.mka")

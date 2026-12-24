@@ -2,7 +2,7 @@
 
 Each folder here is one optional module: browser files (`.js`), plus `module.json`
 (`id`, `name`, `version`, `description`, `files`; browser files may be `.js`, `.css`, `.html`, `.webp` and a
-licence `.txt`; `pages`, `esm`, `root_pages`, `hosts` and `public` say what the server's pages get of them, see
+licence `.txt`; `pages`, `esm`, `root_pages`, `share_pages`, `hosts` and `public` say what the server's pages get of them, see
 SERVER_MODULES_PLAN.md). A module may also carry server code: `.py` files under `server/`,
 with `server/__init__.py` holding `register(core)`. Those are installed to `server_modules/<id>/` and loaded by
 `server.py` at its next start (`module_host.py`, SERVER_MODULES_PLAN.md). Installing a module copies it to `web_files/js/modules/<id>/`,

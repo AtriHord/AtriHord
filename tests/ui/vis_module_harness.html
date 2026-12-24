@@ -22,7 +22,7 @@
   let cur = 0;
   window.HARNESS = {
     nextSong() { cur = (cur + 1) % songs.length; if (window.AtriVisualizer && AtriVisualizer.isOpen) AtriVisualizer.songChanged(); },
-    async musicJsParses() { const t = await (await fetch('/web_files/js/music.js', { cache: 'no-store' })).text(); try { new Function(t); return 'ok'; } catch (e) { return 'SyntaxError: ' + e.message; } },
+    async musicJsParses() { const t = await (await fetch('/modules/music/music.js', { cache: 'no-store' })).text(); try { new Function(t); return 'ok'; } catch (e) { return 'SyntaxError: ' + e.message; } },
   };
   document.getElementById('go').addEventListener('click', async () => {
     if (!ctx) {

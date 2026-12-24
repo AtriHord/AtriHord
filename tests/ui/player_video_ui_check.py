@@ -248,7 +248,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="player_video_")
     STATE["clip"], STATE["seg"] = make_media(tmp)
     STATE["catalog"] = catalog(tmp)
-    module_pages.install(stubbed=("interp", "upscale", "watch"))      # upscale: Smooth motion's settings stand behind its own
+    module_pages.install(stubbed=("interp", "music", "upscale", "watch"))      # upscale: Smooth motion's settings stand behind its own
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     proc = subprocess.Popen(

@@ -240,14 +240,14 @@ def _try_candidate(path):
 def _video_frame(video_path, tmp_dir):
     """(frame_path, reference) - the best frame of the video itself, or (None, None).
 
-    The video is looked at across its whole length (song_covers.timeline_of, the
+    The video is looked at across its whole length (cover_frames.timeline_of, the
     same eyes the repair job has) and the moment is chosen where the artwork is
     at the brightness the video normally has: not a fade, not a dimmed intro
     (user, 2026-11-14). A fixed frame at ten seconds landed in those again and
     again. `reference` carries the video's normal brightness, for judging the
     thumbnails against it."""
     try:
-        import song_covers as sc
+        import cover_frames as sc
         frames = sc.timeline_of(video_path, 2, tmp_dir)
     except Exception:
         return None, None
@@ -267,7 +267,7 @@ def _video_frame(video_path, tmp_dir):
 def _acceptable(path, ref_mean):
     """False for a picture that is black or dimmer than its video normally is."""
     try:
-        import song_covers as sc
+        import cover_frames as sc
         with open(path, "rb") as fh:
             m = sc.measure(fh.read())
     except Exception:

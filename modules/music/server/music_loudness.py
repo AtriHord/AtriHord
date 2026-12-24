@@ -279,7 +279,7 @@ def _fill(cache_path, tops, workers):
     """Measure every audio file, and every video in a folder named "videos" or
     "music_videos", under the given folders into the cache file - the first
     fill of the library, done before the server ever reads the file."""
-    from music_library import is_audio, is_video
+    from music_names import is_audio, is_video
     cache = LoudnessCache(cache_path)
     items = []
     for top in tops:

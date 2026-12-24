@@ -83,6 +83,10 @@ try:
     for bad in ({"site": "other.html"}, {"Site": "site.html"}, {"a.b": "site.html"}, {"": "site.html"}, {"-a": "site.html"}, {"api": "site.html"},
                 {"share": "site.html"}, {"a": "site.html", "b": "site.html"}, ["site"], "site", None, {"site": ["site.html"]}):
         refused(lambda: mm.check_manifest(dict(site, hosts=bad)), "hosts %r" % (bad,), "hosts must be")
+    check(mm.check_manifest(dict(site, share_pages={"songs": "site.html"}))["share_pages"] == {"songs": "site.html"}, "share_pages: the page of one kind of link")
+    for bad in ({"songs": "other.html"}, {"songs": "module.js"}, {"songs": "server/__init__.py"}, {"Songs": "site.html"}, {"": "site.html"},
+                {"a/b": "site.html"}, {"songs": ["site.html"]}, {"songs": None}, {c: "site.html" for c in "abcde"}, ["songs"], "songs", None):
+        refused(lambda: mm.check_manifest(dict(site, share_pages=bad)), "share_pages %r" % (bad,), "share_pages must")
     base = mm.read_manifest(os.path.join(mm.SOURCE_DIR, "visualizer"))
     for bad, needle in [
         (dict(base, files=base["files"] + ["../../server.py"]), "bad file name"),

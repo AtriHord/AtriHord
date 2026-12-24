@@ -10,7 +10,9 @@ its own copy; the results are identical.
 
 Needs librosa + numpy, and ffmpeg for decoding. No import from the server.
 """
+import json
 import subprocess
+import sys
 
 SAMPLE_RATE = 22050
 FOLD_LOW, FOLD_HIGH = 90.0, 190.0      # tempo is reported inside this octave pair
@@ -184,3 +186,22 @@ def tempo_of(path, max_seconds=None, nice=False):
     if len(y) < SAMPLE_RATE * 20:
         return None
     return tempo_of_samples(y, SAMPLE_RATE)
+
+
+def _serve(max_seconds):
+    """What music_tempo.py's child processes run: one line in per file, one JSON line out."""
+    for line in sys.stdin:
+        try:
+            path = json.loads(line)["path"]
+            print(json.dumps({"tempo": tempo_of(path, max_seconds=max_seconds)}), flush=True)
+        except Exception as exc:
+            print(json.dumps({"error": str(exc)[:200]}), flush=True)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "serve":
+        _serve(int(sys.argv[2]))
+    elif len(sys.argv) == 3 and sys.argv[1] == "one":
+        print(json.dumps(tempo_of(sys.argv[2], max_seconds=300)))
+    else:
+        sys.exit("usage: beat_tempo.py serve <seconds of a song at most> | one <file>")
