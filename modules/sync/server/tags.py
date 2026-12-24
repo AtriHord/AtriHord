@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Reads the pixiv tags of the library's pixiv works, slowly, for the character search.
 
 The offline tagger (WD14) can only name a character from its fixed danbooru
@@ -10,23 +9,25 @@ RULE (owner): a work is NOT looked up when the tagger already recognised at
 least one character in any of its files. Those works are skipped without a
 request; if a work is tagged later it is skipped from then on.
 
-HOW IT ASKS (owner 2026-11-12: a steady 24/7 stream would get the account banned):
-  * ONE request returns up to BATCH works of one artist, tags included
+HOW IT ASKS (owner 2026-11-12: a steady 24/7 stream would get the account banned;
+the numbers are in limits.py):
+  * ONE request returns up to TAGS_BATCH works of one artist, tags included
     (/ajax/user/<uid>/profile/illusts?ids[]=...), not one request per work.
   * Human pacing: a gap of 20-75 s between requests (now and then a longer one), a
-    session of 6-14 requests, then a rest of 25-70 min; at most DAILY_CAP requests
-    per local day; nothing between QUIET_HOURS. Everything is jittered.
-  * Only while no pixiv download is queued or running, with PixivUtil2's own session
-    cookie and the same client as pixiv_follow_sync (its Pixiv class is reused).
+    session of 6-13 requests, then a rest of 25-70 min; at most TAGS_DAILY_CAP requests
+    per local day; nothing between TAGS_QUIET_HOURS. Everything is jittered. Where it is
+    in all that is kept in the database, so a restart of the server is no fresh start.
+  * Only while no pixiv download is queued or running - looked at before the pause and
+    again after it - with PixivUtil2's own session cookie and the same client as the
+    follow job (pixiv.py).
   * Any throttle answer: back off 15 min, doubling up to 4 h. A session error: 1 h.
   * Artists in pixiv_tag_priority.json ({"first": [ids], "skip": [ids]}) go first /
     not at all (the owner reviews the biggest AI artists by hand: no point fetching
     tags for a collection that may be deleted whole).
-Resumable: everything it knows is in pixiv_tags.sqlite3.
+Resumable: everything it knows is in pixiv_tags.sqlite3. A file named
+pixiv_tag_sync.pause next to it pauses the job.
 
-    pixiv_venv/bin/python pixiv_tag_sync.py run       # the daemon (user unit atrihord-pixiv-tags)
-    pixiv_venv/bin/python pixiv_tag_sync.py status    # counts
-    pixiv_venv/bin/python pixiv_tag_sync.py pause|resume
+Was a program of its own, pixiv_tag_sync.py; the files are where they were.
 
 Tables (pixiv_tags.sqlite3):
   works      (image_id PK, member_id, fetched_at, status ok|gone, ai_type)
@@ -35,31 +36,23 @@ Tables (pixiv_tags.sqlite3):
   tag_fts    FTS5 over distinct tag + tr text, rowid = tag_rowid in `tags`
   tags       (rowid, tag, tr, works)  distinct tags with their work counts
   daily      (day PK, n)              requests made per local day
+  pace       (key PK, value)          next_at: no request before; left: requests left in the
+                                      session; throttle: how long the next back-off is
 """
+import contextlib
 import json
 import os
 import random
 import re
 import sqlite3
-import sys
 import time
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, BASE_DIR)
+from . import limits
+from .downloads import QueueError
+from .pixiv import AJAX, PixivError
 
-TAGS_DB = os.path.join(BASE_DIR, "pixiv_tags.sqlite3")
-PAUSE_FILE = os.path.join(BASE_DIR, "pixiv_tag_sync.pause")
-PRIORITY_FILE = os.path.join(BASE_DIR, "pixiv_tag_priority.json")
 WORK_ID = re.compile(r"/(\d+)(?:-[0-9a-f]+)?_(?:p\d+|ugoira)")   # newer files: <id>-<hash>_p0
 ARTIST_DIR = re.compile(r"^pixiv/.*? \((\d+)\)/")
-BATCH = 30
-BUSY_WAIT_S = 300
-THROTTLE_START_S, THROTTLE_MAX_S = 900, 4 * 3600
-REINDEX_EVERY_S = 3600
-
-
-def log(msg):
-    print(time.strftime("%Y-%m-%d %H:%M:%S ") + msg, flush=True)
 
 
 SCHEMA = """
@@ -96,10 +89,14 @@ CREATE TABLE IF NOT EXISTS daily (
   day TEXT PRIMARY KEY,
   n   INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS pace (
+  key   TEXT PRIMARY KEY,
+  value REAL NOT NULL
+);
 """
 
 
-def connect(path=TAGS_DB):
+def connect(path):
     conn = sqlite3.connect(path, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
@@ -132,7 +129,7 @@ parse_tags = parse_work_tags
 
 
 def batch_url(member_id, image_ids):
-    return ("https://www.pixiv.net/ajax/user/%d/profile/illusts?%s&work_category=illustManga&is_first_page=0&lang=en"
+    return (AJAX + "user/%d/profile/illusts?%s&work_category=illustManga&is_first_page=0&lang=en"
             % (member_id, "&".join("ids[]=%d" % i for i in image_ids)))
 
 
@@ -213,7 +210,7 @@ class Library:
             conn.close()
 
 
-def load_priority(path=PRIORITY_FILE):
+def load_priority(path):
     try:
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
@@ -230,9 +227,10 @@ def pending(tags_conn, library, skip=()):
                    and library.member.get(i) not in skip), reverse=True)
 
 
-def pending_batches(tags_conn, library, first=(), skip=(), size=BATCH):
+def pending_batches(tags_conn, library, first=(), skip=(), size=None):
     """[(member_id, [image_id...])]: artists in `first` (in that order) then the rest by pending count,
-    each cut into batches of `size` (newest works first). Works without a known artist are left out."""
+    each cut into batches of `size` (limits.TAGS_BATCH), newest works first. Works without a known artist are left out."""
+    size = size or limits.TAGS_BATCH
     by_member = {}
     for i in pending(tags_conn, library, skip):
         m = library.member.get(i)
@@ -256,17 +254,33 @@ def counts(tags_conn, library, skip=()):
     return {"library_works": len(library.works), "tagger_has_character": skipped,
             "fetched": ok, "gone": gone, "pending": len(todo), "requests_needed": len(batches)}
 
-
 class Pacer:
-    """Decides when the next request may go out. All numbers are the owner's 'do not look like a bot' rule."""
+    """Decides when the next request may go out. All numbers are the owner's 'do not look like a bot' rule: they are
+    limits.TAGS_*, read at each use; a check may fix one by its name (`gap=(0, 0)`).
 
-    def __init__(self, conn, rng=random, gap=(20, 75), long_gap_chance=0.1, long_gap=(60, 240),
-                 session=(6, 14), rest=(25 * 60, 70 * 60), daily_cap=150, quiet_hours=(2, 8)):
-        self.conn, self.rng = conn, rng
-        self.gap, self.long_gap_chance, self.long_gap = gap, long_gap_chance, long_gap
-        self.session, self.rest, self.daily_cap, self.quiet_hours = session, rest, daily_cap, quiet_hours
-        self.left = int(rng.uniform(*session))
-        self.first = True
+    pause() waits, open() says whether a request may go out now, count() counts it and draws the pause that follows it.
+    That pause is in the database before the request goes out, so a restart waits out what is left of it."""
+
+    def __init__(self, conn, rng=random, tell=lambda text: None, **fixed):
+        self.conn, self.rng, self.tell, self.fixed = conn, rng, tell, fixed
+        self.after = None           # the pause this process drew and has not begun to wait out yet
+        left = self._saved("left")
+        self.left = self._session() if left is None else int(left)
+
+    def limit(self, name):
+        return self.fixed[name] if name in self.fixed else getattr(limits, "TAGS_" + name.upper())
+
+    def _session(self):
+        return int(self.rng.uniform(*self.limit("session")))
+
+    def _saved(self, key):
+        row = self.conn.execute("SELECT value FROM pace WHERE key = ?", (key,)).fetchone()
+        return None if row is None else row[0]
+
+    def _save(self, **values):
+        """Inside a transaction of the caller's."""
+        for key, value in values.items():
+            self.conn.execute("INSERT OR REPLACE INTO pace (key, value) VALUES (?, ?)", (key, value))
 
     def _day(self, now):
         return time.strftime("%Y-%m-%d", time.localtime(now()))
@@ -275,121 +289,164 @@ class Pacer:
         row = self.conn.execute("SELECT n FROM daily WHERE day = ?", (self._day(now),)).fetchone()
         return row[0] if row else 0
 
-    def wait(self, sleep, now):
-        """Block until a request is allowed, then count it."""
-        while self.quiet_hours and self.quiet_hours[0] <= time.localtime(now()).tm_hour < self.quiet_hours[1]:
-            sleep(900)
-        while self.used_today(now) >= self.daily_cap:
-            sleep(1800)
-        if self.left <= 0:
-            sleep(self.rng.uniform(*self.rest))
-            self.left, self.first = int(self.rng.uniform(*self.session)), True
-        if not self.first:
-            g = self.rng.uniform(*self.gap)
-            if self.rng.random() < self.long_gap_chance:
-                g += self.rng.uniform(*self.long_gap)
-            sleep(g)
-        self.first = False
+    def quiet(self, now):
+        hours = self.limit("quiet_hours")
+        return bool(hours) and hours[0] <= time.localtime(now()).tm_hour < hours[1]
+
+    def open(self, now):
+        return not self.quiet(now) and self.used_today(now) < self.limit("daily_cap")
+
+    def _wait_open(self, sleep, now):
+        while not self.open(now):
+            if self.quiet(now):
+                self.tell("quiet hours, no request before %d:00" % self.limit("quiet_hours")[1])
+                sleep(limits.TAGS_QUIET_LOOK_S)
+            else:
+                self.tell("the requests of today are used up")
+                sleep(limits.TAGS_CAP_LOOK_S)
+
+    def pause(self, sleep, now):
+        """Block until a request is allowed."""
+        self._wait_open(sleep, now)
+        if self.after is not None:
+            seconds, self.after = self.after, None
+            with self.conn:
+                self._save(next_at=now() + seconds)
+        else:
+            # Drawn by the process before this one, or a back-off it was in. Never longer than any pause is, whatever
+            # happened to the clock.
+            longest = max(self.limit("rest")[1], limits.TAGS_THROTTLE_MAX_S)
+            seconds = min(longest, (self._saved("next_at") or 0) - now())
+        if seconds > 0:
+            self.tell("a pause of %d min" % round(seconds / 60) if seconds >= 90 else "working, at a human pace")
+            sleep(seconds)
+        # The night, or the end of the day's requests, may have come during the pause.
+        self._wait_open(sleep, now)
+
+    def count(self, now):
+        """A request goes out now."""
         self.left -= 1
+        if self.left <= 0:
+            self.after, self.left = self.rng.uniform(*self.limit("rest")), self._session()
+        else:
+            self.after = self.rng.uniform(*self.limit("gap"))
+            if self.rng.random() < self.limit("long_gap_chance"):
+                self.after += self.rng.uniform(*self.limit("long_gap"))
         with self.conn:
+            self._save(next_at=now() + self.after, left=self.left)
             self.conn.execute("INSERT INTO daily (day, n) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET n = n + 1",
                               (self._day(now),))
 
+    def wait(self, sleep, now):
+        self.pause(sleep, now)
+        self.count(now)
 
-def run(pixiv, server, library, tags_conn, sleep=time.sleep, now=time.time, stop=lambda: False,
-        pacer=None, priority=None):
-    """The daemon loop. `pixiv`, `server`, `sleep`, `now`, `stop` and `pacer` are injectable for the check."""
-    from pixiv_follow_sync import PixivError, ServerError
-    pacer = pacer or Pacer(tags_conn)
-    queue, loaded_at, throttle = [], 0.0, THROTTLE_START_S
+    def refused(self, now, seconds=None):
+        """pixiv did not answer as it should -> how long to stay away: `seconds`, or the back-off, which doubles."""
+        throttle = self._saved("throttle") or limits.TAGS_THROTTLE_START_S
+        with self.conn:
+            if seconds is None:
+                seconds = throttle
+                self._save(throttle=min(throttle * 2, limits.TAGS_THROTTLE_MAX_S))
+            self._save(next_at=max(now() + seconds, self._saved("next_at") or 0))
+        return seconds
+
+    def answered(self):
+        with self.conn:
+            self.conn.execute("DELETE FROM pace WHERE key = 'throttle'")
+
+
+def pixiv_download(server):
+    """A pixiv download is queued or running, whoever asked for it."""
+    return any(t.get("category") == "pixiv" and t.get("status") in ("Queued", "Running") for t in server.tasks())
+
+
+def run(pixiv, server, library, tags_conn, sleep=time.sleep, now=time.time, stop=lambda: False, pacer=None,
+        priority=None, priority_file=None, pause_file=None, turn=contextlib.nullcontext, step=contextlib.nullcontext,
+        tell=lambda text: None, report=lambda counts: None, log=print):
+    """The job. It ends by an exception out of sleep(), turn() or step() (runner.py), or when stop() says so (a check).
+
+    turn()      entered around a request: waits until it may go out, and holds back a safe restart until it is stored
+    step()      entered around writing an answer down: the server does not stop in between
+    tell(text), report(counts)   what it is doing and how far it is, for the settings page
+    """
+    pacer = pacer or Pacer(tags_conn, tell=tell)
+    queue, loaded_at = [], 0.0
+
+    def free():
+        """No pixiv download is in the way. Else this has waited a while."""
+        try:
+            if not pixiv_download(server):
+                return True
+            tell("a pixiv download is queued or running")
+        except QueueError as exc:
+            tell(f"the download queue is not answering ({exc})")
+        sleep(limits.TAGS_BUSY_WAIT_S)
+        return False
+
     while not stop():
-        if os.path.exists(PAUSE_FILE):
-            sleep(60)
+        if pause_file and os.path.exists(pause_file):
+            tell(f"paused by the file {os.path.basename(pause_file)}")
+            sleep(limits.TAGS_PAUSED_LOOK_S)
             continue
-        if not queue or now() - loaded_at > REINDEX_EVERY_S:
+        if not queue or now() - loaded_at > limits.TAGS_REINDEX_EVERY_S:
             try:
                 library.load()
             except sqlite3.Error as exc:
                 log(f"media index not readable: {exc}")
-                sleep(300)
+                tell(f"the media index cannot be read ({exc})")
+                sleep(limits.TAGS_UNREADABLE_WAIT_S)
                 continue
-            first, skip = priority if priority is not None else load_priority()
+            first, skip = priority if priority is not None else load_priority(priority_file)
             queue, loaded_at = pending_batches(tags_conn, library, first, skip), now()
-            log(f"{len(queue)} requests queued ({counts(tags_conn, library, skip)})")
+            so_far = counts(tags_conn, library, skip)
+            log(f"{len(queue)} requests queued ({so_far})")
+            report(so_far)
             if not queue:
-                sleep(1800)
+                tell("every work has been looked up")
+                sleep(limits.TAGS_NOTHING_WAIT_S)
                 loaded_at = 0.0
                 continue
-        try:
-            others = [t for t in server.tasks()
-                      if t.get("category") == "pixiv" and t.get("status") in ("Queued", "Running")]
-        except ServerError as exc:
-            log(f"AtriHord not answering ({exc})")
-            sleep(BUSY_WAIT_S)
+        # Looked at twice: a pause can be an hour long, and a night longer still.
+        if not free():
             continue
-        if others:
-            sleep(BUSY_WAIT_S)
+        pacer.pause(sleep, now)
+        if not free():
             continue
-        member, ids = queue.pop(0)
+        member, ids = queue[0]
         ids = [i for i in ids if not library.recheck(i)]   # the tagger may have named a character since load
         if not ids:
+            queue.pop(0)
             continue
-        pacer.wait(sleep, now)
-        try:
-            body = pixiv._get(batch_url(member, ids))
-        except PixivError as exc:
-            if exc.kind == "gone":      # the artist's page is gone: every work of the batch
-                for i in ids:
-                    save_gone(tags_conn, i, member)
-                continue
-            queue.insert(0, (member, ids))
-            if exc.kind == "session":
-                log(f"pixiv session: {exc} - waiting an hour")
-                sleep(3600)
+        with turn():
+            if not pacer.open(now) or (pause_file and os.path.exists(pause_file)):
+                continue                    # it had to wait for its turn, and things have changed
+            pacer.count(now)
+            try:
+                body = pixiv._get(batch_url(member, ids))
+            except PixivError as exc:
+                if exc.kind == "gone":      # the artist's page is gone: every work of the batch
+                    queue.pop(0)
+                    with step():
+                        for i in ids:
+                            save_gone(tags_conn, i, member)
+                    continue
+                wait = pacer.refused(now, limits.TAGS_SESSION_WAIT_S if exc.kind == "session" else None)
+                log(f"pixiv {exc.kind}: {exc} - waiting {wait // 60:.0f} min")
+                tell(f"pixiv refused ({exc.kind}: {exc}); no request for {wait // 60:.0f} min")
             else:
-                log(f"pixiv {exc.kind}: {exc} - waiting {throttle // 60} min")
-                sleep(throttle)
-                throttle = min(throttle * 2, THROTTLE_MAX_S)
-            continue
-        throttle = THROTTLE_START_S
-        works = body.get("works") or {}
-        for i in ids:
-            w = works.get(str(i))
-            if not w:               # deleted, hidden or private work
-                save_gone(tags_conn, i, member)
-                continue
-            ai = w.get("aiType")
-            save_work(tags_conn, i, member, parse_work_tags(w), library.works.get(i, ()),
-                      ai_type=ai if isinstance(ai, int) else None)
-
-
-def main(argv):
-    import media_ai
-    cmd = argv[1] if len(argv) > 1 else "run"
-    library = Library(media_ai.store_path(BASE_DIR))
-    tags_conn = connect()
-    if cmd == "pause":
-        open(PAUSE_FILE, "w").close()
-        print("paused")
-    elif cmd == "resume":
-        try:
-            os.unlink(PAUSE_FILE)
-        except FileNotFoundError:
-            pass
-        print("resumed")
-    elif cmd == "status":
-        library.load()
-        first, skip = load_priority()
-        print(counts(tags_conn, library, skip))
-        print("requests today:", Pacer(tags_conn).used_today(time.time))
-    elif cmd == "run":
-        from pixiv_follow_sync import DEFAULTS, Pixiv, Server
-        run(Pixiv(), Server(DEFAULTS["server_url"], DEFAULTS["api_user"]), library, tags_conn)
-    else:
-        print(__doc__)
-        return 2
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+                wait = 0
+                queue.pop(0)
+                with step():
+                    pacer.answered()
+                    works = body.get("works") or {}
+                    for i in ids:
+                        w = works.get(str(i))
+                        if not w:               # deleted, hidden or private work
+                            save_gone(tags_conn, i, member)
+                            continue
+                        ai = w.get("aiType")
+                        save_work(tags_conn, i, member, parse_work_tags(w), library.works.get(i, ()),
+                                  ai_type=ai if isinstance(ai, int) else None)
+        if wait:
+            sleep(wait)

@@ -38,7 +38,7 @@ unless it says so; models and the Lossless Scaling DLL are never part of this re
 | yt-dlp | Unlicense |
 | gallery-dl | GPL-2.0 |
 | textual (terminal UI only) | MIT |
-| curl_cffi (optional, pixiv follow sync) | MIT |
+| curl_cffi (optional: the `sync` module, in PixivUtil2's own Python) | MIT |
 
 `mutagen` and `gallery-dl` are GPL, which is why the server is distributed as GPL-3.0-or-later.
 

@@ -1,0 +1,29 @@
+{
+  "id": "sync",
+  "name": "Pixiv sync",
+  "version": "1.0.0",
+  "description": "Keeps the library up to date with the pixiv artists the account follows: downloads their new works and, slowly, whole galleries, and reads the artists' tags for the character search. Off until it is switched on in Settings. Needs PixivUtil2 with a signed-in account.",
+  "requires": [
+    "downloads"
+  ],
+  "files": [
+    "module.json",
+    "module.js",
+    "settings-sync.js",
+    "server/__init__.py",
+    "server/downloads.py",
+    "server/follow.py",
+    "server/limits.py",
+    "server/pixiv.py",
+    "server/pixiv_helper.py",
+    "server/runner.py",
+    "server/tags.py"
+  ],
+  "pages": {
+    "media.html": {
+      "before": [
+        "settings-sync.js"
+      ]
+    }
+  }
+}

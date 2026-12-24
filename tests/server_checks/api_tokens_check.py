@@ -1,7 +1,7 @@
 """Several named API tokens per user, in a STAGED server.py: the move of the
 old single api_token into the list as "legacy", X-API-Key against any of a
-user's tokens, the "read" scope, last_used, the settings routes, api_token.py
-and the token lookup of pixiv_follow_sync.py. Run out of the AST in Flask test
+user's tokens, the "read" scope, last_used, the settings routes and
+api_token.py. Run out of the AST in Flask test
 requests against a synthetic users.json in a temp dir (no real token is read
 or printed). Nothing under /data2 is written.
 
@@ -226,31 +226,6 @@ code, out = run(cli.cmd_revoke, user="alice", label="radio")
 check("cli revoke removes one label", code == 0 and [t["label"] for t in read_users()[0]["api_tokens"]] == ["legacy"])
 code, _ = run(cli.cmd_revoke, user="alice", label="radio")
 check("cli revoke of a missing label fails", code == 1)
-
-# --- pixiv_follow_sync.py reads its token from users.json ----------------
-pix_path = os.path.join(STAGE, "pixiv_follow_sync.py")
-if not os.path.exists(pix_path):
-    pix_path = os.path.join(BASE, "pixiv_follow_sync.py")
-ptree, pdefs = ast_defs(pix_path)
-pns = {"json": json, "USERS_FILE": USERS}
-exec(compile(ast.Module(body=[pdefs["ServerError"], pdefs["Server"]], type_ignores=[]), pix_path, "exec"), pns)
-srv = pns["Server"]("http://x", "alice", users_file=USERS)
-fresh()
-check("pixiv sync: old single token", srv._token() == OLD)
-ns["migrate_users_file_tokens"]()
-check("pixiv sync: migrated legacy token", srv._token() == OLD)
-users = read_users()
-users[0]["api_tokens"].insert(0, {"id": "r", "label": "radio", "token": "read-only", "scope": "read"})
-users[0]["api_tokens"].append({"id": "p", "label": "pixiv-sync", "token": "pixiv-one", "scope": "full"})
-write_users(users)
-check("pixiv sync: prefers pixiv-sync, never a read token", srv._token() == "pixiv-one")
-users[0]["api_tokens"] = [users[0]["api_tokens"][0]]
-write_users(users)
-try:
-    srv._token()
-    check("pixiv sync: only a read token is an error", False)
-except pns["ServerError"]:
-    check("pixiv sync: only a read token is an error", True)
 
 shutil.rmtree(tmp, ignore_errors=True)
 print("ALL PASS" if ok else "SOME CHECKS FAILED")

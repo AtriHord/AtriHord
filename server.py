@@ -408,7 +408,7 @@ def ensure_user_record(username, role):
 #   {"id", "label", "token", "scope": "full"|"read", "created", "last_used"}.
 # The single "api_token" of old moves into the list as label "legacy", value
 # unchanged (migrate_user_tokens; also done by api_token.py). Stored verbatim,
-# not hashed: pixiv_follow_sync.py reads its token from this file.
+# not hashed: a script on this machine may read its token from the file.
 API_TOKEN_SCOPES = ("full", "read")
 API_TOKEN_LABEL_MAX = 40
 API_TOKEN_LAST_USED_EVERY_S = 60   # last_used is written at most once a minute per token

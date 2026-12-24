@@ -232,6 +232,7 @@ both.
 | S6 **built** | Upscaling: `modules/upscale/` (routes, share routes, settings, the job loop and the cache; `upscale.js`, `settings-upscale.js`). It provides `upscale.artwork`, `upscale.busy` and `upscale.lacks` to the watch site's artwork job (in the core until S9) and says what stays on removal (`upscale.leaves`) | most entangled; first use of `worker` / `worker_extra` to refuse work the GPU worker cannot do |
 | S7 **built** | Auto-removal: `modules/review/` (`server/__init__.py`, `server/media_review.py`: the review queue, the automatic pass, the training queue, "Check my answers", the account profiles, the label export, the setting; `review.js`, `review.css`). `media.js` got a registry, `registerPageView`, for the views and destinations of modules | first module with views inside the media page; the rules themselves are unchanged |
 | Downloads **built** | `modules/downloads/` (`server/__init__.py`: the queue, the workers per site, the commands, rate limits, cookie files, the playlist sync of the music page; `server/tool_updater.py`; `server/youtube_music_hook.py` and `server/youtube_rate_limit_guard.py`, which yt-dlp runs; `downloads.js`, `downloads.css`, `music-sync.js`). What the library does with new files stays in the core: `library_intake()` in `server.py`, which then announces `download.finished`. It provides `downloads.queue`, `downloads.tasks`, `downloads.busy`, `downloads.items_last_minutes` and `downloads.stats` | the owner asked for it after the six; the defaults of its settings stay in the core, because the rate limit guard reads `config.json` itself |
+| Sync **built** | The library's sync with pixiv: `modules/sync/` (`server/follow.py` and `server/tags.py`, before the programs `pixiv_follow_sync.py` and `pixiv_tag_sync.py` with systemd units of their own; `runner.py`, `limits.py`, `pixiv.py` and `pixiv_helper.py`, `downloads.py`; `settings-sync.js`). The server runs both as threads; requests go through one helper process | first module that `requires` another (`downloads`: `downloads.queue`, `downloads.tasks`); nothing of `server.py` moves |
 | S8 | Auto-removal: generalized rules and the rule designer | new work, own design, see below |
 | S9 **built** | The watch site: `modules/watch/` (routes, `watch_library.py`, `watch_metadata.py`, `watch_skip.py`; `watch.html` with its script and style; `settings-watch.js`). Core additions: `hosts` (a site's own host names, a setting, and the short path `/watch`), `<!--module:id-->` pieces and `data-site` links in core pages, several sign-in sites, a warning when an old page hides a module's | the first whole site as a module; the music site needs the same additions. `chromaprint.py` (split out of `song_merge.py`) stays in the core, both use it |
 
@@ -313,6 +314,24 @@ are; the queue goes on where it was. Without the install: `/` opens the Timeline
 playlist, `/api/download`, `/api/tasks`, `/api/pipes`, `/api/downloads/*` and `/api/music/sync` are a 404 (a POST a 405),
 the queue file is left alone until the module is back, and yt-dlp and gallery-dl are no longer updated.
 
+**Deploying the sync.** After the `downloads` module is in place and checked. On the host, in this order:
+
+1. Before the `git pull`, which deletes the two old programs (a unit left on would then fail and start again and again):
+   `systemctl --user disable --now atrihord-pixiv-follow.service atrihord-pixiv-tags.service`. This can take up to 5 minutes.
+   A download the old program queued goes on in the server. `systemctl --user list-units 'atrihord-pixiv-*'` then shows none.
+2. Delete both files from `~/.config/systemd/user/`, then `systemctl --user daemon-reload`.
+3. `venv/bin/python module_manager.py install sync` and a safe restart. **The sync now stands still.**
+4. Settings → Pixiv sync: switch on what is wanted. The follow job goes on from the old `pixiv_follow_sync.json`; it first
+   makes sure for 150 s that nobody else writes that file. While an old program still runs, both jobs do nothing and the
+   page says so.
+5. Watch the page and the server's log (`[pixiv follow]`, `[pixiv tags]`) for the first day.
+6. Later: withdraw the API key labelled `pixiv-sync`, if nothing else uses it.
+
+All files next to `server.py` keep name and place (`pixiv_follow_sync.json`, `.settings.json`, `.pause`,
+`pixiv_tags.sqlite3`, `pixiv_tag_sync.pause`, `pixiv_tag_priority.json`); `server_url` and `api_user` in the old settings
+file are ignored. Going back: switch the jobs off, restore the two programs and their units from git; the state files fit
+both. Without the install nothing is synced; what is here stays.
+
 ## Auto-removal: the move (S7) and what is new (S8)
 
 The review queue with its ten suggestion rules (`modules/review/server/media_review.py`, WHAT_BELONGS_WHERE.md) and the
@@ -365,8 +384,12 @@ Still open, with recommendations:
   (`ytdlp_skips_check`, `task_retention_check`, `state_save_check`, `tool_health_check`, `dual_check`, `dedup_check` and
   others) find the moved ones through `module_part.with_module()`.
 - `tests/server_checks/module_part.py` loads one module for a harness as the server would, with what `server.py` exports
-  taken from the harness. `stereo3d_check.py` and `favorites3d_check.py` run the 3D module that way, `interp_server_check.py` the Smooth motion
+  taken from the harness; `stand_ins` provides what a required module would (`sync_module_check.py`). `stereo3d_check.py` and `favorites3d_check.py` run the 3D module that way, `interp_server_check.py` the Smooth motion
   module; `settings_server_check`, `worker_status_check`, `gpu_setting_check` and `trim_redo_check` each also run without them.
+- `python tests/server_checks/sync_module_check.py <staged server.py>`: the pixiv sync around its two jobs: switches, errors,
+  safe restart, shutdown, what restarts keep of the pace, the old programs, the settings route, and the helper process for
+  real with a stand-in for `curl_cffi`. No request to pixiv; most of it on a clock of its own. `pixiv_follow_check.py` and
+  `pixiv_tag_sync_check.py` check what the jobs decide.
 - `py -3 tests/ui/stereo3d_ui_check.py`: the real pages and the VR app in headless Chrome with the 3D module, and once
   without it (`--only without3d`; the other parts have names too and can run side by side).
 - `py -3 tests/ui/player_video_ui_check.py`: the video player on the media, music, watch and share pages in headless
