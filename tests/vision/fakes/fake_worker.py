@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 FAKE = os.environ["FAKE"]
 CONFIG = os.environ["MEDIA_VISION_CONFIG"]
 STATE = {"paused": False}
+FEATURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../vision/features.json")
 
 
 def note(text):
@@ -40,6 +41,9 @@ class H(BaseHTTPRequestHandler):
         if cfg.get("token") and "no-auth" not in broken and self.headers.get("Authorization") != "Bearer " + cfg["token"]:
             return self.answer(401, {"error": "unauthorised"})
         note(self.command + " " + path + (" " + body.decode() if path == "/v1/pause" else ""))
+        if path == "/v1/features":
+            return self.answer(200, {"features": {f["id"]: {"ok": f["id"] + "-unreported" not in broken, "missing": ["x"]}
+                                                  for f in json.load(open(FEATURES))["features"]}})
         if path == "/v1/pause":
             STATE["paused"] = json.loads(body)["paused"]
             return self.answer(200, dict(STATE))

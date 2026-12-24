@@ -118,7 +118,7 @@ function describeTurn(video, f) {
   });
 }
 
-// "Turn the picture" in the gear menu (interp.js renderPlayerSettings).
+// "Turn the picture" in the gear menu (player-video.js renderPlayerSettings).
 function renderTurnSettings(menu, video, heading, note, rerender) {
   const f = video._turnFile;
   if (!f || !rotateRoutes.set || typeof segmentedChoice !== 'function') return;

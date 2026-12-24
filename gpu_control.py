@@ -50,7 +50,7 @@ TASKS = [
      "what": "Pictures and covers you keep looking at, and the watch site's artwork.",
      "effect": "unavailable",
      "when_off": "The original is shown. Copies made earlier are still used; the watch site's artwork waits."},
-    {"id": "interp", "label": "Smooth motion",
+    {"id": "interp", "label": "Smooth motion", "module": "interp",
      "what": "In-between frames for the video player, including the video encoding they need.",
      "effect": "unavailable",
      "when_off": "Videos play at their own frame rate, and the player says why."},

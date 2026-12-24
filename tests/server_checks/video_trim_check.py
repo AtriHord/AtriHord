@@ -375,8 +375,7 @@ stub = Flask("trim_check")
 rns = {"app": stub, "require_admin": lambda fn: fn, "jsonify": jsonify, "request": request,
        "send_file": send_file, "_video_trim": svc,
        # the redo status the list route reports (2026-10-18): stubs, the real ones are checked by trim_redo_check.py
-       "_interp_redo": type("R", (), {"status": staticmethod(lambda: {"queued": 0})})(),
-       "module_feature": lambda name: {"stereo3d.redo_counts": lambda: {"queued": 0}}.get(name)}
+       "module_feature": lambda name: {"stereo3d.redo_counts": lambda: {"queued": 0}, "interp.redo_status": lambda: {"queued": 0}}.get(name)}
 for node in tree.body:
     if isinstance(node, ast.FunctionDef) and (node.name.startswith("video_trim_") or node.name == "_video_trim_action")             and node.name not in ("video_trim_settings", "video_trim_roots"):
         exec(compile(ast.Module([node], []), "server", "exec"), rns)

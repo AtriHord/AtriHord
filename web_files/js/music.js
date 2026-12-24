@@ -2117,7 +2117,7 @@
   // same upload as the song - the catalogue matched them by video id, or by
   // the file name for the visualiser channels whose audio was pulled out of
   // their videos (music_library.video_index) - so it is played from the
-  // library's own file, through AtriHord's js/interp.js.
+  // library's own file, through AtriHord's js/player-video.js.
   const VIDEO_MODE_KEY = 'videoMode';
   let wantVideo = store(VIDEO_MODE_KEY) === true;
 
@@ -2139,7 +2139,7 @@
     mediaEl = el;
   }
 
-  // Let go of what is on the video element: interp.js keeps a watcher on it
+  // Let go of what is on the video element: Smooth motion keeps a watcher on it
   // that re-plans and starts a stream again by itself, and segments already
   // asked for keep arriving. Before EVERY new video as well, not only when
   // the song goes back to its own audio: one video following another left
@@ -2198,7 +2198,7 @@
       audio.load();
       videoEl.hidden = false;
       $('muStageCover').hidden = true;
-      $('muStageSettings').hidden = typeof renderPlayerSettings !== 'function';
+      $('muStageSettings').hidden = typeof playerSettingsAvailable !== 'function' || !playerSettingsAvailable();
       const f = { root: s.video.root, path: s.video.path, type: 'video',
         name: s.title, url: videoFileUrl(s.video) };
       if (at > 0 || videoEl._off) videoEl.addEventListener('loadedmetadata', () => seekPlayback(videoEl, at), { once: true });
@@ -2541,7 +2541,7 @@
         if (el !== mediaEl || !current()) return;
         // The video may simply not be playable here (a codec this browser has
         // no decoder for): fall back to the song rather than skipping it.
-        // interp.js has its own handler for a stream that fails - it falls
+        // player-video.js has its own handler for a stream that fails - it falls
         // back to the file - so only a video that cannot be played at all
         // sends us back to the song.
         if (el === videoEl) {
@@ -2658,7 +2658,7 @@
         }, playbackPosition);
       }
     }
-    // interp.js loops what it plays, the way the preview does - it sets .loop
+    // player-video.js loops what it plays, the way the preview does - it sets .loop
     // at every start AND at every re-plan (the screen's rate changed, the
     // multiplier changed), with no event in between to undo it on. Here the
     // queue decides what comes next, so the end of a song has to be an end:
@@ -3966,12 +3966,12 @@
     window.formatDateTime = (t) => (t ? new Date(t * 1000).toLocaleString('en-GB') : '-');
     // What it says about the upscale - why there is none, that one is running,
     // or what the one on screen is - goes where AtriHord puts it: the details
-    // panel, behind the ⓘ button. js/interp.js reports Smooth motion through
+    // panel, behind the ⓘ button. The module interp reports Smooth motion through
     // the same call.
     window.setPreviewEnhancement = setEnhancement;
     if (typeof upscaleHost === 'object' && upscaleHost) upscaleHost.chip = () => $('muStageChips');
-    // js/interp.js expects these from js/player.js, which this page does not
-    // load: they are the whole seam between it and a player.
+    // js/player-video.js and the module interp expect these from js/player.js, which this page does not
+    // load: they are the whole seam between them and a player.
     window.startPlayback = (el) => { el.play().catch(() => updatePlayButton()); };
     window.playbackPosition = playbackPosition;
     window.playbackDuration = playbackDuration;
@@ -3982,7 +3982,7 @@
     $('muModeSong').addEventListener('click', () => setVideoMode(false));
     $('muModeVideo').addEventListener('click', () => setVideoMode(true));
     // Smooth motion, the screen's refresh rate and the bandwidth cap: the
-    // menu is js/interp.js's own, the same one the library's player has.
+    // menu is js/player-video.js's own, the same one the library's player has.
     $('muStageSettings').addEventListener('click', (e) => {
       const open = $('muSettingsMenu').hidden;
       $('muSettingsMenu').hidden = !open;

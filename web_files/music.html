@@ -92,8 +92,8 @@
       </div>
     </div>
     <div class="mu-info-panel" id="muInfoPanel" hidden aria-label="Details"></div>
-    <!-- js/interp.js fills this: Smooth motion, the screen's refresh rate and
-         the bandwidth cap, the same menu the library's player has. -->
+    <!-- js/player-video.js fills this, the same menu the library's player has: Smooth motion, the screen's
+         refresh rate and the bandwidth cap (modules/interp). -->
     <div class="player-settings-menu" id="muSettingsMenu" hidden aria-label="Video settings"></div>
     <aside class="mu-stage-queue" aria-label="Up next">
       <div class="mu-queue-head">
@@ -162,13 +162,13 @@
   </dialog>
 
   <script src="/js/upscale.js?v=20261106i"></script>
-  <script src="/js/interp.js"></script>
+  <script src="/js/player-video.js"></script>
   <script src="/js/listen_time.js"></script>
   <!-- Scripts of optional modules that music.js looks for when it starts. Watch together (modules/party): the
        client core, the invite link's QR code and the shared room panel. -->
   <!--modules:before-->
   <script src="/js/modules.js?v=1"></script>
-  <script src="/js/music.js?v=20261224a"></script>
+  <script src="/js/music.js?v=20261224b"></script>
   <script src="/js/atrihord-user.js" defer></script>
 </body>
 </html>

@@ -366,7 +366,7 @@ try:
     check("no background thread starts before the modules are loaded",
           SRC.index("MODULES.load_all()") < SRC.index("\nstart_pipeline_workers()\n") < SRC.index("RESTART.announce_up()")
           and all(SRC.index("MODULES.load_all()") < SRC.index("\n%s\n" % line)
-                  for line in ("_song_covers.start()", "_video_trim.start()", "_interp_redo.start()", "TOOL_UPDATER.start()"))
+                  for line in ("_song_covers.start()", "_video_trim.start()", "TOOL_UPDATER.start()"))
           and not [n.lineno for n in ast.parse(SRC[:SRC.index("MODULES = module_host.Host(")]).body
                    if isinstance(n, ast.Expr) and ".start()" in (ast.get_source_segment(SRC, n) or "").split("\n")[-1]])
 

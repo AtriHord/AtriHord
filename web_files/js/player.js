@@ -309,7 +309,7 @@ function formatPlaybackTime(seconds) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-// A frame-interpolated video (js/interp.js) plays a live stream that starts at
+// A frame-interpolated video (modules/interp) plays a live stream that starts at
 // the position it was asked for, so its currentTime counts from there and its
 // duration is unknown. It sets el._timeline = {offset, duration, loop, seek(t)},
 // and the control bar reads the position through these instead - showing the
@@ -348,7 +348,7 @@ function getStoredVolume() {
 // ignores the poster's dimensions and shapes the element to its default
 // 2:1 ratio, letterboxing the artwork inside a wrongly-shaped box.)
 // `extras`: further controls for the bar, placed before the volume - the video
-// settings button (js/interp.js) is one.
+// settings button (js/player-video.js) is one.
 // Explicit fullscreen - a double-click on a video or on a song's cover - is a
 // mode the viewer stays in (user, 2026-09-18): the next or previous video or
 // song plays in fullscreen too, until the viewer leaves it (Esc, another

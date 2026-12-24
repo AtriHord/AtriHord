@@ -1641,7 +1641,7 @@ body.advanced-mode .advanced-layout {
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Stats for nerds (js/interp.js): a live panel in the player's top left, toggled
+/* Stats for nerds (js/player-video.js): a live panel in the player's top left, toggled
    from the video's right-click menu. Monospace and translucent like YouTube's,
    selectable so numbers can be copied. */
 .video-stats {
@@ -1711,7 +1711,7 @@ body.advanced-mode .advanced-layout {
   border-radius: 3px;
 }
 
-/* Video settings (js/interp.js): Smooth motion and the bandwidth cap. Opens
+/* Video settings (js/player-video.js): Smooth motion and the bandwidth cap. Opens
    above the right end of the control bar and stays until dismissed, even when
    the bar itself fades out. */
 .player-settings-menu {
