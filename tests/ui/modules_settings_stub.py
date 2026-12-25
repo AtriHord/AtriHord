@@ -100,8 +100,15 @@ class H(SimpleHTTPRequestHandler):
                 {"name": "MEDIA_BIND", "label": "Address it listens on", "value": "127.0.0.1", "unset": "127.0.0.1"},
                 {"name": "MEDIA_PORT", "label": "Port", "value": None, "unset": "8000"},
                 {"name": "MEDIA_SINGLE_USER", "label": "Single user without a sign-in", "value": "me", "unset": "off"}]})
+        if self.path == "/api/media/worker-status":      # Vision worker: the same worker as /stub/worker?...
+            state = WORKER["is"] if WORKER["is"] in ("not_configured", "unavailable", "unreachable", "refused") else "ok"
+            return self._json(200, {"at": 0, "indexer": {"seen": False, "state": "stopped"},
+                                    "worker": {"state": state, "error": "", "tagger": {}},
+                                    "tagging": {"done": 0, "total": 0}, "repo": mm.REPO})
         if self.path == "/api/settings":
-            return self._json(200, {"schema": {}, "values": {}, "server_time": "--"})
+            return self._json(200, {"schema": [{"id": "vision_worker", "title": "Vision worker", "fields": [   # two of them
+                {"key": "indexer.worker", "type": "url", "label": "Address"},
+                {"key": "indexer.token", "type": "secret", "label": "Access token"}]}], "values": {}, "server_time": "--"})
         if self.path.startswith("/api/modules"):
             if "refresh=1" in self.path:
                 try:

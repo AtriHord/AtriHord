@@ -6464,7 +6464,8 @@ def media_worker_status():
     except Exception as exc:
         print(f"[Warning] worker status: tag progress unavailable: {exc}")
 
-    data = {"at": now, "indexer": indexer, "worker": worker, "tagging": tagging}
+    data = {"at": now, "indexer": indexer, "worker": worker, "tagging": tagging,
+            "repo": module_manager.REPO}          # where the page says the worker installer comes from
     if stereo is not None:
         data["stereo"] = stereo
     _worker_status_cache.update({"at": now, "data": data})
