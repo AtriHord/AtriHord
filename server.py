@@ -1,3 +1,9 @@
+# First of all, before anything else of AtriHord is imported: an update that waits is put in place here, and one that
+# did not come up is taken back (core_update.py). The process may start again as the other version.
+import core_update
+if __name__ == "__main__":
+    core_update.at_start()
+
 import copy
 import discovery_catalogue
 import os
@@ -1560,7 +1566,7 @@ RESTART_WAITS_FOR_THREADS = {
     "music-extract": "YouTube Music extraction", "stitch-download": "Twitter stitching (download)",
     "stitch-library": "Twitter stitching (library)", "imgdedup-download": "image dedup (download)",
     "imgdedup-library": "image dedup (library)", "character-blacklist": "character blacklist pass",
-    "dimensions-backfill": "dimensions backfill",
+    "dimensions-backfill": "dimensions backfill", "core-update-fetch": "fetching an update of AtriHord",
 }
 _restart_writes = {"n": 0}
 _restart_writes_lock = threading.Lock()
@@ -8123,6 +8129,99 @@ def modules_remove(mid):
     return jsonify({"removed": mid, "overview": modules_overview_now()})
 
 
+# Updates of AtriHord itself (core_update.py). Fetching happens in a thread while the server runs and changes nothing;
+# the files are swapped when the server starts next, so starting an update means: fetch, then ask for the restart -
+# "safe" once running work has finished, "now" at once. The server never runs sudo: an update that needs a system
+# package this computer lacks waits, and the status names the command.
+def _core_update_restart(when, by, reason):
+    RESTART.request(by=by, reason=reason, force=when == "now")
+
+
+def _core_update_run(found, unsigned_ok, when, by):
+    try:
+        waiting = core_update.fetch(unsigned_ok=unsigned_ok, by=by, online=found, announced=True)
+    except core_update.UpdateError as e:
+        print(f"[Warning] core update: {e}", flush=True)       # the status says it too
+        return
+    now = core_update.status(online=False)["waiting"]
+    if now and now["version"] == waiting["version"] and not now["missing"]:      # not called off, nothing to do first
+        _core_update_restart(when, by, f"update to {waiting['version']}")
+
+
+def core_update_status(force=False, online=True):
+    return dict(core_update.status(force=force, online=online), running=APP_VERSION, commit=APP_COMMIT, restart=RESTART.status())
+
+
+@app.route("/api/core/update", methods=["GET", "POST", "DELETE"])
+@require_admin
+def core_update_route():
+    """GET: the status; ?refresh=1 asks the online repo again, ?online=0 leaves it alone.
+    POST {"when": "safe" | "now", "version", "unsigned_ok"}: fetch the newest version and restart into it; when it
+    waits already, only restart. 409 with "unsigned" when the file list is not signed by the maintainer's key and the
+    body lacks "unsigned_ok": true: the admin read the warning Settings shows and wants it all the same.
+    DELETE: forget what waits, and call the restart off that was asked for with it."""
+    by = (get_authenticated_user() or {}).get("username") or "admin"
+    if request.method == "GET":
+        return jsonify(core_update_status(force=request.args.get("refresh") == "1", online=request.args.get("online") != "0"))
+    if request.method == "DELETE":
+        core_update.discard()
+        asked = RESTART.status().get("request") or {}
+        if (asked.get("reason") or "").startswith(("update to ", "back to ")):
+            RESTART.cancel(by=by)
+        return jsonify(core_update_status(online=False))
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    when = body.get("when", "safe")
+    if when not in ("safe", "now"):
+        return jsonify({"error": "when is \"safe\" or \"now\""}), 400
+    if core_update.progress.get("state") == "fetching":
+        return jsonify({"error": "An update is being fetched already"}), 409
+    waiting = core_update.status(online=False)["waiting"]
+    if waiting and body.get("version") in (None, waiting["version"]):
+        if waiting["missing"]:
+            return jsonify({"error": "This computer lacks %s" % ", ".join(waiting["missing"])}), 409
+        _core_update_restart(when, by, ("back to " if waiting["action"] == "back" else "update to ") + waiting["version"])
+        return jsonify(core_update_status(online=False)), 202
+    try:
+        found = core_update.check(force=True)
+        if core_update.version_tuple(found["list"]["version"]) <= core_update.version_tuple(core_update.disk_version()):
+            return jsonify({"error": "There is no newer version"}), 409
+        if body.get("version") not in (None, found["list"]["version"]):
+            return jsonify({"error": "The newest version is %s by now" % found["list"]["version"]}), 409
+        if found["unsigned"] and body.get("unsigned_ok") is not True:
+            raise core_update.Unsigned(found["unsigned"])
+    except core_update.Unsigned as e:
+        return jsonify({"error": str(e), "unsigned": e.why}), 409
+    except core_update.UpdateError as e:
+        return jsonify({"error": str(e)}), 400
+    if not core_update.fetch_starts():
+        return jsonify({"error": "An update is being fetched already"}), 409
+    print(f"[{'Warning' if found['unsigned'] else 'Info'}] core update to {found['list']['version']} asked for by {by}"
+          + (f", from a list that is NOT SIGNED ({found['unsigned']})" if found["unsigned"] else ""), flush=True)
+    threading.Thread(target=_core_update_run, args=(found, body.get("unsigned_ok") is True, when, by), daemon=True,
+                     name="core-update-fetch").start()
+    return jsonify(core_update_status(online=False)), 202
+
+
+@app.route("/api/core/back", methods=["POST"])
+@require_admin
+def core_update_back():
+    """{"when": "safe" | "now"}: restart into the version the last update replaced."""
+    body = request.get_json(silent=True)
+    when = (body if isinstance(body, dict) else {}).get("when", "safe")
+    if when not in ("safe", "now"):
+        return jsonify({"error": "when is \"safe\" or \"now\""}), 400
+    if core_update.progress.get("state") == "fetching":
+        return jsonify({"error": "An update is being fetched already"}), 409
+    by = (get_authenticated_user() or {}).get("username") or "admin"
+    try:
+        waiting = core_update.back(by=by)
+    except core_update.UpdateError as e:
+        return jsonify({"error": str(e)}), 409
+    _core_update_restart(when, by, "back to " + waiting["version"])
+    return jsonify(core_update_status(online=False)), 202
+
+
 # What the pages get of the modules (module_host.py): a page of web_files says where modules may add their styles
 # and scripts with <!--modules:head-->, <!--modules:before--> and <!--modules:after-->; the modules that are running
 # name their files for it in module.json ("pages"). Without a module the marks are comments and the page is as it
@@ -8623,6 +8722,7 @@ ENVIRONMENT_SETTINGS = (
     ("MEDIA_MODULES_BRANCH", "Its branch", "the main branch"),
     ("MEDIA_MODULES_URL", "Address of the module list", "worked out from the repo"),
     ("MEDIA_MODULES_PUBKEY", "Key the modules are signed with", "the project's key"),
+    ("MEDIA_CORE_URL", "Address updates of AtriHord come from", "worked out from the repo"),
 )
 
 
@@ -10972,4 +11072,5 @@ if __name__ == "__main__":
     MODULES.start()             # the modules' on_start hooks: only the real server runs them (watch together's
                                 # rooms come back from disk here)
     print("[AtriHord] version %s%s" % (APP_VERSION or "unknown", " (commit %s)" % APP_COMMIT if APP_COMMIT else ""), flush=True)
+    core_update.confirm()       # this version came up: an update that was just put in place stays
     app.run(host=_bind, port=int(os.environ.get("MEDIA_PORT", "8000")), debug=False)

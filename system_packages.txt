@@ -1,0 +1,6 @@
+# The Debian/Ubuntu packages AtriHord itself needs: install.sh installs them, and core_update.py holds an update back
+# that needs one more than this computer has. One per line: the package, then how to tell that it is there -
+# "package" (dpkg knows it) or "command NAME" (NAME is on the PATH).
+python3-venv  package
+ffmpeg        command ffmpeg
+git           command git

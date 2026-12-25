@@ -25,7 +25,16 @@ import install_storage                              # noqa: E402
 
 STAGES = ["This machine", "Modules", "Storage", "Plan", "Install"]
 NEEDS_PYTHON = (3, 10)
-PACKAGES = (("python3-venv", "Python's venv module"), ("ffmpeg", "ffmpeg"), ("git", "git"))
+
+
+def packages():
+    """[(package, command or None)] of system_packages.txt, which install.sh reads too."""
+    with open(os.path.join(HERE, "system_packages.txt"), encoding="utf-8") as f:
+        rows = [line.split("#", 1)[0].split() for line in f]
+    return [(r[0], r[2] if r[1] == "command" else None) for r in rows if r]
+
+
+PACKAGES = [(name, "Python's venv module" if name == "python3-venv" else name) for name, _command in packages()]
 
 
 def quiet(cmd):
@@ -38,13 +47,13 @@ def quiet(cmd):
 
 def missing_packages():
     """The system packages install.sh would install, by the same tests."""
-    lacking = []
-    if shutil.which("dpkg"):
-        if not quiet(["dpkg", "-s", "python3-venv"]):
-            lacking.append("python3-venv")
-    elif not quiet([sys.executable, "-c", "import venv, ensurepip"]):
-        lacking.append("python3-venv")
-    return lacking + [name for name in ("ffmpeg", "git") if not shutil.which(name)]
+    def there(name, command):
+        if command:
+            return shutil.which(command)
+        if shutil.which("dpkg"):
+            return quiet(["dpkg", "-s", name])
+        return name != "python3-venv" or quiet([sys.executable, "-c", "import venv, ensurepip"])
+    return [name for name, command in packages() if not there(name, command)]
 
 
 def start_trial(here):
@@ -373,7 +382,7 @@ class Wizard:
         self.ui.at = 3
         apt = ["sudo", "apt-get", "install", "-y"] + self.lacking
         lines = ["  Folder     %s" % self.here,
-                 ("  Packages   %s" % ("python3-venv, ffmpeg and git are there" if not self.lacking else ", ".join(self.lacking) if self.apt
+                 ("  Packages   %s" % ("%s are there" % ", ".join(name for name, _what in PACKAGES) if not self.lacking else ", ".join(self.lacking) if self.apt
                                        else "%s missing, and not installed by this" % ", ".join(self.lacking)),
                   "" if self.apt or not self.lacking else "warn"),
                  "  Python     venv/ %s, with the packages of requirements.txt" % ("is brought up to date" if self.venv else "is made")]

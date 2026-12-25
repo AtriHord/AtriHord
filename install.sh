@@ -5,7 +5,7 @@
 #   ./install.sh                         at a terminal: a full screen that shows the plan and lets you tick the modules
 #   ./install.sh --plain                 the same, asked line by line
 #   ./install.sh --modules visualizer    unattended: exactly these (comma-separated), or "all" / "none" / "default"
-#   ./install.sh --no-apt                skip the apt packages (python3-venv, ffmpeg, git; what modules need is only named)
+#   ./install.sh --no-apt                skip the apt packages (system_packages.txt; what modules need is only named)
 #   ./install.sh --worker / --no-worker  install the GPU worker on this machine too, or not, without asking.
 #                                        Without a terminal and without one of these: not.
 #   ./install.sh --bulk-dir D            where the downloads and big rebuildable files go (not moved if already there)
@@ -54,9 +54,14 @@ fi
 
 if [ "$APT" = 1 ] && command -v apt-get >/dev/null 2>&1; then
   missing=()
-  dpkg -s python3-venv >/dev/null 2>&1 || missing+=(python3-venv)
-  command -v ffmpeg >/dev/null 2>&1 || missing+=(ffmpeg)
-  command -v git >/dev/null 2>&1 || missing+=(git)
+  while read -r pkg how name _; do               # system_packages.txt says what its lines mean
+    case "$pkg" in ''|'#'*) continue ;; esac
+    if [ "$how" = command ]; then
+      command -v "$name" >/dev/null 2>&1 || missing+=("$pkg")
+    else
+      dpkg -s "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
+    fi
+  done < system_packages.txt
   if [ ${#missing[@]} -gt 0 ]; then
     say "Installing system packages: ${missing[*]}"
     sudo apt-get install -y "${missing[@]}"

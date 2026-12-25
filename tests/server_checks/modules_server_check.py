@@ -15,12 +15,15 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
+import time
 from functools import wraps
 
 from flask import Flask, jsonify, request
 
 SERVER = os.path.abspath(sys.argv[1])
 sys.path.insert(0, os.path.dirname(SERVER))
+import core_update  # noqa: E402
 import module_host  # noqa: E402
 import module_manager  # noqa: E402
 import worker_features  # noqa: E402
@@ -90,6 +93,19 @@ def require_admin(view_fn):
 class FakeRestart:
     def __init__(self):
         self.probes = {}
+        self.asked = []
+        self.state = "idle"
+
+    def request(self, by="", reason="", timeout_s=None, force=False):
+        self.asked.append((by, reason, force))
+        self.state = "draining"
+
+    def cancel(self, by=""):
+        self.state = "idle"
+        return True
+
+    def status(self):
+        return {"state": self.state, "request": {"reason": self.asked[-1][1]} if self.asked else None}
 
     def add_probe(self, name, fn):
         self.probes[name] = fn
@@ -171,7 +187,7 @@ def boot():
           "SETTINGS_SCHEMA": [{"id": "general", "title": "General", "fields": []}], "DEFAULT_CONFIG": {}, "CONFIG": {},
           "SETTINGS_READERS": {}, "SETTINGS_CHECKS": [], "worker_features": worker_features,
           "worker_call": lambda path: (WORKER["asked"].append(path), WORKER["answer"])[1],
-          "APP_VERSION": APP_VERSION, "APP_COMMIT": APP_COMMIT}
+          "threading": threading, "core_update": core_update, "APP_VERSION": APP_VERSION, "APP_COMMIT": APP_COMMIT}
     for name in EXPORTS.values():           # the rest of what server.py exports: not used by the modules of this check
         ns.setdefault(name, None)
     exec(compile(ASK, "server.py:asking modules", "exec"), ns)
@@ -420,6 +436,77 @@ try:
                   for line in ("_video_trim.start()",))
           and not [n.lineno for n in ast.parse(SRC[:SRC.index("MODULES = module_host.Host(")]).body
                    if isinstance(n, ast.Expr) and ".start()" in (ast.get_source_segment(SRC, n) or "").split("\n")[-1]])
+
+    # ---- updates of AtriHord itself: the routes; core_update_check.py has what they start ------------------------------
+    core_update.BASE_DIR = os.path.join(tmp, "app")
+    core_update.STATE_FILE = os.path.join(core_update.BASE_DIR, "core_update_state.json")
+    core_update.FILES_DIR = os.path.join(core_update.BASE_DIR, "core_update_files")
+    os.makedirs(core_update.BASE_DIR)
+    for name, text in (("VERSION", "1.0.0"), ("server.py", "x = 1"), ("core_update.py", "x = 1")):
+        open(os.path.join(core_update.BASE_DIR, name), "w").write(text)
+    new = {"VERSION": b"1.1.0", "server.py": b"x = 2", "core_update.py": b"x = 1"}
+    listing = {"format": 1, "version": "1.1.0", "commit": "a" * 40, "system": [], "files": {
+        p: {"sha256": core_update._sha(d), "size": len(d), "exec": False} for p, d in new.items()}}
+    slow = threading.Event()
+
+    def web_get(ref, path, limit):
+        if path == "server.py":
+            slow.wait(10)
+        return {"core.json": json.dumps(listing).encode(), **new}.get(path) or (_ for _ in ()).throw(OSError("404"))
+    core_update._get = web_get
+    core_update._get_or_none = lambda ref, path, limit: None if path.endswith(".sig") else web_get(ref, path, limit)
+    c, ns = boot()
+    U = "/api/core/update"
+    USER["who"] = guest
+    check("updates of AtriHord are for admins", {c.get(U).status_code, c.post(U, json={}).status_code, c.delete(U).status_code,
+                                                 c.post("/api/core/back", json={}).status_code} == {403})
+    USER["who"] = admin
+    s = c.get(U + "?refresh=1").get_json()
+    check("the status: what runs, what is newer, what it changes", s["running"] == APP_VERSION and s["latest"] == "1.1.0" and s["update"]
+          and s["change"]["files"] == 2 and s["restart"]["state"] == "idle", s)
+    r = c.post(U, json={"version": "1.1.0", "when": "safe"})
+    check("not signed: 409 with what is wrong, and nothing starts", r.status_code == 409 and r.get_json()["unsigned"] == "it has no signature"
+          and core_update.progress["state"] == "idle", r.get_data(as_text=True))
+    check("... only true is a yes", c.post(U, json={"unsigned_ok": "yes"}).status_code == 409)
+    check("a time that is none", c.post(U, json={"when": "later"}).status_code == 400)
+    check("another version than the one the admin saw", c.post(U, json={"version": "1.0.9", "unsigned_ok": True}).status_code == 409)
+    r = c.post(U, json={"version": "1.1.0", "when": "now", "unsigned_ok": True})
+    check("with the yes it is fetched in the background", r.status_code == 202 and r.get_json()["progress"]["state"] == "fetching",
+          r.get_data(as_text=True))
+    check("... only once at a time", c.post(U, json={"unsigned_ok": True}).status_code == 409 and not ns["RESTART"].asked)
+
+    def fetched():
+        slow.set()
+        end = time.time() + 15
+        while time.time() < end and any(t.name == "core-update-fetch" for t in threading.enumerate()):
+            time.sleep(0.02)
+        slow.clear()
+    fetched()
+    s = c.get(U + "?online=0").get_json()
+    check("then it waits, and the restart is asked for at once, by name", s["waiting"]["version"] == "1.1.0"
+          and ns["RESTART"].asked == [("boss", "update to 1.1.0", True)] and s["restart"]["state"] == "draining", (s, ns["RESTART"].asked))
+    check("discarded: nothing waits, and the restart is called off", c.delete(U).get_json()["waiting"] is None
+          and ns["RESTART"].state == "idle")
+    c.post(U, json={"unsigned_ok": True})
+    c.delete(U)
+    fetched()
+    s = c.get(U + "?online=0").get_json()
+    check("called off while it is fetched: nothing waits, no restart", s["waiting"] is None and s["progress"]["state"] == "idle"
+          and ns["RESTART"].state == "idle", s)
+    core_update.system_missing = lambda entries: ["libx"]
+    c.post(U, json={"unsigned_ok": True})
+    fetched()
+    s = c.get(U + "?online=0").get_json()
+    check("a system package is missing: it waits without a restart", s["waiting"]["missing"] == ["libx"] and ns["RESTART"].state == "idle", s)
+    check("... and cannot be started", c.post(U, json={"version": "1.1.0"}).status_code == 409 and ns["RESTART"].state == "idle")
+    core_update.system_missing = lambda entries: []
+    check("it is there now: only the restart is asked for", c.post(U, json={"version": "1.1.0"}).status_code == 202
+          and ns["RESTART"].asked[-1] == ("boss", "update to 1.1.0", False), ns["RESTART"].asked)
+    check("nothing to go back to: said so", c.post("/api/core/back", json={}).status_code == 409)
+    core_update.back = lambda by="": {"version": "0.9.0"}
+    check("going back asks for the restart too", c.post("/api/core/back", json={"when": "now"}).status_code == 202
+          and ns["RESTART"].asked[-1] == ("boss", "back to 0.9.0", True), ns["RESTART"].asked[-1])
+    check("a safe restart by somebody else waits for the fetch", '"core-update-fetch"' in cut("RESTART_WAITS_FOR_THREADS = {", "}"))
 
     # ---- load_config merges only blocks that have defaults ------------------------------------------------------------
     # cfg[key].update() on a key DEFAULT_CONFIG no longer has raises, load_config takes the file for unreadable and

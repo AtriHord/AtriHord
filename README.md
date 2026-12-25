@@ -200,8 +200,32 @@ Environment (see `deploy/atrihord.env.example`): `MEDIA_BIND`, `MEDIA_PORT`, `ME
 ## Version
 
 `VERSION` holds the server's version. The main page shows it at the top left beside the name (the tooltip adds the
-commit when the folder is a git checkout), and so do Settings → Server → Modules, the installer's title and the
+commit when the folder is a git checkout), and so do Settings → Server → Update, the installer's title and the
 server's first log line. `GET /api/me` returns both as `version` and `commit`.
+
+## Updating
+
+Settings → Server → Update shows whether a newer version is out and installs it: when running downloads are done, or
+at once. The server fetches and checks everything first, swaps the files while it restarts, and goes back to the old
+version by itself if the new one does not start. "Go back" returns to the version before. This works in a git checkout
+(a fast-forward; not with changes or commits of your own) and in a plain folder. Your settings and media are not
+touched. Installed modules are updated on their own, under Modules.
+
+A version is named by `core.json`, a list with a hash of every file, signed by the maintainer. When the list is not
+properly signed, a warning says so and nothing is installed without your yes: the files are then only known to be what
+the repo holds, not who put them there.
+
+The server never uses root. When a new version needs another system package, the update waits and Settings shows the
+command to type on the host. The same by hand, in AtriHord's folder:
+
+    python3 core_update.py check       # is there a newer version?
+    python3 core_update.py fetch       # get it; the next restart puts it in place
+    python3 core_update.py setup       # install system packages it waits for (asks, uses sudo)
+    python3 core_update.py back        # the previous version, with the next restart
+    venv/bin/python safe_restart.py
+
+A server that systemd does not run (a private trial) stops for the restart: start it again by hand. `MEDIA_CORE_URL`
+names a mirror to update from. Publishing a version: `tools/publish_core.py`.
 
 ## Layout
 

@@ -18,7 +18,7 @@ STAGE=$(realpath "$1")
 APP=${ATRIHORD_DIR:?set ATRIHORD_DIR to the app folder}
 HERE=$(cd "$(dirname "$0")" && pwd)
 for m in media_ai.py media_faces.py media_indexer.py youtube_music_extractor.py cover_frames.py music_names.py recent_media_store.py \
-         post_stitch.py chromaprint.py image_dedup.py face_vectors.py video_trim.py media_tracks.py gpu_control.py stereo_names.py image_search.py search_order.py media_dimensions.py module_host.py module_manager.py module_setup.py worker_features.py atri_ed25519.py; do
+         post_stitch.py chromaprint.py image_dedup.py face_vectors.py video_trim.py media_tracks.py gpu_control.py stereo_names.py image_search.py search_order.py media_dimensions.py module_host.py module_manager.py module_setup.py worker_features.py atri_ed25519.py core_update.py; do
     [ -f "$STAGE/$m" ] || cp -p "$APP/$m" "$STAGE/$m"
 done
 # Harnesses of modules that are in the repo but not deployed (yet): they test the module
