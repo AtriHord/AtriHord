@@ -185,6 +185,13 @@ term, rc, out, _ = at_work([("Go on? [y/N]", b"y\r"), ("Finished.", b"\r")],
                            "print('== Asking'); a = input('Go on? [y/N] '); print('you said: ' + a)")
 check("run: a question of the command is answered in the pane", rc == 0 and "you said: y" in out.text(), out.text())
 check("run: ... and while it runs the keys are said to go to the installer", "keys go to the installer" in screen(term, 0), screen(term, 0))
+boxed = [row.strip() for row in screen(term).splitlines()]
+check("run: what the command writes is in a box, with no caption",
+      any(r.startswith("┌─") and r.endswith("─┐") for r in boxed) and any(r.startswith("└─") and r.endswith("─┘") for r in boxed)
+      and any(r.startswith("│ you said: y") and r.endswith("│") for r in boxed) and "installer says" not in screen(term), screen(term))
+term, rc, out, _ = at_work([("Finished.", b"\r")], "print(); print('== One'); print('done')")
+boxed = [row.strip() for row in screen(term).splitlines()]
+check("run: ... which does not begin with an empty line", boxed[[r[:2] for r in boxed].index("┌─") + 1].startswith("│ == One"), screen(term))
 
 term, rc, out, _ = at_work([("password for tester:", b"kept-nowhere\r"), ("Finished.", b"\r")],
                            "import getpass; p = getpass.getpass('[sudo] password for tester: '); print('got %d characters' % len(p))")

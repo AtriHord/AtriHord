@@ -242,7 +242,7 @@ class Scripted:
 STYLES = {"": "", "bold": "1", "dim": "2", "sel": "7", "head": "1", "title": "1;36", "ok": "32", "warn": "33",
           "bad": "1;31", "accent": "36", "bar": "7", "now": "1;7", "key": "1"}
 NO_COLOR = {"title": "1", "ok": "", "warn": "1", "bad": "1", "accent": ""}
-ASCII = {"─": "-", "↑": "^", "↓": "v", "←": "<", "→": ">", "…": ".", "·": "-", "│": "|"}
+ASCII = {"─": "-", "↑": "^", "↓": "v", "←": "<", "→": ">", "…": ".", "·": "-", "│": "|", "┌": "+", "┐": "+", "└": "+", "┘": "+"}
 
 
 def clean(text):
@@ -699,7 +699,7 @@ class Console:
         def size_pane():
             cols, rows = self.term.size()
             try:
-                fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", max(5, rows - 17), max(20, min(cols - 4, 104)), 0, 0))
+                fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", max(5, rows - 18), max(20, min(cols - 4, 104) - 4), 0, 0))
             except OSError:
                 pass
 
@@ -839,21 +839,32 @@ class Console:
             status, style = "It ended with an error (exit code %d). The lines below say why." % code, "bad"
         c.put(x, row, status, style, w)
         row += 2
-        c.put(x, row, "─ what the installer says ".ljust(w, "─"), "dim")
+        # what the command writes, in a box of its own
+        top, bottom, inner = row, y + h - 1, max(1, w - 4)
+        if bottom - top < 3:
+            bottom = y + h                          # a window too low for it: the box stays open at the bottom
+        c.put(x, top, "┌" + "─" * (w - 2) + "┐", "dim")
+        for r in range(top + 1, min(bottom, y + h)):
+            c.put(x, r, "│", "dim")
+            c.put(x + w - 1, r, "│", "dim")
+        if bottom < y + h:
+            c.put(x, bottom, "└" + "─" * (w - 2) + "┘", "dim")
         row += 1
-        view = max(1, y + h - row)
+        view = max(1, bottom - row)
         lines, need, tail = out.lines if out.lines[-1] or code is None else out.lines[:-1], view + scroll, []
         for line in reversed(lines):                # only as much of the end as the pane shows
-            tail[:0] = [text for text, _ in wrap([line], w)]
+            tail[:0] = [text for text, _ in wrap([line], inner)]
             if len(tail) >= need:
                 break
+        while len(tail) > 1 and not tail[0].strip() and len(tail) <= view:
+            tail.pop(0)                             # no empty line at the top of the box while all of it fits
         scroll = max(0, min(scroll, len(tail) - view))
         shown = tail[max(0, len(tail) - view - scroll):len(tail) - scroll if scroll else None]
         for i, text in enumerate(shown):
-            c.put(x, row + i, text)
+            c.put(x + 2, row + i, text)
         if code is None and not scroll and shown:
-            c.put(x + min(w - 1, len(shown[-1])), row + len(shown) - 1, " ", "sel")      # where typing goes
+            c.put(x + 2 + min(inner - 1, len(shown[-1])), row + len(shown) - 1, " ", "sel")      # where typing goes
         if scroll:
-            c.put(x + w - 16, row - 1, " ↓ %d more " % scroll, "warn")
+            c.put(x + w - 18, top, " ↓ %d more " % scroll, "warn")
         self.flush(c)
         return scroll
