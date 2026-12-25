@@ -8,7 +8,8 @@ with `server/__init__.py` holding `register(core)`. Those are installed to `serv
 `server.py` at its next start (`module_host.py`, SERVER_MODULES_PLAN.md). Installing a module copies it to `web_files/js/modules/<id>/`,
 which is git-ignored, so `git pull` never installs, updates or removes one.
 
-- At install time: `install.sh` asks which ones to install (or `--modules visualizer,…|all|none`).
+- At install time: `install.sh` asks which ones to install, on a full screen or with `--plain` line by line
+  (or `--modules visualizer,…|all|none`).
 - Later: Settings → Server → Modules (admin), or `python3 module_manager.py list|install|update|remove|setup`.
 
 `index2.json` + `index2.json.sig` are the signed list the Settings page installs from; `index.json` + `.sig` is the

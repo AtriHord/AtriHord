@@ -2,7 +2,8 @@
 # Installs or updates AtriHord's GPU worker on this machine: the server's own, or another one with an NVIDIA card.
 # Copy this folder there (scp -r vision gpu-host:) or clone the repository, then:
 #
-#   ./install.sh                    asks what it should do, shows the plan, then installs
+#   ./install.sh                    asks what it should do on a full screen, shows the plan, then installs
+#   ./install.sh --plain            the same, asked line by line
 #   ./install.sh --dry-run          only shows the plan
 #   ./install.sh --help             all options
 #

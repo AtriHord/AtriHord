@@ -2,7 +2,8 @@
 # AtriHord installer: the README's quick-start steps, then the optional modules (MODULE_SYSTEM_PLAN.md).
 # Safe to run again: it only adds what is missing and (re)installs the modules you pick.
 #
-#   ./install.sh                         interactive: asks which optional modules to install
+#   ./install.sh                         at a terminal: a full screen that shows the plan and lets you tick the modules
+#   ./install.sh --plain                 the same, asked line by line
 #   ./install.sh --modules visualizer    unattended: exactly these (comma-separated), or "all" / "none" / "default"
 #   ./install.sh --no-apt                skip the apt packages (python3-venv, ffmpeg, git; what modules need is only named)
 #
@@ -12,17 +13,27 @@ cd "$(dirname "$0")"
 
 MODULES="ask"
 APT=1
+PLAIN=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --modules) MODULES="${2:?--modules needs a list, all, none or default}"; shift 2 ;;
     --modules=*) MODULES="${1#*=}"; shift ;;
     --no-apt) APT=0; shift ;;
-    -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --plain) PLAIN=1; shift ;;
+    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
 
 say() { printf '\n== %s\n' "$*"; }
+
+# The full screen (install_wizard.py): it asks, then runs this script again with --plain --modules. 98 means it could
+# not draw here (a small window, a dumb terminal), and the questions below are asked instead.
+if [ "$PLAIN" = 0 ] && [ "$MODULES" = ask ] && [ -t 0 ] && [ -t 1 ] && command -v python3 >/dev/null 2>&1; then
+  rc=0
+  python3 -B install_wizard.py $([ "$APT" = 0 ] && echo --no-apt) || rc=$?
+  [ "$rc" = 98 ] || exit "$rc"
+fi
 
 if [ "$APT" = 1 ] && command -v apt-get >/dev/null 2>&1; then
   missing=()
