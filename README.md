@@ -23,7 +23,7 @@ see [`vr-bindings/README.md`](vr-bindings/README.md).
 ## Quick start (private machine, no login)
 
 ```bash
-git clone <this repository> atrihord && cd atrihord
+git clone https://github.com/AtriHord/AtriHord.git atrihord && cd atrihord
 ./install.sh                      # a full-screen installer: what is here, which modules, the plan, then the install
 MEDIA_SINGLE_USER=me venv/bin/python server.py
 ```
