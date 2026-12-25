@@ -1365,11 +1365,11 @@ async function renderUpdate(view) {
   const help = (...text) => h('p', { class: 'settings-help' }, ...text);
   const send = async (method, url, body) => {
     busy = true;
-    box.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    box.querySelectorAll('button, input').forEach((b) => { b.disabled = true; });
     try { return await api(method, url, body); } finally { busy = false; }
   };
   const again = async () => {
-    try { draw(await api('GET', `${URL}?online=0`)); } catch (e) { box.querySelectorAll('button').forEach((b) => { b.disabled = false; }); }
+    try { draw(await api('GET', `${URL}?online=0`)); } catch (e) { box.querySelectorAll('button, input').forEach((b) => { b.disabled = false; }); }
   };
   let gone = false;               // the server did not answer: it restarts
   const notDone = async (err, method = 'POST') => {
@@ -1404,6 +1404,23 @@ async function renderUpdate(view) {
     `This computer lacks ${missing.join(', ')}. `, command ? 'Type this on the host, in a terminal:' : 'Install it on the host first.',
     command ? h('div', {}, h('code', { style: 'user-select: all; overflow-wrap: anywhere; color: var(--ink)' }, command)) : null);
 
+  // Not while something is fetched or waits: that came from the channel chosen now.
+  const CHANNELS = [
+    ['release', 'Release', 'Finished versions only.'],
+    ['latest', 'Latest', 'Every change as soon as it is pushed. May be unfinished.'],
+  ];
+  const choose = (id) => async () => {
+    await act('PUT', URL, { channel: id })();
+    const now = box.querySelector('input:checked');          // drawn again: the keyboard stays where it was
+    if (now) now.focus();
+  };
+  const channels = (s, off) => h('div', { class: 'settings-field' },
+    h('p', { class: 'settings-label', id: 'updateChannel' }, 'Channel'),
+    h('div', { class: 'settings-control', role: 'radiogroup', 'aria-labelledby': 'updateChannel' }, CHANNELS.map(([id, name, about]) =>
+      h('label', { class: 'settings-radio' },
+        h('input', { type: 'radio', name: 'updateChannel', value: id, checked: s.channel === id, disabled: off, onchange: choose(id) }),
+        h('span', {}, name, h('span', { class: 'settings-help' }, about))))));
+
   const draw = (s, away) => {
     if (ran === null) ran = s.running;
     // Another version answers: its page files are other ones too.
@@ -1414,8 +1431,6 @@ async function renderUpdate(view) {
     const restart = s.restart || {};
     const restarting = restart.state === 'draining' || restart.state === 'exiting';
     const fetching = p.state === 'fetching';
-    const goal = w ? w.version : s.latest;
-    const verb = w && w.action === 'back' ? 'Go back to' : 'Update to';
     const buttons = [];
     if (away) {
       // nothing to press until the server answers
@@ -1453,8 +1468,10 @@ async function renderUpdate(view) {
           s.error ? h('p', { class: 'settings-error' }, `${s.error}.`)
             : s.update ? h('p', {}, h('strong', {}, `${s.latest} is available.`), ` It changes ${c.files} file${c.files === 1 ? '' : 's'}`,
               c.packages.length ? ` and adds Python packages: ${c.packages.join(', ')}.` : c.requirements ? ' and Python packages.' : '.')
+            : s.no_release ? help('No release has been published yet.')
+            : s.ahead ? help(`This server is ahead of the last release, ${s.latest}. The next update is the first release after ${s.running}.`)
             : s.latest ? help('No newer version.') : null,
-          s.unpublished ? help(`${s.unpublished} is not released yet.`) : null,
+          s.unpublished ? help(`${s.unpublished} is being prepared: its file list is not published yet.`) : null,
           s.update && c.problem ? h('p', { class: 'settings-warning' }, `Not possible here: ${c.problem}.`) : null,
           s.update && c.local.length ? h('p', { class: 'settings-warning' },
             `Changed on this server, and replaced by the update: ${c.local.slice(0, 5).join(', ')}${c.local.length > 5 ? ` and ${c.local.length - 5} more` : ''}.`) : null,
@@ -1465,6 +1482,7 @@ async function renderUpdate(view) {
         'This server was not started by systemd: it stops for the restart, and somebody has to start it again.') : null,
       buttons.some((b) => b.textContent.endsWith('when idle')) ? help('"When idle" waits up to 20 minutes for running downloads and conversions.') : null,
       h('div', { class: 'settings-row-actions' }, buttons),
+      away ? null : channels(s, fetching || !!w),
       s.previous && !w && !fetching && !away ? h('div', { class: 'settings-field' },
         h('p', { class: 'settings-label' }, 'Previous version'),
         h('div', { class: 'settings-control' }, button(`Go back to ${s.previous}`, act('POST', '/api/core/back', { when: 'safe' },

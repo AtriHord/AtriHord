@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
-"""Make what is on main a version that servers can update to. .github/workflows/release.yml runs this on every push.
+"""Make versions that servers can update to (core_update.py): one for "Latest" with every push, a release by hand.
 
-    python3 tools/release.py            # the commits only, in this checkout
-    python3 tools/release.py --push     # and push them to main
+    python3 tools/release.py                      # what is on main becomes a version: the commits only, in this checkout
+    python3 tools/release.py --push               # and push them to main; .github/workflows/release.yml, on every push
+    python3 tools/release.py --promote [VERSION]  # what would be released: that version, or what main has now
+    python3 tools/release.py --promote [VERSION] --push
 
-It goes by what is there, not by what a push changed, so a run that was left out or failed is made up for by the next:
+A release moves the branch "release" forward to a commit of main whose core.json describes it. Nothing is ever
+committed on that branch, and the workflow does not touch it. To release something signed, sign first
+(tools/publish_core.py --key, commit, push), then promote.
+
+Without --promote it goes by what is there, not by what a push changed, so a run that was left out or failed is made up for by the next:
 - core.json describes the files of HEAD: nothing to do. So it is after a push of the list alone, signed or not: a list
   that the maintainer signed is never replaced as long as it is the list of what is on main.
 - VERSION is higher than the version of core.json: somebody raised it. Only the list is written.
@@ -75,6 +81,59 @@ def release():
     return new["version"]
 
 
+def describes(commit):
+    """The list of this commit when it names exactly the files that are in it, else None; and whether it is signed."""
+    tree = cu.git_tree(commit)
+    if cu.LIST_NAME not in tree:
+        return None, False
+    raw = cu._git_blobs(["%s:%s" % (commit, cu.LIST_NAME)])[0]
+    sig = cu._git_blobs(["%s:%s" % (commit, cu.SIG_NAME)])[0].decode("ascii", "replace") if cu.SIG_NAME in tree else None
+    try:
+        listing = cu.parse_list(raw)
+    except cu.UpdateError:
+        return None, False
+    files = {path: f for path, f in tree.items() if path not in (cu.LIST_NAME, cu.SIG_NAME)}
+    if files != listing["files"] or not cu._git_ancestor(listing["commit"], commit):
+        return None, False
+    return listing, mm.signature_fault(raw, sig) is None
+
+
+def promote(version, push_it):
+    """Move the branch of the releases forward to a version of main. Goes by what is on GitHub, not by this checkout."""
+    def remote(branch):
+        if not cu._git_line("ls-remote", "origin", "refs/heads/" + branch):
+            return None
+        cu._git("fetch", "--quiet", "--no-tags", "origin", "refs/heads/" + branch)
+        return cu._git_line("rev-parse", "FETCH_HEAD")
+    main_tip, released = remote(BRANCH), remote(cu.RELEASE_BRANCH)
+    if not main_tip:
+        raise cu.UpdateError("there is no branch %s" % BRANCH)
+    if not version:
+        commit, (listing, is_signed) = main_tip, describes(main_tip)
+        if not listing:
+            raise cu.UpdateError("the last commit of %s (%s) has no file list of its own: wait for the Release workflow, or name "
+                                 "a version" % (BRANCH, main_tip[:7]))
+    else:
+        for commit in cu._git_line("rev-list", main_tip, "--", cu.LIST_NAME, cu.SIG_NAME).split():     # newest first: signed later
+            listing, is_signed = describes(commit)
+            if listing and listing["version"] == version:
+                break
+        else:
+            raise cu.UpdateError("%s has no commit with the file list of %s" % (BRANCH, version))
+    print("%s, commit %s, %s" % (listing["version"], commit[:7], "signed" if is_signed else "NOT SIGNED: servers show a warning"))
+    if released == commit:
+        print("this is the release already")
+        return
+    if released and not cu._git_ancestor(released, commit):
+        raise cu.UpdateError("%s is at %s, and %s does not follow it: a release only moves forward"
+                             % (cu.RELEASE_BRANCH, released[:7], commit[:7]))
+    if not push_it:
+        print("nothing is pushed; add --push to release it")
+        return
+    cu._git("push", "--quiet", "origin", "%s:refs/heads/%s" % (commit, cu.RELEASE_BRANCH))
+    print("released: %s is at %s" % (cu.RELEASE_BRANCH, commit[:7]))
+
+
 def push(start):
     """Both commits in one push. False when main has moved on meanwhile: that push has a run of its own."""
     try:
@@ -89,9 +148,12 @@ def push(start):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--push", action="store_true", help="push the commits to %s" % BRANCH)
+    ap.add_argument("--push", action="store_true", help="push; without it nothing leaves this computer")
+    ap.add_argument("--promote", nargs="?", const="", metavar="VERSION", help="release a version of %s (default: its last)" % BRANCH)
     a = ap.parse_args()
     try:
+        if a.promote is not None:
+            return promote(a.promote, a.push)
         start = cu._git_line("rev-parse", "HEAD")
         version = release()
         if not version:

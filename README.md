@@ -216,6 +216,10 @@ version by itself if the new one does not start. "Go back" returns to the versio
 (a fast-forward; not with changes or commits of your own) and in a plain folder. Your settings and media are not
 touched. Installed modules are updated on their own, under Modules.
 
+The page offers one of two channels. **Release**, the default, has finished versions only. **Latest** has every change as
+soon as it is pushed to `main`, and may be unfinished. Only a version above the running one is ever offered: after going
+from Latest back to Release that is the first release that passes it.
+
 A version is named by `core.json`, a list with a hash of every file, signed by the maintainer. When the list is not
 properly signed, a warning says so and nothing is installed without your yes: the files are then only known to be what
 the repo holds, not who put them there.
@@ -225,6 +229,7 @@ command to type on the host. The same by hand, in AtriHord's folder:
 
     python3 core_update.py check       # is there a newer version?
     python3 core_update.py fetch       # get it; the next restart puts it in place
+    python3 core_update.py check --channel latest     # the other channel, this time only (also with fetch)
     python3 core_update.py setup       # install system packages it waits for (asks, uses sudo)
     python3 core_update.py back        # the previous version, with the next restart
     venv/bin/python safe_restart.py
@@ -232,12 +237,21 @@ command to type on the host. The same by hand, in AtriHord's folder:
 A server that systemd does not run (a private trial) stops for the restart: start it again by hand. `MEDIA_CORE_URL`
 names a mirror to update from.
 
-The Action never signs: the key stays with the maintainer, who signs what is on `main` by hand. The Action leaves a
-signed list alone until the next push of something else, which is a new version and unsigned again:
+### Making a release
+
+A release is a version of `main` that the branch `release` is moved to (`MEDIA_RELEASE_BRANCH` names another one).
+Nothing is committed there, it only moves forward, and the Action leaves it alone:
+
+    python3 tools/release.py --promote            # shows the version main has now, and whether its list is signed
+    python3 tools/release.py --promote --push     # releases it; --promote 1.4.2 takes an earlier one
+
+The Action never signs: the key stays with the maintainer. Sign first and promote second, and servers get a signed
+release. A signed list stays on `main` until the next push of something else, which is a new version, not signed:
 
     git pull
     python3 tools/publish_core.py --key <secret key file>
     git add core.json core.json.sig && git commit -m "Sign $(cat VERSION)" && git push
+    python3 tools/release.py --promote --push
 
 ## Layout
 

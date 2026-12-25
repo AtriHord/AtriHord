@@ -216,6 +216,8 @@ DEFAULT_CONFIG = {
     "gpu": json.loads(json.dumps(gpu_control.DEFAULTS)),
     # New share links expire after this many days; 0 = never.
     "shares": {"default_expiry_days": 0},
+    # Where updates of AtriHord come from: "release" or "latest" (core_update.py; Settings > Update).
+    "core_update": {"channel": "release"},
 }
 
 DEFAULT_PREFS = {"advanced_mode": False}
@@ -232,7 +234,7 @@ def load_config():
                 if key in ("pipeline_wait_seconds", "youtube_playlist_sleep",
                            "dimensions_backfill", "shares",
                            "twitter_stitch", "image_dedup", "video_trim",
-                           "character_blacklist", "gpu") and isinstance(value, dict):
+                           "character_blacklist", "gpu", "core_update") and isinstance(value, dict):
                     cfg[key].update(value)
                 else:
                     cfg[key] = value
@@ -8152,13 +8154,14 @@ def core_update_status(force=False, online=True):
     return dict(core_update.status(force=force, online=online), running=APP_VERSION, commit=APP_COMMIT, restart=RESTART.status())
 
 
-@app.route("/api/core/update", methods=["GET", "POST", "DELETE"])
+@app.route("/api/core/update", methods=["GET", "POST", "PUT", "DELETE"])
 @require_admin
 def core_update_route():
     """GET: the status; ?refresh=1 asks the online repo again, ?online=0 leaves it alone.
     POST {"when": "safe" | "now", "version", "unsigned_ok"}: fetch the newest version and restart into it; when it
     waits already, only restart. 409 with "unsigned" when the file list is not signed by the maintainer's key and the
     body lacks "unsigned_ok": true: the admin read the warning Settings shows and wants it all the same.
+    PUT {"channel": "release" | "latest"}: where updates come from; the answer is a new check of it.
     DELETE: forget what waits, and call the restart off that was asked for with it."""
     by = (get_authenticated_user() or {}).get("username") or "admin"
     if request.method == "GET":
@@ -8171,6 +8174,17 @@ def core_update_route():
         return jsonify(core_update_status(online=False))
     body = request.get_json(silent=True)
     body = body if isinstance(body, dict) else {}
+    if request.method == "PUT":
+        channel = body.get("channel")
+        if not isinstance(channel, str) or channel not in core_update.CHANNELS:
+            return jsonify({"error": "channel is one of: " + ", ".join(core_update.CHANNELS)}), 400
+        if core_update.progress.get("state") == "fetching" or core_update.status(online=False)["waiting"]:
+            return jsonify({"error": "An update is on its way: finish or discard it first"}), 409
+        with _settings_write_lock:
+            CONFIG["core_update"] = {"channel": channel}
+            _atomic_json_write(CONFIG_FILE, CONFIG, indent=4)
+        print(f"[Info] updates of AtriHord come from \"{channel}\" now, chosen by {by}", flush=True)
+        return jsonify(core_update_status(force=True))
     when = body.get("when", "safe")
     if when not in ("safe", "now"):
         return jsonify({"error": "when is \"safe\" or \"now\""}), 400
@@ -8184,7 +8198,7 @@ def core_update_route():
         return jsonify(core_update_status(online=False)), 202
     try:
         found = core_update.check(force=True)
-        if core_update.version_tuple(found["list"]["version"]) <= core_update.version_tuple(core_update.disk_version()):
+        if not core_update.newer(found):
             return jsonify({"error": "There is no newer version"}), 409
         if body.get("version") not in (None, found["list"]["version"]):
             return jsonify({"error": "The newest version is %s by now" % found["list"]["version"]}), 409
@@ -8722,6 +8736,7 @@ ENVIRONMENT_SETTINGS = (
     ("MEDIA_MODULES_BRANCH", "Its branch", "the main branch"),
     ("MEDIA_MODULES_URL", "Address of the module list", "worked out from the repo"),
     ("MEDIA_MODULES_PUBKEY", "Key the modules are signed with", "the project's key"),
+    ("MEDIA_RELEASE_BRANCH", "Branch of the releases of AtriHord", "release"),
     ("MEDIA_CORE_URL", "Address updates of AtriHord come from", "worked out from the repo"),
 )
 

@@ -49,6 +49,9 @@ details.settings-card[open] > summary { margin-bottom: 10px; }
 .settings-label { font-weight: 600; font-size: 0.9rem; line-height: 1.35; padding-top: 7px; margin: 0; color: var(--ink); overflow-wrap: anywhere; }
 .settings-field.is-danger .settings-label::after { content: "Trashes files"; display: table; margin-top: 4px; font-weight: 500; font-size: var(--text-xs); color: var(--down); }
 .settings-control { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+.nx-settings .settings-radio { display: flex; align-items: flex-start; gap: 9px; margin: 0; padding: 5px 0; color: var(--ink); font-size: 0.9rem; cursor: pointer; }
+.settings-radio input { margin: 3px 0 0; accent-color: var(--accent); }
+.settings-radio .settings-help { display: block; }
 .nx-settings .settings-help { margin: 0; color: var(--muted); font-size: 0.8rem; line-height: 1.45; }
 .nx-settings .settings-card > .settings-help { margin-bottom: 10px; }
 .settings-error { color: var(--down); font-size: 0.84rem; }
