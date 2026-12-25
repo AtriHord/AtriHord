@@ -178,10 +178,13 @@ def driver_problem(driver, cuda, gpus, features):
     return None
 
 
+PYTHON_NAMES = ["python3"] + ["python3.%d" % n for n in (13, 12, 11, 10, 14)]      # the check narrows this to its stand-in
+
+
 def pythons(explicit=None):
     """[(path, (major, minor), has venv)]: the one named, else what is on the PATH."""
     found = []
-    for name in ([explicit] if explicit else ["python3"] + ["python3.%d" % n for n in (13, 12, 11, 10, 14)]):
+    for name in ([explicit] if explicit else PYTHON_NAMES):
         path = shutil.which(name)
         if not path:
             continue

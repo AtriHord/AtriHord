@@ -42,6 +42,14 @@ def missing_packages():
     return lacking + [name for name in ("ffmpeg", "git") if not shutil.which(name)]
 
 
+def start_trial(here):
+    """Becomes the server of this folder: for this machine only, without a login."""
+    python = os.path.join(here, "venv", "bin", "python")
+    os.chdir(here)
+    # Under its own path: started as plain "python" it would not know that it is venv's, and find no packages.
+    os.execve(python, [python, "server.py"], dict(os.environ, MEDIA_SINGLE_USER="me"))
+
+
 def port_answers(port):
     with socket.socket() as s:
         s.settimeout(1)
@@ -89,9 +97,7 @@ class Wizard:
             print("\nThe install did not finish (exit code %d). Running ./install.sh again goes on from where it stopped." % self.code)
         elif self.start:
             print("\nStarting AtriHord for this machine only, without a login. Ctrl-C stops it.\n", flush=True)
-            env = dict(os.environ, MEDIA_SINGLE_USER="me")
-            os.chdir(self.here)
-            os.execve(os.path.join(self.here, "venv", "bin", "python"), ["python", "server.py"], env)
+            start_trial(self.here)
         return self.code
 
     def name(self, mid):

@@ -197,8 +197,26 @@ try:
     code, said = go(w)
 finally:
     os.execve, os.chdir = real_execve, real_chdir
+VENV_PY = os.path.join(HERE, "venv", "bin", "python")
 check("the private trial starts the server of this folder, for this machine only",
-      started == [HERE, (os.path.join(HERE, "venv", "bin", "python"), ["python", "server.py"], "me")] and "without a login" in said, started)
+      started == [HERE, (VENV_PY, [VENV_PY, "server.py"], "me")] and "without a login" in said, started)
+# For real: a venv, and a server.py that only writes down which Python it runs on. A venv's python that is started
+# under the bare name "python" does not know it is one, and finds none of the packages.
+put(os.path.join(HERE, "server.py"), "import os, sys\nopen('started', 'w').write(sys.prefix + '\\n' + os.environ.get('MEDIA_SINGLE_USER', '') + '\\n' + os.getcwd())\n")
+made = subprocess.run([sys.executable, "-m", "venv", "--without-pip", os.path.join(HERE, "venv")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+if made.returncode == 0:
+    subprocess.run([sys.executable, "-B", "-c", "import sys; sys.path.insert(0, %r); import install_wizard as iw; iw.start_trial(%r)" % (REPO, HERE)],
+                   cwd=TMP, timeout=60)
+    try:
+        with open(os.path.join(HERE, "started"), encoding="utf-8") as fh:
+            ran = fh.read().split("\n")
+    except OSError:
+        ran = []
+    check("... on venv's Python, which finds venv's packages, in this folder", ran == [os.path.join(HERE, "venv"), "me", HERE], ran)
+    shutil.rmtree(os.path.join(HERE, "venv"))
+else:
+    print("SKIP the trial on a real venv: this Python cannot make one (%s)" % made.stdout.decode(errors="replace").strip().splitlines()[-1:])
+os.remove(os.path.join(HERE, "server.py"))
 
 free.listen(1)
 term, w = wizard(WHOLE + [("Finished.", "\r"), ("Something already answers on port", ["enter"])])
