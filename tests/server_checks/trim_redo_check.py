@@ -1,5 +1,5 @@
-"""What a cut (or an undo) redoes: the 3D work (stereo3d.py, lane "redo") and the Smooth
-motion renditions (interp_redo.py + the server's helpers), against a temp 3D cache, a temp
+"""What a cut (or an undo) redoes: the 3D work (modules/stereo3d, lane "redo") and the Smooth
+motion renditions (modules/interp, redo.py), against a temp 3D cache, a temp
 "library" and a FAKE vision worker (urlopen replaced, like interp_server_check.py).
 
 User, 2026-10-18: "when a video is intro/outro is cut for non-new downloads, re-do the
@@ -7,8 +7,8 @@ interpolation and 3D work."
 
   venv/bin/python trim_redo_check.py /tmp/.../server.py
 
-stereo3d.py, interp_redo.py and video_trim.py are imported from next to the server file; the
-server's functions come out of its AST. Nothing outside the temp dir is written.
+video_trim.py is imported from next to the server file, the 3D engine and the Smooth motion half from their
+modules; the server's functions come out of its AST. Nothing outside the temp dir is written.
 """
 import ast
 import io
@@ -25,9 +25,11 @@ sys.path.insert(0, os.path.dirname(SERVER))
 if os.path.isdir("/opt/atrihord"):
     sys.path.append("/opt/atrihord")            # only for the imports the AST loader tries
 
-import interp_redo  # noqa: E402
-import stereo3d  # noqa: E402
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 import video_trim  # noqa: E402
+
+stereo3d = module_part.submodule(SERVER, "stereo3d", "engine")
 
 TMP = tempfile.mkdtemp(prefix="trim_redo_check_")
 LIB = os.path.join(TMP, "lib")
@@ -65,16 +67,18 @@ def load(name):
     exec(code, ns)
 
 
-for n in ("_interp_worker", "_interp_worker_request", "interp_worker_status", "_interp_upload_locks",
-          "_interp_upload_locks_guard", "interp_ensure_uploaded", "_interp_seg_fetch_raw",
-          "_interp_seg_fetch_wait", "INTERP_DOWNLOAD_SEG_TIMEOUT_S", "INTERP_MAX_RATIO", "INTERP_MIN_RATIO",
-          "INTERP_OUT_FPS", "interp_output_rate", "interp_open_rendition", "interp_segment_stream",
-          "interp_key_for", "_interp_redo_variants", "_interp_redo_run", "video_trim_on_cut"):
+for n in ("module_feature", "video_trim_on_cut", "video_trim_redo_status"):
     load(n)
+core = ns
+part = module_part.load(SERVER, "interp", dict.fromkeys(
+    ("CONFIG", "DEFAULT_ROOT_ID", "GPU", "_share_cached_source", "classify_media_path", "content_disposition_header",
+     "downloads_busy", "find_share", "get_authenticated_user", "probe_media_details", "resolve_media_path",
+     "root_visible_to", "vision_worker_address")), base_dir=TMP)
+ns, interp_redo = part.names, part.names["interp_redo"]          # the module's names; the server's are in `core`
 ns["INTERP_DOWNLOAD_SEG_TIMEOUT_S"] = 0.3
 ns["vision_worker_address"] = lambda: ("http://worker:8410", "tok")
 ns["interp_settings"] = lambda: {"enabled": True, "max_height": 2160, "max_output_fps": 240}
-ns["GPU"] = ns["gpu_control"].Control(lambda: {}, None, None)                # on, everything automatic
+ns["GPU"] = core["gpu_control"].Control(lambda: {}, None, None)                # on, everything automatic
 ns["classify_media_path"] = lambda p: "video"
 FPS = {"value": 25}
 ns["probe_media_details"] = lambda p: {"fps": FPS["value"]}
@@ -173,7 +177,20 @@ svc = stereo3d.Service(os.path.join(TMP, "queue.json"), lambda: S3D,
                        lambda root, path: os.path.join(LIB, path) if os.path.isfile(os.path.join(LIB, path)) else None,
                        lambda: ("http://127.0.0.1:1", ""),
                        favourite_fn=lambda root, path: (root, path) in FAVS)
-ns["stereo3d_service"] = lambda: svc
+
+
+class Modules:
+    """The module host as server.py asks it: what modules/stereo3d and modules/interp provide, or nothing without."""
+    provided = {"interp.redo_after_cut": lambda *a: part.host.get("interp.redo_after_cut")(*a),
+                "interp.redo_status": lambda: part.host.get("interp.redo_status")(),
+                "stereo3d.redo_after_cut": lambda root, path, old: svc.redo_after_cut(root, path, old),
+                "stereo3d.redo_counts": lambda: svc.redo_counts()}
+
+    def get(self, name, default=None):
+        return self.provided.get(name, default)
+
+
+core["MODULES"] = Modules()
 PID = stereo3d.profile_for("video", S3D)[1]
 
 
@@ -325,7 +342,7 @@ old, new = recut("b/clip.mp4", b"c" * 2500)
 old_key = ns["interp_key_for"]("downloads", "b/clip.mp4", old["size"], old["mtime"])
 new_key = ns["interp_key_for"]("downloads", "b/clip.mp4", new["size"], new["mtime"])
 worker.variants[old_key] = [FULL, PART, OTHER_H]
-ns["video_trim_on_cut"]("downloads", "b/clip.mp4", old, new)
+core["video_trim_on_cut"]("downloads", "b/clip.mp4", old, new)
 check("interp: the worker was asked about the OLD key", worker.asked == [old_key], worker.asked)
 job = redo.jobs.get("downloads\nb/clip.mp4")
 check("interp: a redo job holds the variants", job and len(job["variants"]) == 3, job)
@@ -345,11 +362,39 @@ check("interp: a variant of another max height is skipped",
 check("interp: the source was uploaded under the NEW key only", worker.uploaded == {new_key}, worker.uploaded)
 check("interp: the job is gone when done", not redo.jobs and redo.finished == 1)
 
+# without the 3D module, and with one that fails: the Smooth motion half still runs
+smooth_only = {k: v for k, v in Modules.provided.items() if k.startswith("interp.")}
+three_d_only = {k: v for k, v in Modules.provided.items() if k.startswith("stereo3d.")}
+fail = lambda names: {k: (lambda *a: 1 / 0) for k in names}
+for word, provided in (("without the 3D module", smooth_only), ("with a failing 3D module", {**smooth_only, **fail(three_d_only)})):
+    core["MODULES"].provided, rel = provided, "b/no3d_%d.mp4" % len(provided)
+    write_video(rel, b"o" * 6000, 1_700_000_000)
+    old, new = recut(rel, b"c" * 2500)
+    worker.variants[ns["interp_key_for"]("downloads", rel, old["size"], old["mtime"])] = [FULL]
+    core["video_trim_on_cut"]("downloads", rel, old, new)
+    check("%s: the cut still redoes the Smooth motion renditions" % word, "downloads\n" + rel in redo.jobs, redo.jobs)
+    status = core["video_trim_redo_status"]()
+    check("%s: the redo status has no 3D counts" % word, status["stereo3d"] is None and status["interp"] == redo.status(), status)
+    redo.jobs.pop("downloads\n" + rel, None)
+# ... and the other way round: without the Smooth motion module, and with one that fails, the 3D is still made again
+for word, provided in (("without the Smooth motion module", three_d_only), ("with a failing Smooth motion module", {**three_d_only, **fail(smooth_only)})):
+    core["MODULES"].provided, rel = provided, "b/nosmooth_%d.mp4" % len(provided)
+    add_3d_entry(rel, stat_version(write_video(rel, b"o" * 6000, 1_700_000_000)))
+    old, new = recut(rel, b"c" * 2500)
+    worker.asked.clear()
+    core["video_trim_on_cut"]("downloads", rel, old, new)
+    check("%s: the cut still re-queues the 3D, the worker is not asked for segments" % word, not worker.asked and not redo.jobs
+          and any(i["path"] == rel and i["lane"] == "redo" for i in svc.queue.items.values()), (worker.asked, redo.jobs))
+    status = core["video_trim_redo_status"]()
+    check("%s: the redo status says nothing of it" % word, status == {"stereo3d": svc.redo_counts(), "interp": None}, status)
+del core["MODULES"].provided
+check("with the module: the redo status has its counts", core["video_trim_redo_status"]()["stereo3d"] == svc.redo_counts())
+
 # nothing existed (a new download cut right away)
 write_video("b/new.mp4", b"o" * 6000, 1_700_000_000)
 old, new = recut("b/new.mp4", b"c" * 2500)
 worker.requests.clear()
-ns["video_trim_on_cut"]("downloads", "b/new.mp4", old, new)
+core["video_trim_on_cut"]("downloads", "b/new.mp4", old, new)
 check("interp: no variants, no job", not redo.jobs and not worker.requests)
 
 # the worker is away at the cut: asked again later, with back-off
@@ -359,7 +404,7 @@ old_key = ns["interp_key_for"]("downloads", "b/away.mp4", old["size"], old["mtim
 new_key = ns["interp_key_for"]("downloads", "b/away.mp4", new["size"], new["mtime"])
 worker.variants[old_key] = [FULL]
 worker.down = True
-ns["video_trim_on_cut"]("downloads", "b/away.mp4", old, new)
+core["video_trim_on_cut"]("downloads", "b/away.mp4", old, new)
 job = redo.jobs.get("downloads\nb/away.mp4")
 check("interp: worker unreachable at the cut -> the old key is kept", job and job["old_keys"] == [old_key], job)
 redo.step()
@@ -379,7 +424,7 @@ write_video("b/busy.mp4", b"o" * 6000, 1_700_000_000)
 old, new = recut("b/busy.mp4", b"c" * 2500)
 old_key = ns["interp_key_for"]("downloads", "b/busy.mp4", old["size"], old["mtime"])
 worker.variants[old_key] = [FULL]
-ns["video_trim_on_cut"]("downloads", "b/busy.mp4", old, new)
+core["video_trim_on_cut"]("downloads", "b/busy.mp4", old, new)
 worker.busy = True
 redo.step()
 job = redo.jobs["downloads\nb/busy.mp4"]
@@ -411,7 +456,7 @@ roots = [{"id": "downloads", "path": LIB}]
 vt = video_trim.VideoTrim(TMP, lambda: {}, lambda: False, lambda: roots, lambda: None, log=lambda t: None,
                           state_name="trim_state.json",
                           on_cut=lambda root, rel, o, n: (calls.append((root, rel, o, n)),
-                                                          ns["video_trim_on_cut"](root, rel, o, n)))
+                                                          core["video_trim_on_cut"](root, rel, o, n)))
 rel = "c/real.mp4"
 full = write_video(rel, b"O" * 8000, 1_700_000_000)
 ver = stat_version(full)

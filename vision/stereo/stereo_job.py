@@ -4,7 +4,7 @@
     stereo_job.py run --work DIR --src FILE --kind video|picture [--profile JSON|FILE] [--keep-chunks]
     stereo_job.py probe FILE
 
-Run it with the stereo venv (/opt/atrihord-vision/stereo/.venv/bin/python).  Re-running `run`
+Run it with the stereo venv (stereo/.venv/bin/python of the worker, usually under /opt/atrihord-vision).  Re-running `run`
 on the same --work DIR resumes: finished phases and finished 20 s chunks are kept.
 SIGTERM stops cleanly (the chunk in flight is discarded, exit code 75 = "interrupted, resume me").
 
@@ -32,13 +32,28 @@ import threading
 import time
 from fractions import Fraction
 
-ROOT = "/opt/atrihord-vision/stereo"
+def _first(*paths):
+    """The first of `paths` that is there, else the last one (which the error message then names)."""
+    return next((p for p in paths if p and os.path.exists(p)), paths[-1])
+
+
+# This file is installed as <worker>/stereo/job/stereo_job.py and finds the rest from there. The worker
+# says where its parts are (ATRI_*) when that differs; a copy run from elsewhere uses the standard place.
+STANDARD = "/opt/atrihord-vision"
+ROOT = os.path.dirname(_first(os.path.join(os.environ.get("ATRI_STEREO_HOME") or STANDARD + "/stereo", "nunif"),
+                              os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "nunif"),
+                              STANDARD + "/stereo/nunif"))
+WORKER = os.path.dirname(ROOT)
 NUNIF = ROOT + "/nunif"
 PY = ROOT + "/.venv/bin/python"
-FFBIN = "/opt/atrihord-vision/ffmpeg/ffmpeg-master-latest-linux64-gpl/bin"
+# Its own FFmpeg where an older install has one, else the pinned build Smooth motion uses.
+FFBIN = _first(WORKER + "/ffmpeg/ffmpeg-master-latest-linux64-gpl/bin", WORKER + "/vidinterp/ffmpeg/bin",
+               STANDARD + "/vidinterp/ffmpeg/bin")
 FFMPEG, FFPROBE = FFBIN + "/ffmpeg", FFBIN + "/ffprobe"
-VIDINTERP = "/opt/atrihord-vision/vidinterp/bin/vidinterp-gpu"
-LSFG_DLL = "/opt/atrihord-vision/vidinterp/lsfg-vk.dll"
+VIDINTERP = _first(os.environ.get("ATRI_VIDINTERP"), WORKER + "/vidinterp/bin/vidinterp-gpu",
+                   STANDARD + "/vidinterp/bin/vidinterp-gpu")
+LSFG_DLL = _first(os.environ.get("ATRI_LSFG_DLL"), WORKER + "/vidinterp/lsfg-vk.dll",
+                  STANDARD + "/vidinterp/lsfg-vk.dll")
 COMMIT_PINNED = "d23721f1b5f0a4c92c3ee1be013180bf298730c5"
 
 os.environ.setdefault("HF_HOME", ROOT + "/cache/hf")

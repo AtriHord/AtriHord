@@ -8,7 +8,7 @@ end on a temp tree: the video kept under music_videos/<artist>/ instead of
 deleted, and a song already stored given only its video.
 
   venv/bin/python dual_check.py <staged server.py>
-youtube_music_extractor.py, youtube_music_hook.py, music_library.py and
+youtube_music_hook.py is the downloads module's; youtube_music_extractor.py, music_library.py and
 recent_media_store.py are taken from beside it (run_all.sh copies the
 production ones there when they are not part of the change).
 """
@@ -26,17 +26,18 @@ SERVER = os.path.abspath(sys.argv[1])
 STAGE = os.path.dirname(SERVER)
 sys.path.insert(0, BASE)
 sys.path.insert(0, STAGE)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import module_part                             # noqa: E402
 tmp = tempfile.mkdtemp(prefix="dual_check_")
 atexit.register(shutil.rmtree, tmp, True)
-import music_library                          # noqa: E402
+import music_names                            # noqa: E402
 import youtube_music_extractor as extractor   # noqa: E402
 from flask import Flask, request              # noqa: E402
 
 assert os.path.dirname(os.path.abspath(extractor.__file__)) == STAGE, extractor.__file__
 EXTRACTOR = os.path.join(STAGE, "youtube_music_extractor.py")
-HOOK = os.path.join(STAGE, "youtube_music_hook.py")
-if not os.path.exists(HOOK):
-    HOOK = os.path.join(BASE, "youtube_music_hook.py")
+HOOK = os.path.join(module_part.source(SERVER, "downloads"), "server", "youtube_music_hook.py")
+HOOK_ENV = dict(os.environ, ATRIHORD_DIR=STAGE)     # as execute_download_task sets it for yt-dlp and what that runs
 ok = True
 
 
@@ -46,7 +47,7 @@ def check(label, cond, detail=""):
     print(("PASS " if cond else "FAIL ") + label + (f"  ({detail})" if detail and not cond else ""), flush=True)
 
 
-tree = ast.parse(open(SERVER, encoding="utf-8").read())
+tree = module_part.with_module(SERVER, "downloads")
 defs = {}
 ns = {"__name__": "harness", "__file__": os.path.join(BASE, "server.py")}
 for node in tree.body:
@@ -84,7 +85,7 @@ downloads = os.path.join(tmp, "web_files", "downloads")
 os.makedirs(downloads)
 app = Flask("dual_check")
 ns.update(app=app, require_admin=lambda f: f, DOWNLOADS_DIR=downloads,
-          music_store=extractor, music_library=music_library)
+          music_store=extractor, music_names=music_names)
 queued = []
 ns["queue_download"] = lambda url: (queued.append(url), ("t1", ns["classify_url"](url)))[1]
 ns["get_sso_user"] = lambda: {"username": "me"} if request.headers.get("X-Test-SSO") else None
@@ -149,11 +150,15 @@ kept_dir = os.path.join(downloads, "music_videos", "A")
 os.makedirs(kept_dir)
 open(os.path.join(kept_dir, "Both [both0000001].webm"), "w").write("v")
 open(os.path.join(kept_dir, "Only video [vidonly0005].webm"), "w").write("v")
-ns["music_catalog"] = lambda: ({"songs": [{"video_id": "catv0000003", "video": ["lib", "x [catv0000003].mp4"]},
-                                          {"video_id": "song0000002", "video": None}]}, False)
+catalogue = lambda: ({"songs": [{"video_id": "catv0000003", "video": ["lib", "x [catv0000003].mp4"]},
+                                {"video_id": "song0000002", "video": None}]}, False)
+ns["FEATURE"] = {"music.catalog": catalogue}.get
 done = resolve(lambda: ns["dual_complete_ids"]())
 check("done: a song AND a video - kept here, or one the catalogue matched",
       done == {"both0000001", "catv0000003"}, done)
+ns["FEATURE"] = lambda name: None
+done = ns["dual_complete_ids"]()
+check("without the music module: only what is kept here counts, the other is fetched again", done == {"both0000001"}, done)
 
 # ---- the extractor keeps the video ---------------------------------------------------------------
 
@@ -204,7 +209,7 @@ check("without the flag the video is deleted, as before",
 # ---- the hook passes it on -------------------------------------------------------------------
 video = source_video(os.path.join(dl, "Harbour Lights [hooksong01].webm"))
 res = subprocess.run([sys.executable, HOOK, video, "hooksong01", "Harbour Lights", "Kessler Line - Topic", "NA",
-                      "--keep-video"], capture_output=True, text=True)
+                      "--keep-video"], capture_output=True, text=True, env=HOOK_ENV)
 check("the per-track hook: the video is kept too",
       os.path.isfile(os.path.join(downloads, "music_videos", "Kessler Line", "Harbour Lights [hooksong01].webm"))
       and not os.path.exists(video), res.stdout + res.stderr)
@@ -221,7 +226,7 @@ check("... and the song index names the artist folder",
       extractor.read_songs_index(downloads).get("hooksong01"))
 video = source_video(os.path.join(dl, "Tidewater [hooksong02].webm"))
 res = subprocess.run([sys.executable, HOOK, video, "hooksong02", "Tidewater", "Mara Lune", "NA"],
-                     capture_output=True, text=True)
+                     capture_output=True, text=True, env=HOOK_ENV)
 home = os.path.join(music, "Mara Lune", "Tidewater.opus")
 in_pl = os.path.join(music, "Owner", "Mix", "Tidewater.opus")
 check("an ordinary music playlist through the hook: the same layout, and the video deleted",

@@ -59,6 +59,7 @@ import numpy as np
 from flask import Flask, jsonify, request
 from PIL import Image
 
+import features                 # which features are installed here
 import gpus                     # which GPU does which job; before anything that loads CUDA
 import genre                    # Discogs-EffNet music styles, next to this file
 import names                    # character names from a second tagger
@@ -83,6 +84,10 @@ UPLOAD_MAX_BYTES = 64 * 1024 ** 3
 UPLOAD_SPOOL_DIR = os.path.join(BASE_DIR, "upload-spool")
 
 FLORENCE = "microsoft/Florence-2-large"
+# The repository brings its own Python code, which runs here (trust_remote_code): only this commit
+# of it, code and weights, so a later change there does not reach this machine by itself. The
+# installer fetches the same one (vision/models.json).
+FLORENCE_REVISION = "21a599d414c4d928c9032694c424fb94458e3594"
 # The tagger is CONFIG, not code: config()["tagger"] names it. Switching to a
 # new one is a model directory plus a config edit - the runbook is
 # vision/tagger/TAGGER_UPGRADE.md. Its "id" is what /v1/status reports and what
@@ -179,7 +184,6 @@ STATE = {"paused": False, "batches": 0, "images": 0, "seconds": 0.0,
 def config() -> dict:
     defaults = {
         "token": "", "batch_size": 8, "reserve_mb": 2048,
-        "allow_cidrs": ["127.0.0.0/8"],
         # Give the card back when nobody is using it. The models are ~2.5 GB
         # and cost 5s to reload; holding them all day so that a trickle of new
         # downloads never waits is the wrong trade when a game server and
@@ -485,9 +489,9 @@ def load_florence():
 
     MODELS["torch"] = torch
     MODELS["florence"] = AutoModelForCausalLM.from_pretrained(
-        FLORENCE, torch_dtype=torch.float16, trust_remote_code=True).cuda().eval()
+        FLORENCE, revision=FLORENCE_REVISION, torch_dtype=torch.float16, trust_remote_code=True).cuda().eval()
     MODELS["processor"] = AutoProcessor.from_pretrained(
-        FLORENCE, trust_remote_code=True)
+        FLORENCE, revision=FLORENCE_REVISION, trust_remote_code=True)
     print("[vision] florence loaded; %.0f MiB budget of %.0f MiB"
           % (budget, total_mb), flush=True)
     log_rss("after florence load")
@@ -542,11 +546,20 @@ def load_namer():
     log_rss("after names model load")
 
 
+def face_model_root():
+    """The folder whose models/<FACE_MODEL>/ holds the face models: INSIGHTFACE_HOME (default
+    insightface/ next to this file). insightface itself knows no such variable and keeps them in
+    ~/.insightface; a copy an earlier run left there is used while the folder has none."""
+    root = os.environ.get("INSIGHTFACE_HOME") or os.path.join(BASE_DIR, "insightface")
+    old = os.path.expanduser("~/.insightface")
+    have = [r for r in (root, old) if os.path.isdir(os.path.join(r, "models", FACE_MODEL))]
+    return have[0] if have else root
+
+
 def load_faces():
     cfg = config()
-    os.environ.setdefault("INSIGHTFACE_HOME", os.path.join(BASE_DIR, "insightface"))
     from insightface.app import FaceAnalysis
-    app = FaceAnalysis(name=FACE_MODEL,
+    app = FaceAnalysis(name=FACE_MODEL, root=face_model_root(),
                        providers=[("CUDAExecutionProvider", {
                            "device_id": _device["ordinal"],
                            "gpu_mem_limit": cfg["tagger_vram_mb"] * 1024 * 1024,
@@ -854,7 +867,7 @@ def status():
             "images": STATE["images"],
             "loaded": [k for k in ("florence", "tagger", "namer", "faces", "genre") if k in MODELS]
                       + ["upscale:" + n for n in upscaler.loaded()],
-            "upscale_models": sorted(upscaler.MODEL_SPECS),
+            "upscale_models": sorted(upscaler.MODEL_SPECS),     # known, not: installed. That is /v1/features
             "upscales": STATE["upscales"], "upscale_waiting": STATE["upscale_waiting"],
             "upscale_max_output_px": int(cfg.get("upscale_max_output_px") or 0),
             "upscale_max_work_px": int(cfg.get("upscale_max_work_px") or 0),
@@ -877,6 +890,29 @@ def status():
         body["vram_allocated_mb"] = round(sum(t.cuda.memory_allocated(i) for i in cards) / 2**20)
         body["vram_peak_mb"] = round(sum(t.cuda.max_memory_allocated(i) for i in cards) / 2**20)
     return jsonify(body)
+
+
+def feature_paths():
+    """Where this worker loads each feature from, for features.report()."""
+    cfg, icfg, scfg = config(), interp_config(), stereo_config()
+    namer = {**DEFAULT_NAMER, **(cfg.get("namer") or {})}
+    return {"tagger": tagger_config()["dir"],
+            "namer": None if cfg.get("namer") is False else os.path.join(BASE_DIR, namer["dir"]),
+            "florence": os.path.join(features.hub_dir(), "models--" + FLORENCE.replace("/", "--"), "snapshots", FLORENCE_REVISION),
+            "faces": os.path.join(face_model_root(), "models", FACE_MODEL),
+            "genre": cfg["genre_model_dir"], "genre_model": genre.MODEL_NAME,
+            "upscale": cfg["upscale_model_dir"], "upscalers": {k: v["file"] for k, v in upscaler.MODEL_SPECS.items()},
+            "interp_missing": interp_available(icfg)[1], "stereo_missing": stereo_available(scfg)[1],
+            "nunif": os.path.join(scfg["home"], "nunif")}
+
+
+@app.route("/v1/features")
+def feature_status():
+    """What is installed here: {"features": {id: {"ok", "missing", "models"?}}}, ids from features.json. The
+    server compares it with what its modules need. Not part of /v1/status, which answers without the token."""
+    if not authorised(request):
+        return jsonify({"error": "unauthorised"}), 401
+    return jsonify({"features": features.report(feature_paths())})
 
 
 @app.route("/v1/pause", methods=["POST"])
@@ -2182,6 +2218,9 @@ def stereo_start(job, cfg):
     env = {k: v for k, v in os.environ.items() if k not in STEREO_SCRUB_ENV}
     if len(gpus.listing()[0]) > 1:
         env["CUDA_VISIBLE_DEVICES"] = card["uuid"]
+    # Where this worker's parts are, for an install that is not in the driver's standard place.
+    icfg = interp_config()
+    env.update(ATRI_STEREO_HOME=cfg["home"], ATRI_VIDINTERP=icfg["bin"], ATRI_LSFG_DLL=icfg["dll"])
     try:
         proc = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, cwd=wd,
                                 env=env, start_new_session=True)

@@ -2,7 +2,7 @@
 JSON/timing validation, and deliberately broken levels to prove the validator catches them.
 Needs ffmpeg/ffprobe on PATH plus librosa, numpy and soundfile (a local venv is enough).
 
-  python beatsaber_gen_check.py
+  python beatsaber_gen_check.py [server.py]
 """
 import json
 import os
@@ -11,11 +11,13 @@ import sys
 import tempfile
 
 BASE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, BASE)
+SERVER = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(BASE, "server.py")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 try:
     import numpy as np
     import soundfile
-    import beatsaber_gen as bg
+    bg = module_part.files_of(SERVER, "music")("beatsaber_gen")
 except ImportError as e:
     print("skip: %s" % e)
     sys.exit(0)

@@ -1,0 +1,30 @@
+# 2D to 3D: requirements-torch.txt and requirements.txt of nunif at the commit in models.json.
+# (torch and torchvision get +cu128 or +cu126, see update.sh). torch 2.7.1 has no build for Python 3.14.
+torch==2.7.1
+torchvision==0.22.1
+av==15.0.0
+bottle==0.12.25
+requests
+tqdm
+scipy==1.15.3
+numpy==2.2.6
+waitress
+diskcache
+flake8
+psutil
+pyyaml
+platformdirs
+packaging
+filelock
+timm
+fastapi
+hypercorn
+pysubs2
+pyopenssl
+pillow<13
+pillow_heif
+safetensors
+einops
+omegaconf
+addict
+setuptools<81

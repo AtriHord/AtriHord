@@ -29,6 +29,11 @@ config.json
 # --- runtime state written by the server
 tasks.json
 tool_success.json
+pixiv_follow_sync.json
+pixiv_follow_sync.settings.json
+pixiv_follow_sync.pause
+pixiv_tag_sync.pause
+pixiv_tag_priority.json
 pipeline_usage.json
 youtube_download_events.json
 recent_media*.json
@@ -56,6 +61,18 @@ scratchpad/
 # --- installed optional modules (source: modules/; installed by module_manager.py / install.sh / Settings)
 web_files/js/modules/
 
-watch_tmdb.json
-watch_metadata.json
+watch_*.json
+watch_skip_fp/
 watch_cache/
+music_*.json
+music_*.sqlite*
+music_cover_cache/
+song_*.json
+cover_work/
+video_offsets.json
+genre_categories.json
+/cache/
+
+# --- server parts of installed optional modules (module_manager.py; loaded by module_host.py)
+server_modules/
+module_*_*.json

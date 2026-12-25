@@ -16,9 +16,10 @@ import time
 SERVER = os.path.abspath(sys.argv[1])
 STAGE = os.path.dirname(SERVER)
 sys.path.insert(0, STAGE)
-import music_loudness as mlo  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 
-assert os.path.dirname(os.path.abspath(mlo.__file__)) == STAGE, mlo.__file__
+mlo = module_part.files_of(SERVER, "music")("music_loudness")
 tmp = tempfile.mkdtemp(prefix="loudness_check_")
 ok = True
 

@@ -25,6 +25,8 @@ SERVER = sys.argv[1]
 STAGE = os.path.dirname(os.path.abspath(SERVER))
 sys.path.insert(0, BASE)
 sys.path.insert(0, STAGE)
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 tmp = tempfile.mkdtemp(prefix="cover_check_")
 store = os.path.join(tmp, "ai")
 os.makedirs(store)
@@ -86,41 +88,29 @@ os.makedirs(cache)
 ns["CONFIG_FILE"] = os.path.join(tmp, "config.json")
 ns["USERS_FILE"] = os.path.join(tmp, "users.json")
 ns["get_authenticated_user"] = lambda: {"username": "alice", "role": "admin"}
-ns["UPSCALE_COVER_STORE"] = os.path.join(tmp, "upscale_covers.json")
-ns["SOFT_EDGE_STORE"] = os.path.join(tmp, "upscale_cover_edges.json")
 for name in ("BASE_DIR", "CONFIG", "DEFAULT_CONFIG", "app", "_read_roots_unlocked", "_read_users_unlocked",
-             "UPSCALE_PHOTO_MODELS", "photo_upscale_model", "choose_upscale_model", "upscale_model_from",
-             "upscale_settings", "UPSCALE_CAPTION_PHOTO", "UPSCALE_CAPTION_ART", "UPSCALE_CAPTION_COSTUME",
-             "classify_media_type", "MEDIA_EXTENSIONS", "get_embedded_cover", "get_mka_cover", "UPSCALE_EXTS",
-             "cover_upscale_model", "_cover_known", "_cover_store", "_analyse_cover_now", "analyse_cover",
-             "upscale_cover_size", "upscale_cover_bytes", "plan_upscale", "_run_upscale", "_upscale_worker_loop",
-             # _run_upscale runs on the upscale thread, where a missing name is
-             # not loaded on demand - everything it calls must be here.
-             "parse_grain_header", "GRAIN_INFO_KEYS", "film_grain_hint",
-             "media_upscale", "media_upscaled_file", "_touch_upscale", "_upscale_entries", "_save_upscale_index",
-             "vision_worker_address", "UpscaleLimitError", "note_worker_upscale_limit", "UPSCALE_MIN_SCALE",
-             "UPSCALE_QUEUE_MAX", "UPSCALE_COVER_STORE_MAX", "_upscale_cv", "_upscale_queue", "_upscale_jobs",
-             "_upscale_index", "_cover_lock", "_cover_sizes", "_cover_analysis", "_cover_failures", "_cover_busy",
-             "soft_cover_blob", "soft_cover_folder", "_soft_folder_rules", "_song_names", "_soft_names",
-             "cached_upscale_of", "upscale_version", "cover_size_cap", "_over_cover_cap",
-             "edge_steepness", "_max_filter", "cover_edge_steepness", "_soft_edge_store", "_UNMEASURED",
-             "SOFT_AUTO_MAX_SCALE", "SOFT_EDGE_STORE_MAX", "_soft_edge_lock", "_soft_edges"):
+             "classify_media_type", "MEDIA_EXTENSIONS", "get_embedded_cover", "get_mka_cover",
+             "vision_worker_address", "DEFAULT_WORKER_URL"):
     if name not in ns:
         load(name)
+# Live upscaling is an optional module (modules/upscale), loaded the way the server does: `up` is its namespace, `ns` the
+# server's. No worker answers what it has here, so nothing is refused for that (upscale_module_check.py has those).
+up = module_part.load_beside(SERVER, "upscale", ns, load, tmp,
+                             worker_call=lambda path, timeout=3: {"state": "unavailable", "error": ""}).names
 # The music catalogue the soft-cover rule reads a song's other names from, and the roots it names folders by.
-ns["_music_lock"] = threading.Lock()
-ns["_music"] = {"catalog": None}
+music = {"catalog": None}
+up["FEATURE"] = {"music.catalog_now": lambda: music["catalog"]}.get
 ns["get_all_roots"] = lambda: [{"id": "downloads", "name": "Downloads", "path": "/lib"},
                                {"id": "jf", "name": "Jellyfin", "path": "/jf"}]
 app = ns["app"]
-check("the staged cover store is the temp one", ns["UPSCALE_COVER_STORE"].startswith(tmp))
+check("the staged cover store is the temp one", up["UPSCALE_COVER_STORE"].startswith(tmp))
 R = "downloads"
 PHOTO = ns["DEFAULT_CONFIG"]["live_upscale"]["photo_model"]
-ns["resolve_media_path"] = lambda root, rel: os.path.join(lib, rel.replace("/", os.sep))
-ns["root_visible_to"] = lambda user, root: True
-ns["media_dimensions_map"] = lambda: {}
-ns["worker_upscale_limit_px"] = lambda refresh=False: 256_000_000
-ns["upscale_cache_dir"] = lambda: cache
+up["resolve_media_path"] = lambda root, rel: os.path.join(lib, rel.replace("/", os.sep))
+up["root_visible_to"] = lambda user, root: True
+up["media_dimensions_map"] = lambda: {}
+up["worker_upscale_limit_px"] = lambda refresh=False: 256_000_000
+up["upscale_cache_dir"] = lambda: cache
 ns["CONFIG"]["live_upscale"] = {"enabled": True, "max_output_megapixels": 64, "max_factor": 4}
 
 
@@ -261,7 +251,7 @@ def fake_urlopen(req, timeout=None):
 real_urlopen = urllib.request.urlopen
 urllib.request.urlopen = fake_urlopen
 ns["urllib"].request.urlopen = fake_urlopen
-threading.Thread(target=ns["_upscale_worker_loop"], daemon=True).start()
+threading.Thread(target=up["_upscale_worker_loop"], daemon=True).start()
 
 
 def ask(rel, check_only=False, need=(600, 600)):
@@ -269,7 +259,7 @@ def ask(rel, check_only=False, need=(600, 600)):
     if check_only:
         body["check_only"] = True
     with app.test_request_context("/api/media/upscale", method="POST", json=body):
-        rv = resolve(lambda: ns["media_upscale"]())
+        rv = resolve(lambda: up["media_upscale"]())
     resp = rv[0] if isinstance(rv, tuple) else rv
     return resp.get_json()
 
@@ -287,18 +277,18 @@ try:
     # ------------------------------------------------------------ covers are read
     for rel, blob in COVERS.items():
         full = os.path.join(lib, rel)
-        size = resolve(lambda: ns["upscale_cover_size"](full, os.stat(full)))
+        size = resolve(lambda: up["upscale_cover_size"](full, os.stat(full)))
         want = Image.open(io.BytesIO(blob)).size
         check(f"the cover size of {rel} is read: {want}", size == want, size)
     full = os.path.join(lib, "music/nocover.m4a")
-    check("a track with no cover has no size", resolve(lambda: ns["upscale_cover_size"](full, os.stat(full))) is None)
+    check("a track with no cover has no size", resolve(lambda: up["upscale_cover_size"](full, os.stat(full))) is None)
     reads = []
-    real_bytes = ns["upscale_cover_bytes"]
-    ns["upscale_cover_bytes"] = lambda f: reads.append(f) or real_bytes(f)
+    real_bytes = up["upscale_cover_bytes"]
+    up["upscale_cover_bytes"] = lambda f: reads.append(f) or real_bytes(f)
     full = os.path.join(lib, "music/anime.m4a")
-    ns["upscale_cover_size"](full, os.stat(full))
+    up["upscale_cover_size"](full, os.stat(full))
     check("the size is remembered: asking again reads nothing out of the file", reads == [], reads)
-    ns["upscale_cover_bytes"] = real_bytes
+    up["upscale_cover_bytes"] = real_bytes
 
     # ------------------------------------------------------------ the check on opening
     data = ask("music/anime.m4a", check_only=True)
@@ -329,12 +319,12 @@ try:
     data = ask("music/anime.m4a", check_only=True)
     check("the next opening finds it cached at once", data.get("status") == "ready", data)
 
-    saved = json.load(open(ns["UPSCALE_COVER_STORE"], encoding="utf-8"))
+    saved = json.load(open(up["UPSCALE_COVER_STORE"], encoding="utf-8"))
     entry = saved.get(R + "\0music/anime.m4a") or {}
     full = os.path.join(lib, "music/anime.m4a")
     check("the analysis is stored with the file's size and mtime", entry.get("size") == os.path.getsize(full)
           and entry.get("mtime_ns") == os.stat(full).st_mtime_ns and entry.get("tags", {}).get("1girl") == 0.95, entry)
-    ns["_cover_analysis"].update(loaded=False, entries={})
+    up["_cover_analysis"].update(loaded=False, entries={})
     data = ask("music/anime.m4a", check_only=True)
     check("after a restart the stored analysis still finds the cached copy", data.get("status") == "ready", data)
 
@@ -391,10 +381,10 @@ try:
     check("... the first ask gets its answer", first.get("model") == "anime", first)
 
     # ------------------------------------------------------------ download name
-    key = [k for k, e in ns["_upscale_entries"]().items() if e.get("path") == "music/plain.m4a"][0]
-    open(os.path.join(cache, ns["_upscale_entries"]()[key]["file"]), "wb").write(b"RIFF0000WEBP")
+    key = [k for k, e in up["_upscale_entries"]().items() if e.get("path") == "music/plain.m4a"][0]
+    open(os.path.join(cache, up["_upscale_entries"]()[key]["file"]), "wb").write(b"RIFF0000WEBP")
     with app.test_request_context(f"/api/media/upscaled?key={key}&download=1"):
-        rv = resolve(lambda: ns["media_upscaled_file"]())
+        rv = resolve(lambda: up["media_upscaled_file"]())
     cd = rv.headers.get("Content-Disposition", "")
     rv.close()
     check("Download upscaled names the cover: plain.cover.upscaled-2x.webp", "plain.cover.upscaled-2x.webp" in cd, cd)
@@ -438,7 +428,7 @@ try:
           (data.get("width"), data.get("height")) == (5120, 2880) and data.get("scale") == 2, data)
     data = ask("music/MHM/soft.m4a", check_only=True, need=UHD)
     check("the next opening finds the soft copy at once", data.get("status") == "ready" and data.get("soft"), data)
-    plan = lambda path, need: resolve(lambda: ns["plan_upscale"](R, path, need[0], need[1]))
+    plan = lambda path, need: resolve(lambda: up["plan_upscale"](R, path, need[0], need[1]))
     spec, status = plan("music/MHM/soft.m4a", (1280, 720))
     check("a small screen the soft size fills: never 'not needed', still 2x from 2560 x 1440",
           spec and spec.get("factor") == 2 and spec.get("src") == [2560, 1440]
@@ -456,7 +446,7 @@ try:
                                                                  "file": [1920, 1080], "size": [1920, 1080]}
           and Image.open(io.BytesIO(image_in(calls["upscale"][-1]))).size == (1920, 1080), data)
     for need in ((1920, 1080), (1280, 720)):
-        spec, status = resolve(lambda: ns["plan_upscale"](R, "music/MHM/small.m4a", need[0], need[1]))
+        spec, status = resolve(lambda: up["plan_upscale"](R, "music/MHM/small.m4a", need[0], need[1]))
         check(f"... never 'not needed' on a screen it fills ({need[0]} x {need[1]}): 2x, 3840 x 2160 "
               "(a 2560 x 1440 MHM cover was, 2026-09-28)",
               spec and spec.get("factor") == 2 and spec.get("src") == [1920, 1080]
@@ -468,13 +458,13 @@ try:
     data = ask("music/Mix/soft.m4a", need=UHD)
     check("without a catalogue, a playlist's link is only its own folder: not needed",
           data.get("status") == "not_needed" and "soft" not in data, data)
-    ns["_music"]["catalog"] = {"songs": [{"root": R, "path": "music/MHM/soft.m4a",
-                                          "names": [[R, "music/Mix/soft.m4a"]]}]}
+    music["catalog"] = {"songs": [{"root": R, "path": "music/MHM/soft.m4a",
+                                   "names": [[R, "music/Mix/soft.m4a"]]}]}
     data = until_ready("music/Mix/soft.m4a", need=UHD)
     check("with the catalogue, the playlist's link is a soft cover too", data.get("status") == "ready"
           and (data.get("soft") or {}).get("folder") == "music/MHM", data)
 
-    fold = lambda path, rules: resolve(lambda: ns["soft_cover_folder"](R, path, dict(lu, soft_cover_folders=rules)))
+    fold = lambda path, rules: resolve(lambda: up["soft_cover_folder"](R, path, dict(lu, soft_cover_folders=rules)))
     check("a bare path counts in every root", fold("music/MHM/x.m4a", ["music/MHM"]) == "music/MHM")
     check("subfolders count", fold("music/MHM/2024/x.m4a", ["Downloads / music/MHM"]) == "music/MHM")
     check("a folder is matched whole: music/MH is not music/MHM", fold("music/MHM/x.m4a", ["music/MH"]) is None)
@@ -495,9 +485,9 @@ try:
     lu.pop("soft_cover_folders"), lu.pop("soft_cover_height")
 
     # ------------------------------------------------------------ soft covers found by measuring
-    real_steep = ns["edge_steepness"]
+    real_steep = up["edge_steepness"]
     measured = []
-    ns["edge_steepness"] = lambda blob: measured.append(1) or real_steep(blob)
+    up["edge_steepness"] = lambda blob: measured.append(1) or real_steep(blob)
     crisp_e = real_steep(COVERS["music/Other/crisp.m4a"])
     blurry_e = real_steep(COVERS["music/Other/blurry.m4a"])
     e8k = real_steep(COVERS["music/Other/blurry8k.m4a"])
@@ -506,9 +496,9 @@ try:
     check("... an 8K cover is measured as a 4K screen shows it: stretched 8x is 4x there, soft too",
           e8k < 0.40 and abs(e8k - blurry_e) < 0.1, (e8k, blurry_e))
     check("... a flat cover has no edges to tell by: None, never soft", real_steep(COVERS["music/MHM/soft.m4a"]) is None)
-    edge_store = lambda: (json.load(open(ns["SOFT_EDGE_STORE"], encoding="utf-8"))
-                     if os.path.exists(ns["SOFT_EDGE_STORE"]) else {})
-    measure_plan = lambda path, need: resolve(lambda: ns["plan_upscale"](R, path, need[0], need[1], analyse=True))
+    edge_store = lambda: (json.load(open(up["SOFT_EDGE_STORE"], encoding="utf-8"))
+                     if os.path.exists(up["SOFT_EDGE_STORE"]) else {})
+    measure_plan = lambda path, need: resolve(lambda: up["plan_upscale"](R, path, need[0], need[1], analyse=True))
 
     data = ask("music/Other/blurry.m4a", check_only=True, need=UHD)
     check("a 4K cover not measured yet: the check on opening answers none at once, measuring nothing",
@@ -534,7 +524,7 @@ try:
     check("the measurement is stored with the file's size and mtime", entry.get("size") == os.path.getsize(full)
           and entry.get("mtime_ns") == os.stat(full).st_mtime_ns and abs(entry.get("edge", 9) - blurry_e) < 1e-3,
           entry)
-    ns["_soft_edges"].update(loaded=False, entries={})
+    up["_soft_edges"].update(loaded=False, entries={})
     data = ask("music/Other/blurry.m4a", check_only=True, need=UHD)
     check("after a restart the next opening finds the soft copy at once, measuring nothing",
           data.get("status") == "ready" and (data.get("soft") or {}).get("auto") and len(measured) == 1,
@@ -607,7 +597,7 @@ try:
     sharp_old = until_ready("music/Other/crisp.m4a", need=(7680, 4320))
     lu["soft_cover_auto"] = True
     ups = len(calls["upscale"])
-    ns["_soft_edges"]["entries"].pop(R + "\0music/Other/crisp.m4a", None)
+    up["_soft_edges"]["entries"].pop(R + "\0music/Other/crisp.m4a", None)
     data = ask("music/Other/crisp.m4a", check_only=True, need=(7680, 4320))
     first = data.get("status")
     data = ask("music/Other/crisp.m4a", need=(7680, 4320))
@@ -671,7 +661,7 @@ try:
     ask("music/Other/crisp.m4a", need=UHD)
     check("... and the next ask measures it again", len(measured) == m + 1, measured)
 
-    ns["edge_steepness"] = lambda blob: (_ for _ in ()).throw(ValueError("broken picture"))
+    up["edge_steepness"] = lambda blob: (_ for _ in ()).throw(ValueError("broken picture"))
     spec, status = measure_plan("music/Other/blurry2.m4a", UHD)
     check("a cover that cannot be measured is not taken as soft, and nothing is stored (asked again next time)",
           spec is None and status.get("status") == "not_needed"
@@ -685,7 +675,7 @@ try:
         gate.wait(10)
         return real_steep(blob)
 
-    ns["edge_steepness"] = slow
+    up["edge_steepness"] = slow
     m = len(measured)
     results = []
     threads = [threading.Thread(target=lambda: results.append(measure_plan("music/Other/blurry2.m4a", UHD)))
@@ -701,12 +691,12 @@ try:
           len(measured) == m + 1 and len(results) == 2
           and all((r[0] and r[0]["soft"].get("auto")) or (r[1] or {}).get("status") == "working" for r in results)
           and any(r[0] for r in results), (len(measured) - m, results))
-    ns["edge_steepness"] = real_steep
+    up["edge_steepness"] = real_steep
 
     # ------------------------------------------------------------ Largest song cover (2026-09-28)
-    cap_of = lambda value: resolve(lambda: ns["cover_size_cap"]({"cover_max_size": value}))
+    cap_of = lambda value: resolve(lambda: up["cover_size_cap"]({"cover_max_size": value}))
     check("the cover cap: 8K by default, a box as the setting names it, none for 'none'",
-          resolve(lambda: ns["cover_size_cap"](ns["upscale_settings"]())) == (7680, 4320)
+          resolve(lambda: up["cover_size_cap"](up["upscale_settings"]())) == (7680, 4320)
           and cap_of("3840x2160") == (3840, 2160) and cap_of("3840 × 2160") == (3840, 2160)
           and cap_of("none") is None and cap_of("") is None and cap_of("big") is None)
     HUGE = (15360, 8640)
@@ -742,26 +732,24 @@ try:
           all(b'name="%s"\r\n\r\n%s\r\n' % (f, v) in body
               for f, v in ((b"width", b"7680"), (b"height", b"4320"), (b"max_scale", b"2.0"), (b"keep_larger", b"1")))
           and data.get("status") == "ready", data)
-    entries = ns["_upscale_entries"]()
+    entries = up["_upscale_entries"]()
     good = data.get("key") or next(k for k, e in entries.items() if e.get("path") == "music/Geo/sharp.m4a")
     big = "b" * 40
     entries[big] = dict(entries[good], out=[10240, 5760], file=big + ".webp", last_viewed=time.time() + 60)
     open(os.path.join(cache, big + ".webp"), "wb").write(b"RIFF0000WEBP")
     check("a cover's copy over the box is never handed out, even by its own key",
-          resolve(lambda: ns["_touch_upscale"](big)) is None and resolve(lambda: ns["_touch_upscale"](good)))
-    hit = resolve(lambda: ns["cached_upscale_of"](R, "music/Geo/sharp.m4a", want=[15360, 8640]))
+          resolve(lambda: up["_touch_upscale"](big)) is None and resolve(lambda: up["_touch_upscale"](good)))
+    hit = resolve(lambda: up["cached_upscale_of"](R, "music/Geo/sharp.m4a", want=[15360, 8640]))
     check("... nor picked as the best cached copy, though it is the largest", hit and hit[0] == good, hit and hit[0])
     lu["cover_max_size"] = "none"
     check("... with 'No limit' it is a copy like any other",
-          resolve(lambda: ns["_touch_upscale"](big)) is not None)
+          resolve(lambda: up["_touch_upscale"](big)) is not None)
     lu.pop("cover_max_size")
     pic_big = "c" * 40
     entries[pic_big] = {"root": R, "path": "pic.jpg", "file": pic_big + ".webp", "out": [20000, 15000],
                         "last_viewed": time.time(), "bytes": 12}
     open(os.path.join(cache, pic_big + ".webp"), "wb").write(b"RIFF0000WEBP")
-    if "upscale_evict_once" not in ns:
-        load("upscale_evict_once")
-    removed = resolve(lambda: ns["upscale_evict_once"]())
+    removed = resolve(lambda: up["upscale_evict_once"]())
     check("the cache sweep drops the cover copy over the box - and only it",
           big not in entries and good in entries and pic_big in entries and removed >= 1
           and not os.path.exists(os.path.join(cache, big + ".webp")), (removed, big in entries))

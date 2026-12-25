@@ -333,22 +333,30 @@ infoRequestUrl = (f) =>
   `/api/public/share/${token}/info?path=${encodeURIComponent(f.path)}`
   + `&root=${encodeURIComponent(f.root || '')}`;
 
-// Live upscaling (js/upscale.js), through the share's own routes: the server
-// answers only for files this share covers, and only while Settings allow it
-// on shared links (public_share_upscale in server.py).
-upscaleRoutes.config = `/api/public/share/${token}/upscale/config`;
-upscaleRoutes.ask = `/api/public/share/${token}/upscale`;
-upscaleRoutes.quietWhenOff = true;
-upscaleRoutes.setModel = null;           // a visitor does not re-decide the library's models
-loadUpscaleConfig();
-interpRoutes.config = `/api/public/share/${token}/interp/config`;
-interpRoutes.seg = `/api/public/share/${token}/interp/seg`;
-interpRoutes.cacheOnly = true;
-// What the preview shows now, for upscale.js.
+// Live upscaling (modules/upscale), where the server has it, through the share's
+// own routes: the server answers only for files this share covers, and only
+// while Settings allow it on shared links (public_share_upscale there).
+if (typeof upscaleRoutes === 'object') {
+  upscaleRoutes.config = `/api/public/share/${token}/upscale/config`;
+  upscaleRoutes.ask = `/api/public/share/${token}/upscale`;
+  upscaleRoutes.quietWhenOff = true;
+  upscaleRoutes.setModel = null;           // a visitor does not re-decide the library's models
+  loadUpscaleConfig();
+}
+function upscaleShown(img, f) {
+  if (typeof startLiveUpscale === 'function') startLiveUpscale(img, f);
+}
+// Smooth motion (modules/interp), where the server has it: only what is cached already.
+if (typeof interpRoutes === 'object') {
+  interpRoutes.config = `/api/public/share/${token}/interp/config`;
+  interpRoutes.seg = `/api/public/share/${token}/interp/seg`;
+  interpRoutes.cacheOnly = true;
+}
+// What the preview shows now, for the module upscale.
 let currentPreviewKey = '';
 
 function openPreview(f, previewList = activePreviewList, { push = true } = {}) {
-  ShareVr.end();
+  if (window.ShareVr) ShareVr.end();
   activePreviewList = previewList;
   currentPreviewIndex = previewList.findIndex(x => x.path === f.path);
 
@@ -368,7 +376,7 @@ function openPreview(f, previewList = activePreviewList, { push = true } = {}) {
   clearPreviewBody();
   currentPreviewEl = null;
   currentPreviewKey = `${f.root || ''} ${f.path}`;
-  resetLiveUpscale();
+  if (typeof resetLiveUpscale === 'function') resetLiveUpscale();
   setPreviewBackground('');
   modal.classList.remove('fullscreen-media');
 
@@ -382,7 +390,7 @@ function openPreview(f, previewList = activePreviewList, { push = true } = {}) {
       if (img.dataset.upscaled) return;
       applyMediaSizing(img, img.naturalWidth, img.naturalHeight);
       img.style.opacity = '1';
-      startLiveUpscale(img, f);
+      upscaleShown(img, f);
     });
     img.src = f.url;
     enableImageZoomPan(img);
@@ -400,7 +408,7 @@ function openPreview(f, previewList = activePreviewList, { push = true } = {}) {
       video.style.opacity = '1';
     });
     playPreviewVideo(video, f);
-    body.appendChild(wrapWithCustomControls(video, { extras: [playerSettingsButton(video)] }));
+    body.appendChild(wrapWithCustomControls(video, { extras: playerSettingsExtras(video) }));
   } else if (f.type === 'audio') {
     // Same video-with-poster trick as the Media Library: a track with a
     // cover plays through <video> so it gets the same dark controls bar
@@ -427,8 +435,8 @@ function openPreview(f, previewList = activePreviewList, { push = true } = {}) {
       applyMediaSizing(cover, probe.naturalWidth, probe.naturalHeight);
       body.appendChild(wrapWithCustomControls(audio, { coverEl: cover }));
       // Upscaled like a picture, once it has its size on screen (see media.js).
-      if (cover.complete && cover.naturalWidth) startLiveUpscale(cover, f);
-      else cover.addEventListener('load', () => startLiveUpscale(cover, f), { once: true });
+      if (cover.complete && cover.naturalWidth) upscaleShown(cover, f);
+      else cover.addEventListener('load', () => upscaleShown(cover, f), { once: true });
     }, { once: true });
     probe.addEventListener('error', () => {
       body.appendChild(wrapWithCustomControls(audio, { audioOnly: true }));
@@ -448,13 +456,13 @@ function openPreview(f, previewList = activePreviewList, { push = true } = {}) {
     body.appendChild(fallback);
   }
 
-  ShareVr.preview(f);
+  if (window.ShareVr) ShareVr.preview(f);
   modal.style.display = 'flex';
   setPageScrollLocked(true);
 }
 
 function closeMediaPreview(fromPopstate = false) {
-  ShareVr.end();
+  if (window.ShareVr) ShareVr.end();
   const modal = document.getElementById('mediaPreviewModal');
   const wasOpen = modal.style.display === 'flex';
   // Closing while the media is in real browser fullscreen (e.g. via the X

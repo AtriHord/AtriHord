@@ -1,10 +1,10 @@
-"""pixiv_follow_sync.py: the backfill of followed artists and the sync of their
-new works, against a fake pixiv, a fake AtriHord task queue, a temp library
-and a temp PixivUtil2 database, on a clock the check moves by hand.
+"""modules/sync, server/follow.py: the backfill of followed artists and the sync of
+their new works, against a fake pixiv, a fake download queue, a temp library
+and a temp PixivUtil2 database, on a clock the check moves by hand. (The thread
+around it, the helper process and the switches: sync_module_check.py.)
 
 Nothing real is read or written: no pixiv request, no download, no file under
-/data2. The module is taken from the stage dir when it is part of the change,
-else from production.
+/data2.
 
   venv/bin/python pixiv_follow_check.py /tmp/<stage>/server.py
 """
@@ -15,14 +15,13 @@ import sqlite3
 import sys
 import tempfile
 
-BASE = os.environ.get("ATRIHORD_DIR") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-STAGE = os.path.dirname(os.path.abspath(sys.argv[1])) if len(sys.argv) > 1 else BASE
 HERE = os.path.dirname(os.path.abspath(__file__))
-for d in (STAGE, BASE, os.path.dirname(os.path.dirname(HERE))):
-    if os.path.exists(os.path.join(d, "pixiv_follow_sync.py")):
-        sys.path.insert(0, d)
-        break
-import pixiv_follow_sync as pfs      # noqa: E402
+sys.path.insert(0, HERE)
+import module_part      # noqa: E402
+
+SERVER = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.dirname(HERE)), "server.py")
+pfs, pixiv_part, queue_part = module_part.files(SERVER, "sync", "follow", "pixiv", "downloads")
+PixivError, QueueError = pixiv_part.PixivError, queue_part.QueueError
 
 ok = True
 
@@ -88,7 +87,7 @@ class FakePixiv:
     def work_ids(self, member):
         self._maybe_fail(("works", member))
         if member not in self.works:
-            raise pfs.PixivError("gone", "user left pixiv")
+            raise PixivError("gone", "user left pixiv")
         return set(self.works[member])
 
     def feed_page(self, page):
@@ -106,12 +105,12 @@ class FakeServer:
 
     def tasks(self):
         if self.down:
-            raise pfs.ServerError("connection refused")
+            raise QueueError("connection refused")
         return [dict(t) for t in self.tasks_.values()]
 
     def submit(self, url):
         if self.down:
-            raise pfs.ServerError("connection refused")
+            raise QueueError("connection refused")
         self.n += 1
         tid = f"t{self.n}"
         self.tasks_[tid] = {"id": tid, "url": url, "category": "pixiv", "status": "Queued"}
@@ -369,7 +368,7 @@ tick(sync)
 
 # ------------------------------------------------------ pixiv trouble
 st["feed_checked_at"] = 0
-pixiv.fail = pfs.PixivError("throttled", "HTTP 429")
+pixiv.fail = PixivError("throttled", "HTTP 429")
 tick(sync)
 wait1 = st["pixiv_backoff_until"] - clock.t
 check("throttled: no pixiv reads for an hour", 3500 <= wait1 <= 3600, wait1)
@@ -377,14 +376,14 @@ calls = len(pixiv.calls)
 tick(sync, 30)
 check("... none at all in that hour", len(pixiv.calls) == calls, pixiv.calls[calls:])
 clock.t = st["pixiv_backoff_until"] + 1
-pixiv.fail = pfs.PixivError("throttled", "HTTP 429")
+pixiv.fail = PixivError("throttled", "HTTP 429")
 tick(sync)
 check("throttled again: two hours", 7100 <= st["pixiv_backoff_until"] - clock.t <= 7200)
 clock.t = st["pixiv_backoff_until"] + 1
 tick(sync)
 check("a good read resets the back-off", st["pixiv_backoff_s"] == 0)
 st["follows_refreshed_at"] = 0
-pixiv.fail = pfs.PixivError("session", "HTTP 401")
+pixiv.fail = PixivError("session", "HTTP 401")
 tick(sync)
 check("signed out: said plainly", "cookie" in (st["blocked"] or ""), st["blocked"])
 check("a failed list read unfollows nobody", not any(f.get("unfollowed_at") for f in st["follows"].values()))

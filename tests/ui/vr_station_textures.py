@@ -1,4 +1,4 @@
-"""Textures of the VR station background (web_files/js/vr/station_sky.webp, station_clouds.webp).
+"""Textures of the VR station background (modules/vr/station_sky.webp, station_clouds.webp).
 sky 1024x512: rows 0..351 the ground band (tileable in u), rows 352..511 the Milky-Way band (tileable in u).
 clouds 512x512: tileable grey cloud density."""
 import sys

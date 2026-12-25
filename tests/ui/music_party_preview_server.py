@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The real music page with "Listen together" on a local server: the real WATCH TOGETHER section of
-server.py, a made-up music library over generated audio files. Needs Flask, ffmpeg and ffprobe.
+"""The real music page with "Listen together" on a local server: the real party module (modules/party),
+the page of the music module (modules/music), a made-up music library over generated audio files. Needs Flask, ffmpeg and ffprobe.
 
     python tests/ui/music_party_preview_server.py [port] [state dir]     # default 8796, a temp dir
 
@@ -16,14 +16,12 @@ import os
 import subprocess
 import sys
 import tempfile
-import threading
-import time
-from functools import wraps
-from urllib.parse import quote
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 sys.path.insert(0, ROOT)
 from flask import Flask, Response, jsonify, redirect, request, send_file, send_from_directory  # noqa: E402
+import module_pages  # noqa: E402
+import party_module  # noqa: E402
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8796
 STATE = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else tempfile.mkdtemp(prefix="music_party_")
@@ -84,23 +82,27 @@ make_files()
 app = Flask("music_party_preview")
 SERVER = os.path.join(ROOT, "server.py")
 SRC = open(SERVER, encoding="utf-8").read()
-ns = {"__name__": "party_section", "app": app, "os": os, "json": json, "time": time, "threading": threading,
-      "wraps": wraps, "Response": Response, "jsonify": jsonify, "request": request, "redirect": redirect,
-      "send_file": send_file, "send_from_directory": send_from_directory, "BASE_DIR": STATE,
-      "DEFAULT_ROOT_ID": "downloads", "PUBLIC_URL": "", "RESTART": Restart(),
+# What the module uses of server.py (its NAMES); the helpers taken out of server.py below run in this dict too.
+exports = {"__name__": "server_helpers", "app": app, "os": os, "jsonify": jsonify, "request": request,
+      "send_file": send_file, "send_from_directory": send_from_directory,
+      "DEFAULT_ROOT_ID": "downloads", "PUBLIC_URL": "",
       "external_base_url": lambda: f"{request.scheme}://{request.host}",
       "get_authenticated_user": get_authenticated_user, "root_visible_to": root_visible_to,
       "resolve_media_path": resolve_media_path,
       "classify_media_path": lambda p: "audio" if p.endswith(".ogg") else "other",
       "probe_media_details": probe_media_details, "_is_hidden_or_partial": lambda n: n.startswith("."),
-      "playable_media_path": lambda p: (p, None), "WEB_FILES_DIR": WEB, "quote": quote,
+      "playable_media_path": lambda p: (p, None),
       "login_redirect_for": lambda url: ("sign in first", 401),
-      "_music_cover_response": lambda root_id, rel, size: ("no picture", 404)}
+      # Video and picture parts of the module; the library here has songs only.
+      "turn_of": lambda root_id, rel: (0, 0, None), "get_file_thumbnail": lambda *a: None,
+      "_tracks_list_response": lambda *a: ("404", 404), "_tracks_sub_response": lambda *a: ("404", 404),
+      "_tracks_audio_response": lambda *a: ("404", 404)}
 wanted = {"send_media_file", "reject_cross_site_writes", "add_security_headers"}
 exec(compile(ast.Module(body=[n for n in ast.parse(SRC).body if isinstance(n, ast.FunctionDef) and n.name in wanted],
-                        type_ignores=[]), SERVER, "exec"), ns)
-start, end = SRC.index("# ===== WATCH TOGETHER:"), SRC.index("# ===== end of watch together")
-exec(compile("\n" * SRC[:start].count("\n") + SRC[start:end], SERVER, "exec"), ns)
+                        type_ignores=[]), SERVER, "exec"), exports)
+# modules/music is put in place for its page and scripts; its server part is not loaded, /api/music/* is answered below.
+host, _ = party_module.load(app, STATE, exports, restart=Restart(), stubbed=("music",))
+host.provided["music.cover_response"] = lambda root_id, rel, size: ("no picture", 404)
 
 
 @app.route("/api/music/library")
@@ -142,12 +144,33 @@ def radio():
     return jsonify({"error": "Not found"}), 404
 
 
-@app.route("/<path:name>")
-def web_files(name):
-    resp = send_from_directory(WEB, name)
+@app.route("/js/modules/<any(party, music):mid>/<path:name>")
+def module_files(mid, name):
+    path = party_module.module_file(mid, name)
+    if not path:
+        return "404 Not Found", 404
+    resp = send_file(path, mimetype=module_pages.content_type(path))
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
 
-ns["party_start"]()
+@app.route("/music")
+@app.route("/music.html")
+def music_page():
+    resp = Response(party_module.page_html(host, host.root_pages()["music.html"]), mimetype="text/html")
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.route("/<path:name>")
+def web_files(name):
+    resp = send_from_directory(WEB, name)
+    if name.endswith(".html"):
+        resp.close()                                    # found; sent with its module slots filled
+        resp = Response(party_module.page_html(host, os.path.join(WEB, name)), mimetype="text/html")
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+host.start()
 app.run(host="127.0.0.1", port=PORT, threaded=True)

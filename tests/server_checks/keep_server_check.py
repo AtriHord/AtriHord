@@ -20,6 +20,8 @@ SERVER = sys.argv[1]
 STAGE = os.path.dirname(os.path.abspath(SERVER))
 sys.path.insert(0, BASE)
 sys.path.insert(0, STAGE)
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 tmp = tempfile.mkdtemp(prefix="keep_check_")
 store = os.path.join(tmp, "ai")
 os.makedirs(store)
@@ -77,9 +79,12 @@ ns["CONFIG_FILE"] = os.path.join(tmp, "config.json")
 ns["get_authenticated_user"] = lambda: {"username": "alice", "role": "admin"}
 # BASE_DIR first: routes that catch their own exceptions hide a NameError.
 for name in ("BASE_DIR", "CONFIG", "DEFAULT_CONFIG", "app", "_read_roots_unlocked", "media_indexing_status",
-             "_indexing_cache", "INDEXING_CACHE_S", "plan_upscale", "_run_upscale", "resolve_media_path",
-             "choose_upscale_model", "upscale_settings", "photo_upscale_model", "UPSCALE_PHOTO_MODELS"):
+             "_indexing_cache", "INDEXING_CACHE_S", "resolve_media_path"):
     load(name)
+# Live upscaling is an optional module (modules/upscale), loaded the way the server does: `up` is its namespace, `ns` the
+# server's. No worker answers what it has here, so nothing is refused for that (upscale_module_check.py has those).
+up = module_part.load_beside(SERVER, "upscale", ns, load, tmp,
+                             worker_call=lambda path, timeout=3: {"state": "unavailable", "error": ""}).names
 app = ns["app"]
 ns["get_media_index"] = lambda: []
 check("server imports the staged media_ai", ns.get("media_ai") is media_ai)
@@ -128,11 +133,11 @@ PIC = "twitter/@yoake_cos_/2091141486901694803_1.jpg"
 conn.execute("INSERT INTO media (id, root, path, kind) VALUES (20, ?, ?, 'image')", (R, PIC))
 conn.execute("INSERT INTO media_tags (media_id, tag, category, p) VALUES (20, 'realistic', 'general', 0.9)")
 conn.commit()
-ns["worker_upscale_limit_px"] = lambda refresh=False: 256_000_000
+up["worker_upscale_limit_px"] = lambda refresh=False: 256_000_000
 ns["CONFIG"]["live_upscale"] = {"max_output_megapixels": 64, "max_factor": 8}
 pic_full = resolve(lambda: ns["resolve_media_path"](R, PIC))
 if pic_full and os.path.isfile(pic_full):
-    spec, _ = resolve(lambda: ns["plan_upscale"](R, PIC, 100000, 100000))
+    spec, _ = resolve(lambda: up["plan_upscale"](R, PIC, 100000, 100000))
     check("the plan carries the bounds: the lower megapixel limit and Largest upscale factor",
           spec and spec.get("max_px") == 64_000_000 and spec.get("max_scale") == 8, spec and {k: spec.get(k) for k in ("max_px", "max_scale")})
 else:
@@ -163,10 +168,10 @@ cache = os.path.join(tmp, "cache")
 os.makedirs(cache)
 img = os.path.join(tmp, "img.jpg")
 open(img, "wb").write(b"\xff\xd8 not a real jpeg")
-ns["upscale_cache_dir"] = lambda: cache
+up["upscale_cache_dir"] = lambda: cache
 urllib.request.urlopen = fake_urlopen
 try:
-    entry = resolve(lambda: ns["_run_upscale"]({"key": "k" * 40, "full": img, "model": "nomoswebphoto-realplksr", "factor": 2,
+    entry = resolve(lambda: up["_run_upscale"]({"key": "k" * 40, "full": img, "model": "nomoswebphoto-realplksr", "factor": 2,
                                                   "src": [10, 7], "target": [20, 14], "root": R, "path": "p/x.jpg",
                                                   "reason": "tag realistic", "limited": None, "scale": 2.0,
                                                   "max_px": 64_000_000, "max_scale": 8}))

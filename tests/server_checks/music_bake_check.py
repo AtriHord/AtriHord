@@ -10,9 +10,11 @@ import sys
 import tempfile
 
 APP = sys.argv[1]
-sys.path.insert(0, APP)
-import music_bake  # noqa: E402
-import music_loudness  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
+
+music = module_part.files_of(os.path.join(APP, "server.py"), "music")
+music_bake, music_loudness = music("music_bake"), music("music_loudness")
 
 fails = []
 

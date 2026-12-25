@@ -1,0 +1,37 @@
+{
+  "id": "review",
+  "name": "Review queue",
+  "version": "1.1.0",
+  "description": "Finds downloaded files that do not fit the account they came from and lists them for you to keep or delete; rules you trust can move their finds to the trash without asking. Your answers show how good the rules are, and stay when the module is removed.",
+  "install_default": true,
+  "worker": [
+    "tags"
+  ],
+  "files": [
+    "module.json",
+    "module.js",
+    "review.js",
+    "review.css",
+    "rules.js",
+    "rules.css",
+    "server/__init__.py",
+    "server/builtin_rules.py",
+    "server/designer.py",
+    "server/files.py",
+    "server/media_review.py",
+    "server/rule_store.py",
+    "server/rules.py"
+  ],
+  "pages": {
+    "media.html": {
+      "head": [
+        "review.css",
+        "rules.css"
+      ],
+      "after": [
+        "review.js",
+        "rules.js"
+      ]
+    }
+  }
+}

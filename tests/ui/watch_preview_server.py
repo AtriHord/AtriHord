@@ -1,6 +1,8 @@
 """A stand-in server for looking at watch.html without the real one.
 
-Serves web_files/ and answers /api/watch/* from watch_library.py, built over a
+Serves web_files/ with the watch and the VR module (modules/watch, modules/vr) installed beside it (their tags
+in watch.html, their files under /js/modules/, /watch.html, /vr.html), and answers
+/api/watch/* from the module's watch_library.py, built over a
 folder layout recreated as empty files (default: the production layout in
 tests/server_checks/watch_prod_layout.txt). /api/media/thumbnail and
 /api/media/file answer from --art: a folder holding <md5(path)[:10]>.jpg
@@ -22,7 +24,9 @@ import urllib.parse
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
-import watch_library as wl  # noqa: E402
+import module_pages  # noqa: E402
+
+wl = module_pages.server_file("watch", "watch_library")
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=8765)
@@ -59,6 +63,7 @@ def build():
 
 
 build()
+module_pages.install("vr", stubbed=("watch",))
 VIDEO_EXT = {".mkv", ".mp4", ".m4v", ".avi", ".webm", ".mov", ".ts", ".wmv"}
 GREY = (b"<svg xmlns='http://www.w3.org/2000/svg' width='640' height='360'><rect width='100%' height='100%'"
         b" fill='#2a2a28'/></svg>")
@@ -100,6 +105,31 @@ class H(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(GREY)
 
+    def _send(self, body, ctype):
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _module_file(self, mid, name):
+        path = module_pages.file(mid, name)
+        if not path:
+            return self.send_error(404)
+        with open(path, "rb") as f:
+            return self._send(f.read(), module_pages.content_type(path))
+
+    def _page(self, name):
+        """A page of web_files with its module slots filled, or a module's root page (/vr.html)."""
+        path = os.path.join(REPO, "web_files", name)
+        if "/" in name or not os.path.isfile(path):
+            path = module_pages.root_page(name)
+        if not path:
+            return self.send_error(404)
+        with open(path, encoding="utf-8") as f:
+            html = module_pages.page_html(name, f.read())
+        return self._send(html.encode(), "text/html; charset=utf-8")
+
     def _video(self):
         """--video with Range requests, so the player can seek."""
         size = os.path.getsize(args.video)
@@ -132,7 +162,7 @@ class H(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
         q = dict(urllib.parse.parse_qsl(u.query))
-        if u.path in ("/", ""):
+        if u.path in ("/", "", "/watch"):
             self.path = "/watch.html"
         elif u.path == "/api/watch/library":
             view = wl.for_viewer(state["catalog"], {ROOTS[0]["id"]}, progress.of("admin"))
@@ -162,6 +192,11 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._json({"username": "admin", "role": "admin"})
         elif u.path.startswith("/api/"):
             return self._json({"error": "Not in the preview"}, 404)
+        path = urllib.parse.urlparse(self.path).path
+        if path.startswith("/js/modules/") and path.count("/") > 3:
+            return self._module_file(*path[len("/js/modules/"):].split("/", 1))
+        if path.endswith(".html"):
+            return self._page(path[1:])
         return super().do_GET()
 
     def do_POST(self):

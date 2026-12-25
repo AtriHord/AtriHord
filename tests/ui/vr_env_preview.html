@@ -1,19 +1,19 @@
 <!doctype html>
-<!-- Desktop look at the VR backgrounds (web_files/js/vr/environments.js) without a headset or the media API.
+<!-- Desktop look at the VR backgrounds (modules/vr/environments.js) without a headset or the media API.
      Serve the repo root (py -m http.server) and open /tests/ui/vr_env_preview.html?env=cinema.
      Drag to look around, wheel = field of view, 1-4 = background, S = toggle the stand-in media screen.
      window.view(yawDeg, pitchDeg, fovDeg) and window.info() for scripted checks.
      ?env=station&place=observation&variant=day picks a place and variant; setEnv(id, place, variant) likewise.
-     P or window.savePreviews() re-renders the Scenes picker's preview pictures (web_files/js/vr/scene_*.webp); that
+     P or window.savePreviews() re-renders the Scenes picker's preview pictures (modules/vr/scene_*.webp); that
      needs tests/ui/vr_preview_server.py as the server (launch entry vr-env-preview), which accepts the upload. -->
 <html><head><meta charset="utf-8"><title>VR backgrounds</title>
 <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#bar{position:fixed;left:8px;top:8px;color:#cfd3dc;font:13px system-ui;background:rgba(0,0,0,.55);padding:4px 8px;border-radius:6px}</style>
 </head><body><div id="bar"></div>
 <script type="module">
-import * as THREE from "../../web_files/js/vendor/three.module.min.js";
-import { createEnvironment } from "../../web_files/js/vr/environments.js";
-import { SCENES, allPreviews, normalizeScene, normalizeStage, stageAim } from "../../web_files/js/vr/settings.js";
-import { screenSize, stageScale } from "../../web_files/js/vr-logic.js";
+import * as THREE from "../../modules/vr/vendor/three.module.min.js";
+import { createEnvironment } from "../../modules/vr/environments.js";
+import { SCENES, allPreviews, normalizeScene, normalizeStage, stageAim } from "../../modules/vr/settings.js";
+import { screenSize, stageScale } from "../../modules/vr/vr-logic.js";
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(1);

@@ -18,6 +18,8 @@ sys.path.insert(0, BASE)
 # The staged server's own modules come first: a new one (song_covers.py) is
 # not on the live server yet, and a changed one must be read from the stage.
 sys.path.insert(0, os.path.dirname(SERVER))
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 
 tmp = tempfile.mkdtemp(prefix="settings_check_")
 for name in ("config.json", "indexer_config.json", "pipeline_usage.json", "download_volume.json"):
@@ -65,16 +67,25 @@ def load(name):
 ns["CONFIG_FILE"] = os.path.join(tmp, "config.json")
 ns["USERS_FILE"] = os.path.join(tmp, "users.json")
 ns["INDEXER_CONFIG_FILE"] = os.path.join(tmp, "indexer_config.json")
-ns["USAGE_FILE"] = os.path.join(tmp, "pipeline_usage.json")
 ns["DOWNLOAD_VOLUME_FILE"] = os.path.join(tmp, "download_volume.json")
 ns["get_authenticated_user"] = lambda: {"username": "alice", "role": "admin"}
 ns["_gpu_changed"] = lambda: None                  # a new token asks the worker again; there is none here
 ns["GPU"] = type("NoWorker", (), {"sync": staticmethod(lambda: None)})()
-for name in ("_read_roots_unlocked", "_read_users_unlocked", "_read_usage_unlocked", "app", "get_settings", "put_settings", "settings_users",
+for name in ("_read_roots_unlocked", "_read_users_unlocked", "app", "get_settings", "put_settings", "settings_users",
              "migrate_user_tokens", "user_api_tokens", "public_token_info", "API_TOKEN_SCOPES",
-             "API_TOKEN_LABEL_MAX", "settings_user_tokens", "settings_user_token_revoke", "settings_stats", "auto_trash_reasons", "settings_dimensions_run"):
+             "API_TOKEN_LABEL_MAX", "settings_user_tokens", "settings_user_token_revoke", "settings_stats", "settings_dimensions_run"):
     load(name)
 app = ns["app"]
+
+
+def server_name(name):
+    """What server.py exports to a module; nothing here calls more than the settings of one."""
+    if name not in ns:
+        try:
+            load(name)
+        except Exception:
+            ns[name] = None
+    return ns[name]
 
 
 def call(fn, path, method="GET", body=None, args=()):
@@ -95,12 +106,76 @@ def check(label, cond, detail=""):
     print(("PASS " if cond else "FAIL ") + label + (f"  ({detail})" if detail else ""))
 
 
+#        without its module a feature has no section, no field and no way to save one
+status, data = call("get_settings", "/api/settings")
+ns["CONFIG"].setdefault("interpolation", {})["default_mbps"] = 40       # what somebody saved while the module was there
+check("without the Smooth motion module: no section, no value", status == 200 and "interpolation" not in [s["id"] for s in data["schema"]]
+      and not [k for k in data["values"] if k.startswith("interpolation.")])
+status, out = call("put_settings", "/api/settings", "PUT", {"values": {"interpolation.enabled": False}})
+check("... and its settings are refused", status == 400 and "interpolation.enabled" in out["errors"], out)
+status, out = call("put_settings", "/api/settings", "PUT", {"values": {"trash_purge_days": 11}})
+check("... saving others keeps what was set for it", status == 200
+      and json.load(open(os.path.join(tmp, "config.json"), encoding="utf-8"))["interpolation"]["default_mbps"] == 40, out)
+check("without the 2D to 3D module: no section, no value", status == 200 and "stereo3d" not in [s["id"] for s in data["schema"]]
+      and not [k for k in data["values"] if k.startswith("stereo3d.")])
+status, out = call("put_settings", "/api/settings", "PUT", {"values": {"stereo3d.enabled": False}})
+check("... and its settings are refused", status == 400 and "stereo3d.enabled" in out["errors"], out)
+ns["CONFIG"].setdefault("live_upscale", {})["cache_days"] = 9
+status, data = call("get_settings", "/api/settings")
+check("without the Live upscaling module: no section, no value", status == 200 and "live_upscale" not in [s["id"] for s in data["schema"]]
+      and not [k for k in data["values"] if k.startswith("live_upscale.")])
+status, out = call("put_settings", "/api/settings", "PUT", {"values": {"live_upscale.enabled": False}})
+check("... and its settings are refused", status == 400 and "live_upscale.enabled" in out["errors"], out)
+status, out = call("put_settings", "/api/settings", "PUT", {"values": {"trash_purge_days": 12}})
+check("... saving others keeps what was set for it", status == 200
+      and json.load(open(os.path.join(tmp, "config.json"), encoding="utf-8"))["live_upscale"]["cache_days"] == 9, out)
+ns["CONFIG"]["auto_trash_reasons"] = ["photo on pixiv"]
+status, data = call("get_settings", "/api/settings")
+check("without the review module: no field, no value", status == 200 and "auto_trash_reasons" not in data["values"]
+      and "auto_trash_reasons" not in [f["key"] for s in data["schema"] for f in s["fields"]])
+status, out = call("put_settings", "/api/settings", "PUT", {"values": {"auto_trash_reasons": ["no subject"]}})
+check("... and it is refused", status == 400 and "auto_trash_reasons" in out["errors"], out)
+status, out = call("put_settings", "/api/settings", "PUT", {"values": {"trash_purge_days": 13}})
+check("... saving others keeps what was set for it", status == 200
+      and json.load(open(os.path.join(tmp, "config.json"), encoding="utf-8"))["auto_trash_reasons"] == ["photo on pixiv"], out)
+ns["CONFIG"]["youtube_playlist_sleep"]["threshold_count"] = 17
+status, data = call("get_settings", "/api/settings")
+section = next(s for s in data["schema"] if s["id"] == "downloads")
+check("without the downloads module: its section has only what the library does with new files",
+      [f["key"] for f in section["fields"]] == ["twitter_stitch.enabled", "image_dedup.enabled"]
+      and not [k for k in data["values"] if k.startswith(("youtube_playlist_sleep", "pipeline_wait", "max_displayed"))], section)
+status, out = call("put_settings", "/api/settings", "PUT", {"values": {"youtube_playlist_sleep.min_seconds": 3}})
+check("... and its settings are refused", status == 400 and "youtube_playlist_sleep.min_seconds" in out["errors"], out)
+status, out = call("put_settings", "/api/settings", "PUT", {"values": {"trash_purge_days": 13}})
+check("... saving others keeps what was set for it", status == 200
+      and json.load(open(os.path.join(tmp, "config.json"), encoding="utf-8"))["youtube_playlist_sleep"]["threshold_count"] == 17, out)
+status, data = call("settings_stats", "/api/settings/stats")
+check("... and the stats have no queue, but the rest", status == 200 and sorted(data) == [
+    "dimensions", "server_time", "volume_1h_bytes", "volume_24h_bytes"], data)
+parts = {}
+for module in ("downloads", "interp", "music", "upscale", "stereo3d", "review"):
+    parts[module] = module_part.load(
+        SERVER, module, server_name, base_dir=tmp, app=app, config=ns["CONFIG"], schema=ns["SETTINGS_SCHEMA"],
+        defaults=ns["DEFAULT_CONFIG"], readers=ns["SETTINGS_READERS"], checks=ns["SETTINGS_CHECKS"])
 status, data = call("get_settings", "/api/settings")
 ids = [s["id"] for s in data["schema"]]
 #        vr_share is in the repo's server.py only until it is deployed; stereo3d (2D to 3D) is last
 check("GET schema sections", status == 200 and [i for i in ids if i != "vr_share"] ==
-      ["general", "shares", "downloads", "image_processing", "vision_worker", "interpolation", "character_blacklist",
+      ["general", "shares", "downloads", "music", "image_processing", "vision_worker", "interpolation", "character_blacklist",
        "video_trim", "song_covers", "live_upscale", "stereo3d"], ids)
+check("Live upscaling's saved cache time is used again, its other defaults are filled in", data["values"]["live_upscale.cache_days"] == 9
+      and data["values"]["live_upscale.view_seconds"], {k: v for k, v in data["values"].items() if k.startswith("live_up")})
+check("Smooth motion's saved cap is used again, its other defaults are filled in", data["values"]["interpolation.default_mbps"] == 40
+      and data["values"]["interpolation.max_output_fps"] == 240, {k: v for k, v in data["values"].items() if k.startswith("interp")})
+for values, good in (({"interpolation.default_mbps": 7}, False), ({"interpolation.bitrates_mbps": [5, 10]}, False),
+                     ({"interpolation.bitrates_mbps": [7, 40], "interpolation.default_mbps": 7}, True),
+                     ({"interpolation.bitrates_mbps": [5, 10, 20, 40, 80, 0], "interpolation.default_mbps": 20}, True)):
+    status, out = call("put_settings", "/api/settings", "PUT", {"values": values})
+    check("the cap to start with must be one on offer: %s" % json.dumps(values), status == (200 if good else 400) and (
+        good or out["errors"] == {"interpolation.default_mbps": "must be one of the caps above"}), out)
+fields = [f["key"] for s in data["schema"] if s["id"] == "image_processing" for f in s["fields"]]
+check("the rules that trash without review stand where they were, with what was saved", data["values"]["auto_trash_reasons"] == ["photo on pixiv"]
+      and fields[fields.index("auto_trash_reasons") - 1:][:3] == ["indexer.prep_workers", "auto_trash_reasons", "dimensions_backfill.enabled"], fields)
 #        a setting nobody can reach is a setting that was lost: everything in config.json has a field, but for
 #        the GPU setting (its own section and routes) and what only a restart can change (Server start)
 def leaves(node, prefix=""):
@@ -147,7 +222,7 @@ check("per-site map merged, other sites kept", sites_after.get("twitter") == 9
       and all(sites_after.get(k) == v for k, v in before_sites.items() if k != "twitter"), sites_after)
 check("indexer_config.json written, worker untouched", indexer.get("pass_budget_s") == 900 and indexer.get("worker"),
       {k: indexer.get(k) for k in ("pass_budget_s", "worker", "pipeline")})
-check("auto_trash_reasons() follows config", tuple(resolve(lambda: ns["auto_trash_reasons"]())) == ("no subject",))
+check("auto_trash_reasons() follows config", parts["review"].names["auto_trash_reasons"]() == ("no subject",))
 
 snapshot = open(os.path.join(tmp, "config.json")).read()
 bad = {"live_upscale.view_seconds": 0, "indexer.pipeline": ["tags", "tags"], "youtube_playlist_sleep.min_seconds": 500,
@@ -179,9 +254,11 @@ check("DELETE token revokes it", status == 200 and not users[1]["api_tokens"])
 status, _ = call("settings_user_tokens", "/api/settings/users/nobody/tokens", "POST", {"label": "x"}, args=("nobody",))
 check("unknown user is 404", status == 404)
 
+ns["MODULES"] = parts["downloads"].host
 status, data = call("settings_stats", "/api/settings/stats")
 check("GET stats", status == 200 and "pipelines" in data and "volume_24h_bytes" in data and "dimensions" in data
-      and "signed_in" in (data.get("youtube_cookies") or {}),
+      and "signed_in" in (data.get("youtube_cookies") or {}) and data["task_statuses"] == {}
+      and data["pipelines"]["youtube"] == {"queued": 0, "rate_mbps": 0.0, "session_total_mb": 0.0, "weekly_usage": 0},
       data if status != 200 else sorted(data))
 
 shutil.rmtree(tmp, ignore_errors=True)

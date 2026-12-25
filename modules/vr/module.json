@@ -1,0 +1,107 @@
+{
+  "id": "vr",
+  "name": "VR viewer",
+  "version": "1.1.0",
+  "description": "Look at the library, single pictures and videos, the watch site and shared previews in a WebXR headset.",
+  "install_default": true,
+  "files": [
+    "module.json",
+    "module.js",
+    "app.js",
+    "autoconvert.js",
+    "discovery.js",
+    "env_common.js",
+    "env_station.js",
+    "env_station_places.js",
+    "environments.js",
+    "host.js",
+    "layout.js",
+    "loader.js",
+    "logic.js",
+    "nav.js",
+    "page.js",
+    "party-vr.js",
+    "scene_cinema_centre_default.webp",
+    "scene_stars_field_default.webp",
+    "scene_station_bay_default.webp",
+    "scene_station_cinema_default.webp",
+    "scene_station_hub_default.webp",
+    "scene_station_observation_day.webp",
+    "scroll.js",
+    "search.js",
+    "settings.js",
+    "share-vr.js",
+    "sources.js",
+    "station_clouds.webp",
+    "station_sky.webp",
+    "stereo-screen.js",
+    "ui.js",
+    "vendor/three.LICENSE.txt",
+    "vendor/three.module.min.js",
+    "vr-launch.js",
+    "vr-logic.js",
+    "vr-viewer.js",
+    "vr.html",
+    "wall.js",
+    "watch-app.js",
+    "watch-entry.js",
+    "watch-logic.js"
+  ],
+  "pages": {
+    "media.html": {
+      "before": [
+        "vr-launch.js"
+      ]
+    },
+    "watch.html": {
+      "after": [
+        "watch-entry.js"
+      ]
+    },
+    "public_share.html": {
+      "before": [
+        "vr-launch.js",
+        "share-vr.js"
+      ]
+    }
+  },
+  "esm": [
+    "watch-entry.js"
+  ],
+  "root_pages": [
+    "vr.html"
+  ],
+  "public": [
+    "vr-launch.js",
+    "share-vr.js",
+    "vendor/three.module.min.js",
+    "vr-logic.js",
+    "app.js",
+    "autoconvert.js",
+    "discovery.js",
+    "env_common.js",
+    "env_station.js",
+    "env_station_places.js",
+    "environments.js",
+    "host.js",
+    "layout.js",
+    "loader.js",
+    "logic.js",
+    "nav.js",
+    "scroll.js",
+    "search.js",
+    "settings.js",
+    "sources.js",
+    "stereo-screen.js",
+    "ui.js",
+    "wall.js",
+    "scene_station_hub_default.webp",
+    "scene_station_bay_default.webp",
+    "station_clouds.webp",
+    "station_sky.webp",
+    "scene_cinema_centre_default.webp",
+    "scene_stars_field_default.webp",
+    "scene_station_cinema_default.webp",
+    "scene_station_observation_day.webp"
+  ]
+}

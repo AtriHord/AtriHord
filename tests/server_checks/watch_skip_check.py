@@ -1,20 +1,23 @@
 """watch_skip.py without ffmpeg: synthetic fingerprints for the season vote, snapping, named
-chapters and the store's corrections. Run: python tests/server_checks/watch_skip_check.py"""
+chapters and the store's corrections. Run: python tests/server_checks/watch_skip_check.py [staged server.py]"""
 import os
 import sys
 import tempfile
 
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-import watch_skip as ws  # noqa: E402
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import module_part  # noqa: E402
+
+ws = module_part.submodule(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "..", "server.py"), "watch", "watch_skip")
 
 rng = np.random.default_rng(7)
 fails = []
 
 
 def check(name, cond):
-    print(("ok   " if cond else "FAIL ") + name)
+    print(("PASS " if cond else "FAIL ") + name)
     if not cond:
         fails.append(name)
 
@@ -93,5 +96,5 @@ cat = {"items": {"e1": {"kind": "episode", "root": "r", "path": "S/Season 1/a.mk
 ss = ws.seasons_of(cat, {"r": "/lib"})
 check("seasons grouped, extras left out", sorted(len(s) for s in ss) == [1, 2])
 
-print("FAILED: " + ", ".join(fails) if fails else "all passed")
+print("FAILED: " + ", ".join(fails) if fails else "ALL PASS")
 sys.exit(1 if fails else 0)

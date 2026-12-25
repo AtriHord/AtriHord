@@ -4,7 +4,7 @@
 //
 //   node tests/ui/music_party_ui_check.mjs [--python PATH-with-Flask] [--chrome PATH] [--port N]
 //
-// Starts tests/ui/music_party_preview_server.py itself (real WATCH TOGETHER section of server.py, real
+// Starts tests/ui/music_party_preview_server.py itself (the real party module, modules/party, real
 // web_files/, generated audio), so it needs Flask and ffmpeg, and Node 22+ for the WebSocket. Touches no
 // live server.
 import { spawn } from "node:child_process";

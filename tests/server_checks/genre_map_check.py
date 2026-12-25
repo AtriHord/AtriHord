@@ -1,11 +1,11 @@
-"""genre_map.py (next to this file, or the directory given) over a TEMP AI
+"""genre_map.py over a TEMP AI
 store: synthetic "genres" as clusters in 1280-d, stored the way the genre
 pass stores them. Checks the layout keeps clusters apart, a rebuild keeps the
 map's shape, trashed tracks stay off it, and the landmark path past
 EXACT_MAX places the rest sensibly.
   python genre_map_check.py <staged server.py, or its directory>
-genre_map.py and media_ai.py are taken from beside it (run_all.sh copies the
-production ones there when they are not part of the change).
+genre_map.py is the music module's (modules/music), media_ai.py is taken from beside
+server.py (run_all.sh copies the production one there when it is not part of the change).
 """
 import atexit
 import os
@@ -24,9 +24,10 @@ os.environ["MEDIA_AI_DIR"] = os.path.join(tmp, "ai")
 os.makedirs(os.environ["MEDIA_AI_DIR"])
 import numpy as np   # noqa: E402
 import media_ai      # noqa: E402
-import genre_map     # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 
-assert os.path.dirname(os.path.abspath(genre_map.__file__)) == HERE
+genre_map = module_part.files_of(os.path.join(HERE, "server.py"), "music")("genre_map")
 ok = True
 
 

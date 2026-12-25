@@ -1,5 +1,5 @@
 /* Audio and subtitle tracks for the players - the part the 2D player (js/tracks.js) and the VR player
- * (js/vr/stereo-screen.js) share. A classic script that sets globalThis.MediaTracks, so the 2D pages load it
+ * (the VR module's stereo-screen.js) share. A classic script that sets globalThis.MediaTracks, so the 2D pages load it
  * with <script> and the VR modules with import "../tracks-core.js". Server side: media_tracks.py and the
  * /api/media/tracks* routes in server.py.
  *

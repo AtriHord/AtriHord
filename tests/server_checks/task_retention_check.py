@@ -5,12 +5,16 @@ and runs them on a fake task list; nothing else of the server is executed.
     python tests/server_checks/task_retention_check.py <staged server.py>
 """
 import ast
+import os
 import sys
 import threading
 import time
 
 SERVER = sys.argv[1]
-tree = ast.parse(open(SERVER, encoding="utf-8").read())
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
+
+tree = module_part.with_module(SERVER, "downloads")
 FAILS = []
 
 
@@ -34,7 +38,7 @@ class FakeApp:
 
 
 saved = []
-ns = {"time": time, "active_tasks": {}, "task_lock": threading.RLock(), "app": FakeApp(),
+ns = {"time": time, "active_tasks": {}, "task_lock": threading.RLock(), "app": FakeApp(), "routes": FakeApp(),
       "require_admin": lambda f: f, "jsonify": lambda d: d, "save_state": lambda: saved.append(1)}
 for name in ("MAX_COMPLETED_AGE_SECONDS", "MAX_COMPLETED_TASKS", "FAILED_TASK_KEEP_SECONDS", "FAILED_TASK_MAX"):
     exec(compile(ast.Module(body=[consts[name]], type_ignores=[]), SERVER, "exec"), ns)

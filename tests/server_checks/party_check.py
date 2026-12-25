@@ -1,14 +1,17 @@
-"""Harness: watch together (party.py and the WATCH TOGETHER section of server.py).
+"""Harness: watch together (the optional module modules/party: its rooms.py and its server part).
 
     python tests/server_checks/party_check.py <staged server.py>
 
-party.py is imported from next to the staged server.py and run on a fake clock. The server section is
-cut out of the staged server.py and run on a Flask app of its own, with the library helpers faked on a
-temp folder; the real send_media_file, security headers, CSRF guard and restart write counter are loaded
-out of the staged file's AST. Nothing of the live server is touched.
+The module's source is taken from modules/party next to the staged server.py, else in $LIVE_DIR, else in the
+repo this file is in. Its server/rooms.py is imported by path and run on a fake clock. The server part is
+installed by module_manager into temp folders and loaded by module_host (both from next to the staged file) on
+a Flask app of its own, with what server.py exports to it faked on a temp folder; the real send_media_file,
+security headers, CSRF guard and restart write counter are loaded out of the staged file's AST. Nothing of the
+live server is touched.
 """
 import ast
 import atexit
+import importlib.util
 import json
 import os
 import re
@@ -20,9 +23,32 @@ import traceback
 from functools import wraps
 from urllib.parse import quote
 
+sys.dont_write_bytecode = True      # no __pycache__ beside the module's source or the staged files
+
 SERVER = sys.argv[1]
 sys.path.insert(0, os.path.dirname(os.path.abspath(SERVER)))
-import party  # noqa: E402
+import module_host  # noqa: E402
+import module_manager as mm  # noqa: E402
+
+PLACES = [os.path.dirname(os.path.abspath(SERVER))]
+if os.environ.get("LIVE_DIR"):
+    PLACES.append(os.environ["LIVE_DIR"])
+PLACES.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+MODULES_SRC = next((os.path.join(d, "modules") for d in PLACES
+                    if os.path.isdir(os.path.join(d, "modules", "party"))), None)
+if MODULES_SRC is None:
+    sys.exit("FAIL no modules/party in " + ", ".join(PLACES))
+PARTY_SRC = os.path.join(MODULES_SRC, "party")
+_spec = importlib.util.spec_from_file_location("party_rooms", os.path.join(PARTY_SRC, "server", "rooms.py"))
+party = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = party
+_spec.loader.exec_module(party)
+
+# What server.py exports to the module (its NAMES); the fakes are made in server_namespace().
+EXPORTS = ("app", "DEFAULT_ROOT_ID", "PUBLIC_URL", "external_base_url", "get_authenticated_user", "root_visible_to",
+           "resolve_media_path", "classify_media_path", "probe_media_details", "_is_hidden_or_partial", "turn_of",
+           "send_media_file", "get_file_thumbnail", "_tracks_list_response",
+           "_tracks_sub_response", "_tracks_audio_response", "login_redirect_for")
 
 SRC = open(SERVER, encoding="utf-8").read()
 FAILS = []
@@ -407,10 +433,10 @@ def expiry_checks():
     check("closing ends the waits", got[-1] == "closing", got)
 
 
-# ------------------------------------------------------------------------------------- the server section
+# ---------------------------------------------------------------------------------- the module's server part
 
 def server_namespace(tmp):
-    """The WATCH TOGETHER section on a Flask app of its own."""
+    """A Flask app of its own with server.py's real helpers on it, and fakes for the rest of what it exports."""
     from flask import Flask, Response, jsonify, redirect, request, send_file, send_from_directory
 
     media = os.path.join(tmp, "media")
@@ -455,12 +481,7 @@ def server_namespace(tmp):
         def on_exit(self, name, fn):
             exit_hooks.append((name, fn))
 
-    # what the invite page and the entry's picture and tracks call into, as fakes that say what they got
-    web = os.path.join(tmp, "web")
-    os.makedirs(web)
-    for name in ("party.html", "party_gone.html"):
-        with open(os.path.join(web, name), "w", encoding="utf-8") as fh:
-            fh.write("<!-- %s -->" % name)
+    # what the entry's picture and tracks call into, as fakes that say what they got
     asked = []
 
     def music_cover_response(root_id, rel_path, want):
@@ -480,16 +501,16 @@ def server_namespace(tmp):
         return answer
 
     app = Flask("party_check")
-    ns = {"__name__": "party_section", "app": app, "os": os, "json": json, "time": time, "threading": threading,
+    ns = {"__name__": "party_helpers", "app": app, "os": os, "json": json, "time": time, "threading": threading,
           "wraps": wraps, "Response": Response, "jsonify": jsonify, "request": request, "redirect": redirect,
-          "send_file": send_file, "send_from_directory": send_from_directory, "BASE_DIR": tmp,
+          "send_file": send_file, "send_from_directory": send_from_directory,
           "DEFAULT_ROOT_ID": "downloads", "PUBLIC_URL": "https://media.example.org", "RESTART": Restart(),
           "external_base_url": lambda: "http://localhost", "get_authenticated_user": get_authenticated_user,
           "root_visible_to": root_visible_to, "resolve_media_path": resolve_media_path,
           "classify_media_path": classify_media_path, "probe_media_details": probe_media_details,
           "_is_hidden_or_partial": lambda n: n.startswith(".") or n.endswith(".part"),
-          "turn_of": lambda root, rel: (90 if rel == "clip.mp4" else 0, 0, None), "WEB_FILES_DIR": web,
-          "quote": quote, "asked": asked, "_music_cover_response": music_cover_response,
+          "turn_of": lambda root, rel: (90 if rel == "clip.mp4" else 0, 0, None),
+          "quote": quote, "asked": asked, "music_cover_response": music_cover_response,
           "get_file_thumbnail": get_file_thumbnail, "_tracks_list_response": tracks_response("list"),
           "_tracks_sub_response": tracks_response("sub"), "_tracks_audio_response": tracks_response("audio"),
           "login_redirect_for": lambda url: redirect("https://auth.example.org/?rd=" + quote(url, safe="")),
@@ -500,10 +521,28 @@ def server_namespace(tmp):
     nodes = [n for n in ast.parse(SRC).body if isinstance(n, ast.FunctionDef) and n.name in wanted]
     check("server helpers found", {n.name for n in nodes} == wanted, [n.name for n in nodes])
     exec(compile(ast.Module(body=nodes, type_ignores=[]), SERVER, "exec"), ns)
-    start = SRC.index("# ===== WATCH TOGETHER:")
-    end = SRC.index("# ===== end of watch together")
-    exec(compile("\n" * SRC[:start].count("\n") + SRC[start:end], SERVER, "exec"), ns)
     return ns, probed, exit_hooks
+
+
+def load_party(ns, base_dir):
+    """What server.py does at its end, with every module folder under base_dir: put the module in place and load
+    its server part onto ns["app"]. The first call for a base_dir installs it (it waits, having server code); a
+    later one is the next process, which finds it in place. Returns the host and the module object."""
+    mm.INSTALL_DIR = os.path.join(base_dir, "web", "js", "modules")
+    mm.PREVIOUS_DIR = os.path.join(mm.INSTALL_DIR, ".previous")
+    mm.REMOVED_DIR = os.path.join(mm.INSTALL_DIR, ".removed")
+    mm.SERVER_INSTALL_DIR = os.path.join(base_dir, "server_modules")
+    if not mm.server_installed().get("party"):
+        mm.install_local("party", source_dir=MODULES_SRC)
+    for name in [n for n in sys.modules if n.split(".")[0] == "atri_module_party"]:
+        del sys.modules[name]                   # a new process imports it afresh
+    log = []
+    host = module_host.Host(ns["app"], base_dir, exports={n: ns[n] for n in EXPORTS}, restart=ns["RESTART"],
+                            log=log.append, cache_s=0)
+    host.provided["music.cover_response"] = ns["music_cover_response"]        # the music page's
+    host.load_all()
+    check("the module is installed and running", host.running("party"), log)
+    return host, sys.modules["atri_module_party"]
 
 
 def events(resp):
@@ -523,7 +562,8 @@ def events(resp):
 def server_checks(tmp):
     ns, probed, exit_hooks = server_namespace(tmp)
     app = ns["app"]
-    ns["PARTY_KEEPALIVE_S"] = 0.2
+    host, module = load_party(ns, tmp)
+    module.PARTY_KEEPALIVE_S = 0.2
     ann = {"Remote-User": "ann"}
     gus = {"Remote-User": "gus"}
     c = app.test_client()
@@ -572,7 +612,8 @@ def server_checks(tmp):
     csp = r.headers.get("Content-Security-Policy", "")
     check("file has the library files' security headers",
           csp.startswith("sandbox;") and r.headers["X-Content-Type-Options"] == "nosniff"
-          and r.headers["Cache-Control"] == "private, no-cache" and SRC.count(csp) >= 2, dict(r.headers))
+          and r.headers["Cache-Control"] == "private, no-cache" and csp == module.PARTY_FILE_CSP
+          and '"%s"' % module.PARTY_FILE_CSP in SRC, dict(r.headers))
     r.close()
     qid = g["room"]["queue"][0]["entry_id"]
     r = c.get(base + "/file?entry=" + qid, headers={"Range": "bytes=0-3"})
@@ -650,8 +691,12 @@ def server_checks(tmp):
     # ---- leave, shutdown, restore
     check("leave", c.post(base + "/leave", headers=gus, json={"key": gkey}).status_code == 200
           and c.post(base + "/heartbeat", headers=gus, json={"key": gkey}).status_code == 403)
-    ns["party_start"]()
-    atexit.unregister(ns["_party_save"])        # the temp folder is gone by then
+    upkeep = lambda: [t for t in threading.enumerate() if t.name == "party"]
+    check("nothing runs before the server starts", not upkeep(), upkeep())
+    host.start()
+    atexit.unregister(module._party_save)       # the temp folder is gone by then
+    started = upkeep()
+    check("the server's start runs party_start", len(started) == 1, started)
     check("registered with the safe restart", [n for n, _ in exit_hooks] == ["watch together rooms"], exit_hooks)
     resp = c.get(base + "/events?m=" + hkey, headers=ann)
     ev = events(resp)
@@ -665,12 +710,14 @@ def server_checks(tmp):
     check("shutdown ends the streams without a bye",
           ended and not any(n == "bye" for n, _ in ended[0]), ended)
     resp.close()
-    with open(ns["PARTY_FILE"], encoding="utf-8") as fh:
+    with open(module.PARTY_FILE, encoding="utf-8") as fh:
         saved = json.load(fh)
     check("rooms written on shutdown", token in saved["rooms"], saved)
+    for t in started:
+        t.join(3)                               # it ends with the shutdown; gone before the temp folder is
     ns2, _, _ = server_namespace(os.path.join(tmp, "second"))
-    ns2["PARTY_FILE"] = ns["PARTY_FILE"]
-    ns2["_party_load"]()
+    _, module2 = load_party(ns2, tmp)           # the same base_dir: it reads the same party_rooms.json
+    module2._party_load()
     r = ns2["app"].test_client().get("/api/party/" + token)
     check("the next process has the room", r.status_code == 200 and r.get_json()["room"]["clock"]["pos"] >= 30,
           r.data)
@@ -680,6 +727,14 @@ def invite_checks(tmp):
     """The invite link's page, and what a signed-out holder gets about the room's entries."""
     ns, _, _ = server_namespace(tmp)
     app, asked = ns["app"], ns["asked"]
+    host, module = load_party(ns, tmp)
+    # the two pages, replaced in the installed (temp) copy by ones that say which was sent
+    for name in ("party.html", "party_gone.html"):
+        with open(os.path.join(mm.INSTALL_DIR, "party", name), "w", encoding="utf-8") as fh:
+            fh.write("<!-- %s -->" % name)
+    for name in ("watch.html", "music.html", "media.html"):
+        with open(os.path.join(tmp, "web", name), "w", encoding="utf-8") as fh:
+            fh.write(name)
     ann = {"Remote-User": "ann"}
     c = app.test_client()
 
@@ -703,6 +758,19 @@ def invite_checks(tmp):
         check(f"signed in: sent to the {unit} page with the room",
               r.status_code == 302 and r.headers["Location"].endswith(home + "?party=" + d["token"]),
               (r.status_code, r.headers.get("Location")))
+    os.remove(os.path.join(tmp, "web", "watch.html"))
+    link = "/party/" + made["watch"]["token"]
+    for query in ("", "?signin=1"):
+        r = c.get(link + query, headers=ann)
+        check("the watch page is not on this server: signed in, the room is shown here" + query, r.status_code == 200 and page(r, "party.html"),
+              (r.status_code, r.headers.get("Location")))
+    check("... the others are still sent to theirs", c.get("/party/" + made["music"]["token"], headers=ann).status_code == 302)
+    kept, module._site_url = module._site_url, lambda unit: {"watch": "https://films.example.net"}.get(unit, "")
+    links = [c.get("/api/party/" + made[unit]["token"], headers=ann).get_json()["link"] for unit in ("watch", "music")]
+    check("an invite is on the site's own address when it has one", links == ["https://films.example.net" + link,
+          "https://media.example.org/party/" + made["music"]["token"]], links)
+    module._site_url = kept
+    check("... else on the main one", c.get("/api/party/" + made["watch"]["token"], headers=ann).get_json()["link"] == "https://media.example.org" + link)
     token = made["gallery"]["token"]
     r = c.get("/party/" + token)
     check("signed out: the view-only page, the invite not passed on",
@@ -729,6 +797,13 @@ def invite_checks(tmp):
           and asked == [("song cover", "downloads", "song.mp3", "96")], (r.status_code, asked))
     r.close()
     del asked[:]
+    song_cover = host.provided.pop("music.cover_response")
+    r = c.get(base + "/cover?entry=" + song["entry_id"] + "&s=96")
+    check("... without the music module, its thumbnail", r.status_code == 200 and r.data == b"thumb"
+          and [a[0] for a in asked] == ["thumbnail"], (r.status_code, asked))
+    r.close()
+    host.provided["music.cover_response"] = song_cover
+    del asked[:]
     r = c.get(base + "/cover?entry=" + video["entry_id"])
     check("a video's thumbnail, turned, not cached by others",
           r.data == b"thumb" and asked[0][0] == "thumbnail" and asked[0][2] == 90
@@ -749,7 +824,7 @@ def invite_checks(tmp):
         r.close()
 
     url = base + "/tracks/audio?entry=" + video["entry_id"]
-    open_ones = [c.get(url) for _ in range(ns["PARTY_AUDIO_STREAMS"])]
+    open_ones = [c.get(url) for _ in range(module.PARTY_AUDIO_STREAMS)]
     r = c.get(url)
     check("audio streams are capped", r.status_code == 429, r.status_code)
     for resp in open_ones:
@@ -757,7 +832,7 @@ def invite_checks(tmp):
     r = c.get(url)
     check("a closed stream frees its place", r.status_code == 200, r.status_code)
     r.close()
-    for _ in range(ns["PARTY_AUDIO_STREAMS"] + 1):
+    for _ in range(module.PARTY_AUDIO_STREAMS + 1):
         c.get(url + "&n=9").close()
     r = c.get(url)
     check("a refused request holds no place", r.status_code == 200, r.status_code)
@@ -772,23 +847,59 @@ def invite_checks(tmp):
 
 
 def asset_checks():
-    """Everything the signed-out pages load is on the public allowlist (only /api/public/ and /api/party/
-    are open without a session)."""
-    web = os.path.join(os.path.dirname(os.path.abspath(SERVER)), "web_files")
-    if not os.path.isdir(web):
-        print("SKIP asset checks: no web_files next to the staged server.py")
-        return
+    """Everything the signed-out pages load is open to them (only /api/public/ and /api/party/ are open without
+    a session): the module's own files through its "public" list, the rest through PUBLIC_SHARE_ASSETS. The
+    signed-in pages take the module's files through their slots."""
+    with open(os.path.join(PARTY_SRC, "module.json"), encoding="utf-8") as fh:
+        manifest = json.load(fh)
+    public = manifest.get("public", [])
     allowed = None
     for node in ast.parse(SRC).body:
         if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "PUBLIC_SHARE_ASSETS":
             allowed = ast.literal_eval(node.value)
+    prefix, own = "/api/public/assets/", "/api/public/assets/js/modules/party/"
+    loads = {}
     for name in ("party.html", "party_gone.html"):
-        with open(os.path.join(web, name), encoding="utf-8") as fh:
-            refs = re.findall(r'<(?:script|link)[^>]*?(?:src|href)="([^"]+)"', fh.read())
-        bad = [u for u in refs if not (u.startswith("/api/public/assets/")
-                                       and u[len("/api/public/assets/"):] in allowed
-                                       and os.path.isfile(os.path.join(web, u[len("/api/public/assets/"):])))]
+        with open(os.path.join(PARTY_SRC, name), encoding="utf-8") as fh:
+            loads[name] = re.findall(r'<(?:script|link)[^>]*?(?:src|href)="([^"]+)"', fh.read())
+    every = [u for refs in loads.values() for u in refs]
+    mine = {u[len(own):] for u in every if u.startswith(own)}
+    check("the module's public list is exactly what the two pages load of it", mine and mine == set(public),
+          (sorted(mine), public))
+    others = [u[len(prefix):] for u in every if u.startswith(prefix) and not u.startswith(own)]
+    check("the other public assets of the two pages are on the server's list",
+          others and all(u in allowed for u in others), others)
+    pages = ("media.html", "music.html", "watch.html")
+    check("module.json puts the module into the three pages", set(manifest.get("pages", {})) == set(pages),
+          manifest.get("pages"))
+
+    web = os.path.join(os.path.dirname(os.path.abspath(SERVER)), "web_files")
+    if not os.path.isdir(web):
+        print("SKIP asset checks: no web_files next to the staged server.py")
+        return
+
+    def exists(url):
+        if url.startswith(own):
+            rel = url[len(own):]
+            return rel in public and os.path.isfile(os.path.join(PARTY_SRC, rel))
+        rel = url[len(prefix):]
+        return url.startswith(prefix) and rel in allowed and os.path.isfile(os.path.join(web, rel))
+
+    for name, refs in loads.items():
+        bad = [u for u in refs if not exists(u)]
         check(f"{name} loads only public assets that exist", refs and not bad, bad or refs)
+    for page in pages:
+        path = os.path.join(web, page)
+        if not os.path.isfile(path):            # the page of a module
+            path = os.path.join(MODULES_SRC, page[:-len(".html")], page)
+        with open(path, encoding="utf-8") as fh:
+            html = fh.read()
+        check(f"{page} has no party tags of its own", "/js/party" not in html and "/css/party" not in html)
+        slots = manifest.get("pages", {}).get(page, {})
+        check(f"{page} has the slots the module fills",
+              "<!--modules:head-->" in html
+              and ("<!--modules:before-->" in html or "<!--modules:after-->" in html)
+              and all("<!--modules:%s-->" % slot in html for slot in slots), sorted(slots))
 
 
 try:

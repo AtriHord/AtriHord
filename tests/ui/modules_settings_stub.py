@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
 """Stub server for trying Settings -> Modules without the real server (which would start its downloaders):
 
-    py -3 tests/ui/modules_settings_stub.py [port]     # default 8792 -> http://127.0.0.1:8792/media.html#settings/modules
+    py -3 tests/ui/modules_settings_stub.py [port [modules folder]]
+    # default 8792 -> http://127.0.0.1:8792/media.html#settings/modules; the folder stands for the server's checkout
 
 Serves web_files/, answers /api/settings with an empty schema and the module endpoints the way server.py does,
 through module_manager. Installs go into a temp folder; the "online repo" is this checkout's modules/ folder
 (served at /modules-src/), so the real signed index and the real public key are checked.
+
+No module code runs here. A module with server code waits for a restart, like on the real server; open
+/stub/restart to play that restart (what waits is put in place) and look at the page again.
+
+The GPU worker is a made-up answer; /stub/worker?ok (has everything), ?none (lacks everything), ?dll, or a state of
+server.py's worker_call (?not_configured, ?unavailable, ?unreachable, ?refused) changes it.
 """
 import json
 import os
@@ -17,14 +24,32 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 sys.path.insert(0, ROOT)
 import module_manager as mm  # noqa: E402
+import worker_features  # noqa: E402
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8792
 TMP = tempfile.mkdtemp(prefix="modstub-")
 mm.INSTALL_DIR = os.path.join(TMP, "installed")
 mm.PREVIOUS_DIR = os.path.join(mm.INSTALL_DIR, ".previous")
 mm.REMOVED_DIR = os.path.join(mm.INSTALL_DIR, ".removed")
+mm.SERVER_INSTALL_DIR = os.path.join(TMP, "server_modules")   # server parts, and what waits for a "restart"
 mm.BASE_URL = "http://127.0.0.1:%d/modules-src/" % PORT
-mm.SOURCE_DIR = os.path.join(TMP, "no-checkout")      # pretend the server has no local modules/ folder
+mm.SOURCE_DIR = sys.argv[2] if len(sys.argv) > 2 else os.path.join(TMP, "no-checkout")   # else: no local modules/
+
+
+def overview():
+    ov = mm.overview(online=True)
+    ov["restart_needed"] = sorted(mid for mid in mm.pending() if not mm.held_back(mid))
+    return worker_features.add(ov, lambda: worker_answer(WORKER["is"]))
+
+
+WORKER = {"is": "none"}
+
+
+def worker_answer(state):
+    lacks = {"ok": [], "none": ["vidinterp-gpu", "lsfg-vk.dll"], "dll": ["lsfg-vk.dll"]}.get(state)
+    if lacks is None:
+        return {"state": state, "error": ""}
+    return {"state": "ok", "data": {"features": {f: {"ok": not lacks, "missing": lacks} for f in worker_features.catalogue()}}}
 
 
 class H(SimpleHTTPRequestHandler):
@@ -49,6 +74,8 @@ class H(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path == "/api/me":                       # the page opens Settings for an admin only
+            return self._json(200, {"username": "alice", "role": "admin"})
         if self.path == "/api/settings":
             return self._json(200, {"schema": {}, "values": {}, "server_time": "--"})
         if self.path.startswith("/api/modules"):
@@ -57,10 +84,22 @@ class H(SimpleHTTPRequestHandler):
                     mm.online_index(force=True)
                 except mm.ModuleError:
                     pass
-            return self._json(200, mm.overview(online=True))
+            return self._json(200, overview())
+        if self.path.startswith("/stub/worker?"):
+            WORKER["is"] = self.path.split("?", 1)[1]
+            return self._json(200, WORKER)
+        if self.path == "/stub/restart":
+            return self._json(200, {"put in place": mm.apply_pending()})
         return super().do_GET()
 
     def do_POST(self):
+        retry = re.fullmatch(r"/api/modules/([^/]+)/setup", self.path)
+        if retry:
+            try:
+                mm.retry_setup(retry.group(1))
+            except mm.ModuleError as e:
+                return self._json(400, {"error": str(e)})
+            return self._json(200, {"retry": retry.group(1), "overview": overview()})
         m = re.fullmatch(r"/api/modules/([^/]+)/install", self.path)
         if not m:
             return self._json(404, {"error": "not found"})
@@ -70,7 +109,8 @@ class H(SimpleHTTPRequestHandler):
             got = mm.install_local(m.group(1)) if body.get("source") == "local" else mm.install_online(m.group(1))
         except mm.ModuleError as e:
             return self._json(400, {"error": str(e)})
-        return self._json(200, {"installed": got.get("version"), "overview": mm.overview(online=True)})
+        return self._json(200, {"installed": got.get("version"), "pending": m.group(1) in mm.pending(),
+                                "overview": overview()})
 
     def do_DELETE(self):
         m = re.fullmatch(r"/api/modules/([^/]+)", self.path)
@@ -80,7 +120,7 @@ class H(SimpleHTTPRequestHandler):
             mm.remove(m.group(1))
         except mm.ModuleError as e:
             return self._json(400, {"error": str(e)})
-        return self._json(200, {"removed": m.group(1), "overview": mm.overview(online=True)})
+        return self._json(200, {"removed": m.group(1), "overview": overview()})
 
 
 print("installs go to " + mm.INSTALL_DIR, flush=True)

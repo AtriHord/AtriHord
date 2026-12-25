@@ -3,20 +3,16 @@ import discovery_catalogue
 import os
 import re
 import sys
-import io
 import json
 import time
-import queue
 import secrets
+import gzip as _gzip
 import hashlib
-import math
 import logging
 import threading
 import subprocess
 import urllib.request
-import shlex
 import signal
-import traceback
 import heapq
 import shutil
 import sqlite3
@@ -26,9 +22,9 @@ import mimetypes
 import unicodedata
 from html import escape as html_escape
 import psutil
-import genre_map
 import gpu_control
 import module_manager
+import module_host
 import media_ai
 import media_text_scan
 import media_dates
@@ -38,24 +34,18 @@ import media_dimensions
 import media_faces
 import image_search
 import search_order
-import media_review
 import post_stitch
 import image_dedup
 import recent_media_store
-import song_covers
-import beatsaber_levels
-import stereo3d
+import worker_features
+import stereo_names
 import video_trim
-import interp_redo
-import tool_updater
 from functools import wraps
 from urllib.parse import quote
-from datetime import date, timedelta
 from flask import (
     Flask, request, send_from_directory, send_file,
     redirect, jsonify, Response
 )
-from collections import deque
 
 app = Flask(__name__)
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
@@ -106,19 +96,19 @@ def preview_location(kind, legacy):
 
 USERS_FILE = os.path.join(BASE_DIR, "users.json")
 CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
-USAGE_FILE = os.path.join(BASE_DIR, "pipeline_usage.json")
 DOWNLOADS_DIR = MEDIA_LIBRARY_DIR or os.path.join(WEB_FILES_DIR, "downloads")
-TASKS_STATE_FILE = os.path.join(BASE_DIR, "tasks.json")
-TOOL_SUCCESS_FILE = os.path.join(BASE_DIR, "tool_success.json")
 SHARES_FILE = os.path.join(BASE_DIR, "shares.json")
 
 # Deployment settings come from the environment, so no host name lives in the code:
 #   MEDIA_AUTH_URL       sign-in site of the reverse proxy's identity provider (Authelia: https://auth.example.org).
 #                        Empty: there is no external login page - logout returns to "/", and a browser that
-#                        reaches the app without the proxy's headers gets a plain 401.
+#                        reaches the app without the proxy's headers gets a plain 401. Several, with commas, when
+#                        a site has an address on another domain (Settings > Watch): Authelia needs a sign-in site
+#                        in each domain. The first is the main one; auth_url_for() picks.
 #   MEDIA_PUBLIC_URL     where the app is reached from outside; the address logout returns to.
 #   MEDIA_VISION_WORKER  address of the vision worker when indexer_config.json does not name one.
-AUTH_URL = os.environ.get("MEDIA_AUTH_URL", "").rstrip("/")
+AUTH_URLS = [u.strip().rstrip("/") for u in os.environ.get("MEDIA_AUTH_URL", "").split(",") if u.strip()]
+AUTH_URL = AUTH_URLS[0] if AUTH_URLS else ""
 PUBLIC_URL = os.environ.get("MEDIA_PUBLIC_URL", "").rstrip("/")
 DEFAULT_WORKER_URL = os.environ.get("MEDIA_VISION_WORKER", "http://127.0.0.1:8410")
 SHARE_THUMBS_DIR = os.path.join(BASE_DIR, "share_thumbnails")
@@ -127,17 +117,6 @@ ROOTS_FILE = os.path.join(BASE_DIR, "roots.json")
 # root (everything written before roots existed) resolve against this one.
 DEFAULT_ROOT_ID = "downloads"
 
-# Limits & Cleanup Settings
-MAX_LOG_LINES = 500
-MAX_COMPLETED_AGE_SECONDS = 10 * 60
-MAX_COMPLETED_TASKS = 25
-# Failed downloads are kept far longer than finished ones (user, 2026-11-29):
-# with the 10 minutes above, a Twitter outage failed ~14 downloads during one
-# afternoon and the Failed tab only ever showed the last two - the rest were
-# gone before anyone saw them, so nobody knew what to run again.
-FAILED_TASK_KEEP_SECONDS = 7 * 24 * 3600
-FAILED_TASK_MAX = 200
-USAGE_RETENTION_DAYS = 7
 
 ALL_CATEGORIES = [
     "youtube", "twitter", "pixiv", "danbooru",
@@ -167,80 +146,6 @@ DEFAULT_CONFIG = {
     # widens the window the 24h download-volume seed can see after a
     # restart. MEDIA_MAX_RECENT_MEDIA_ITEMS overrides it.
     "max_recent_media_items": recent_media_store.DEFAULT_MAX_RECENT_MEDIA_ITEMS,
-    # Live upscaling (see "Live upscaling" below). An image looked at for
-    # view_seconds is upscaled on the vision worker until a zoom of zoom_factor
-    # on the viewer's screen stays sharp; results are cached and evicted
-    # cache_days after they were last looked at.
-    # Frame interpolation in the video player (Lossless Scaling frame generation
-    # on the vision worker, vision/vidinterp). The viewer turns it on per device
-    # and picks a bandwidth cap there; these are the server-side bounds.
-    "interpolation": {
-        "enabled": True,
-        # The bandwidth caps the player offers, in Mbit/s. 0 is "Max": no cap,
-        # the encoder's quality target alone decides (~57 Mbit/s at 4K120).
-        "bitrates_mbps": [5, 10, 20, 40, 80, 0],
-        # 20 Mbit/s: enough for 1080p120 and a clean 1440p120, a sensible floor
-        # for 4K120 on a home connection; LAN viewers pick Max.
-        "default_mbps": 20,
-        # Highest frame rate to generate, whatever the screen reports.
-        "max_output_fps": 240,
-        # Resolution the stream is interpolated at, at most.
-        "max_height": 2160,
-    },
-    # Covers that show the wrong frame - a channel intro, a fade to black -
-    # remade from a moment chosen per video (song_covers.py).
-    "song_covers": dict(song_covers.DEFAULTS),
-    "live_upscale": {
-        "enabled": True,
-        # Share pages too (public_share_upscale): visitors of a link get the same
-        # upscaling, on the same GPU queue. Only while "enabled" is on as well.
-        "shares": True,
-        "view_seconds": 5,
-        "zoom_factor": 2,
-        "max_factor": 4,
-        "max_output_megapixels": 64,
-        # A song cover's copy fits this box, "none" = no box (cover_size_cap).
-        "cover_max_size": "7680x4320",
-        "cache_days": 7,
-        "cache_max_gb": 20,
-        # "" = beside the downloads on the media disk (hdd1, thick-provisioned).
-        "cache_dir": "",
-        "quality": 92,
-        "tag_min_confidence": 0.35,
-        # When no tag or caption decides, a face InsightFace detected at least
-        # this surely means a photograph: drawn faces score lower. At 0.8, 47% of
-        # photos and 2.5% of drawings have one. 1 = never.
-        "face_min_score": 0.8,
-        # Checked in this order; the first that matches picks the model.
-        "photo_tags": ["realistic", "photorealistic", "photo_(medium)", "cosplay",
-                       "photo_background", "3d", "asian", "selfie"],
-        "anime_tags": ["anime_coloring", "1girl", "1boy", "2girls", "multiple_girls",
-                       "chibi", "comic", "manga", "monochrome", "greyscale", "sketch"],
-        # "general" here means the photo upscaler below.
-        "default_model": "general",
-        # One of UPSCALE_PHOTO_MODELS: what photos, cosplay and renders get.
-        "photo_model": "nomoswebphoto-realplksr",
-        # Artwork only: the vision worker measures the film grain an artist laid
-        # over the picture and puts back what the anime model painted out
-        # (vision/grain.py).
-        "restore_grain": True,
-        # Song covers larger than they are sharp ("Soft covers" in plan_upscale):
-        # folders, "Root / path" or a path in any root, whose covers count as
-        # at most soft_cover_height pixels on their short side - and no soft
-        # cover, listed or measured, is taken smaller than that.
-        "soft_cover_folders": [],
-        "soft_cover_height": 1440,
-        # And covers anywhere whose edges measure no steeper than this ("Soft
-        # covers, found by measuring"): 0.40 is a sharp cover limited to half
-        # its size. Measured from soft_cover_auto_min_long pixels on the long
-        # side up: 0 = every cover, 3800 = 4K covers only.
-        "soft_cover_auto": True,
-        "soft_cover_auto_edge": 0.40,
-        "soft_cover_auto_min_long": 0
-    },
-    # Rules whose pending suggestions are trashed without review (settings page,
-    # Image processing). Everything else waits in the review queue.
-    "auto_trash_reasons": ["no subject", "screenshot in a photo profile"],
     # Trash batches older than this many days are emptied for good; 0 = never.
     "trash_purge_days": 30,
     # Character blacklist (settings page): files of listed characters are trashed
@@ -258,10 +163,6 @@ DEFAULT_CONFIG = {
     # to the trash with a ban (image_dedup.py). This switch is the after-download
     # check; the library pass is POST /api/images/dedup (a dry run by default).
     "image_dedup": {"enabled": True},
-    # A song held twice - one title with the artist in front, one without - is
-    # merged after each catalogue build: the better file stays, under the
-    # clean title (song_merge.py).
-    "song_merge": {"enabled": True},
     # Intros and outros that repeat across a folder's videos, found and cut
     # without a re-encode once approved (video_trim.py).
     "video_trim": dict(video_trim.DEFAULTS),
@@ -269,35 +170,6 @@ DEFAULT_CONFIG = {
     "gpu": json.loads(json.dumps(gpu_control.DEFAULTS)),
     # New share links expire after this many days; 0 = never.
     "shares": {"default_expiry_days": 0},
-    # 2D -> 3D conversion on the vision worker (stereo3d.py). On demand: nothing converts
-    # until "Convert to 3D" or (later) a favourite asks. Pictures are never resolution-capped.
-    "stereo3d": {
-        "enabled": True,
-        # "" = ~/.cache/atrihord-3d (or MEDIA_3D_CACHE). Never created here, never /data2 or the app dir.
-        "cache_dir": "",
-        "cache_max_gb": 150,
-        # Videos only: the longer side of each eye, in pixels (2160 = the headset panel).
-        "max_eye_long_side": 2160,
-        "divergence": 2.0,
-        "convergence": 0.5,
-        # Bitrate cap of the side-by-side stream by eye resolution.
-        "mbps_1080": 30,
-        "mbps_1440": 50,
-        "mbps_2160": 80,
-        # Favourites of admins are converted in the background (hook and backfill: later phase).
-        "favorites_auto": True,
-        "favorites_backfill_days": 7,
-        # Folders whose videos and pictures are all converted and never leave the cache - one per
-        # line, "Downloads / youtube/Some channel" or a bare path for every library.
-        "permanent_folders": [],
-        "max_attempts": 2,
-        # The VR app asks for 3D when it opens a picture/video without one (POST /api/media/3d/view):
-        # view_auto off = never; view_auto_admin_only = only admins' views count.
-        "view_auto": True,
-        "view_auto_admin_only": False,
-        # Queued "viewing" items per user; a newer view demotes the oldest to the manual lane.
-        "viewing_max_per_user": 3
-    }
 }
 
 DEFAULT_PREFS = {"advanced_mode": False}
@@ -311,10 +183,10 @@ def load_config():
             with open(CONFIG_FILE, "r", encoding="utf-8") as f:
                 loaded = json.load(f)
             for key, value in loaded.items():
-                if key in ("pipeline_wait_seconds", "youtube_playlist_sleep", "live_upscale",
-                           "dimensions_backfill", "shares", "song_covers",
-                           "twitter_stitch", "image_dedup", "song_merge", "stereo3d", "video_trim",
-                           "character_blacklist", "interpolation", "gpu") and isinstance(value, dict):
+                if key in ("pipeline_wait_seconds", "youtube_playlist_sleep",
+                           "dimensions_backfill", "shares",
+                           "twitter_stitch", "image_dedup", "video_trim",
+                           "character_blacklist", "gpu") and isinstance(value, dict):
                     cfg[key].update(value)
                 else:
                     cfg[key] = value
@@ -335,21 +207,14 @@ CONFIG = load_config()
 for category in ALL_CATEGORIES:
     os.makedirs(os.path.join(DOWNLOADS_DIR, category), exist_ok=True)
 
-# In-memory tracking for active and historic downloads
-active_tasks = {}
-task_lock = threading.Lock()
 users_lock = threading.Lock()
-usage_lock = threading.Lock()
 logging.getLogger('werkzeug').setLevel(logging.ERROR)
 
 # Login rate limiting: per-IP sliding window over failed attempts only -
 # successful logins clear the counter. Same deque+cutoff pattern used
-# elsewhere in this file (e.g. item_download_events).
+# in modules/downloads (item_download_events).
 LOGIN_RATE_LIMIT_MAX_ATTEMPTS = 5
 LOGIN_RATE_LIMIT_WINDOW_SECONDS = 300
-
-pipelines = {cat: queue.Queue() for cat in ALL_CATEGORIES}
-running_processes = {}
 
 # Set by the shutdown handler. A download killed by a restart must not be
 # recorded as "Failed" - it has been queued to resume, and Failed is a
@@ -365,19 +230,26 @@ RESTART = graceful_restart.RestartCoordinator(
     exit_fn=lambda: os.kill(os.getpid(), signal.SIGTERM), state_dir=BASE_DIR,
     log=lambda msg: print(msg, flush=True))
 
-pipeline_stats = {
-    cat: {
-        "rate_mbps": 0.0,
-        "items_downloaded": 0,
-        "session_total_mb": 0.0,
-        "last_time": time.time()
-    } for cat in ALL_CATEGORIES
-}
 
-# Global (all-pipeline) item-download timestamps, used for the "items in the
-# last N minutes" system stat. Mutated/read only while holding task_lock,
-# since it's appended to from the same code path as pipeline_stats.
-item_download_events = deque()
+# What this file asks of the optional modules (module_host.py). MODULES is made at the end of the file, so it is
+# looked up when something is asked; before that, and without a module that answers, a feature is simply not there.
+def module_running(mid):
+    modules = globals().get("MODULES")
+    return modules is not None and modules.running(mid)
+
+
+def module_feature(name):
+    """What a running module provides under this name (core.provide), or None."""
+    modules = globals().get("MODULES")
+    return modules.get(name) if modules is not None else None
+
+
+def modules_emit(event, *args):
+    """Tell the modules that listen (core.on). A listener that fails is logged there and stops nothing here."""
+    modules = globals().get("MODULES")
+    if modules is not None:
+        modules.emit(event, *args)
+
 
 system_stats_lock = threading.Lock()
 SYSTEM_STATS = {
@@ -526,7 +398,7 @@ def ensure_user_record(username, role):
 #   {"id", "label", "token", "scope": "full"|"read", "created", "last_used"}.
 # The single "api_token" of old moves into the list as label "legacy", value
 # unchanged (migrate_user_tokens; also done by api_token.py). Stored verbatim,
-# not hashed: pixiv_follow_sync.py reads its token from this file.
+# not hashed: a script on this machine may read its token from the file.
 API_TOKEN_SCOPES = ("full", "read")
 API_TOKEN_LABEL_MAX = 40
 API_TOKEN_LAST_USED_EVERY_S = 60   # last_used is written at most once a minute per token
@@ -664,69 +536,6 @@ def require_admin(view_fn):
 def sanitize_folder_name(name: str) -> str:
     return re.sub(r'[\\/*?:"<>|]', "", name).strip()
 
-# gallery_dl's own wording when it sleeps off a rate limit, e.g.
-# "[twitter][info] Waiting for 14 minutes until 11:06:18 (rate limit)".
-RATE_LIMIT_WAIT_RE = re.compile(r"\(rate limit\)", re.IGNORECASE)
-
-# Across a restart: the time that line names, and the position gallery-dl prints when it is interrupted.
-RATE_LIMIT_UNTIL_RE = re.compile(r"until (\d{1,2}):(\d{2}):(\d{2}) \(rate limit\)", re.IGNORECASE)
-GALLERY_CURSOR_RE = re.compile(r"Use '-o (cursor=[^']+)' to continue")
-
-
-def rate_limit_reset_time(line, now):
-    """When the wait named in `line` ends (epoch seconds), or None. gallery-dl prints a local time of day."""
-    match = RATE_LIMIT_UNTIL_RE.search(line)
-    if not match:
-        return None
-    day = time.localtime(now)
-    until = time.mktime((day.tm_year, day.tm_mon, day.tm_mday, int(match.group(1)), int(match.group(2)),
-                         int(match.group(3)), 0, 0, -1))
-    return until + 86400 if until < now - 3600 else until       # "until 00:05" said before midnight
-
-
-class RateLimitStallDetector:
-    """Watches a downloader's output for a rate limit it won't recover from.
-
-    gallery_dl answers a rate limit by sleeping until the reset and then
-    retrying, which is the right thing while the run is still producing
-    files. Twitter can instead settle into a loop where every retry is
-    limited again straight away; left alone that repeats indefinitely
-    (observed: 9 hours, 36 waits, not one file) while holding the
-    category's pipeline slot the whole time.
-
-    Waiting is therefore only treated as a stall when two waits in a row
-    have nothing downloaded between them - a run that is still making
-    progress keeps waiting as long as it needs to."""
-
-    def __init__(self, dest_path):
-        self.dest_path = dest_path
-        self.files_downloaded = 0
-        self._files_at_last_wait = None
-
-    def observe(self, line):
-        """Feeds one output line in. Returns True once the run is stalled."""
-        # gallery_dl prints each file's destination path as it saves it;
-        # a file it already has is the same line prefixed with "# ".
-        #
-        # A skipped file counts as progress too. It means the run is walking
-        # forward through the timeline, which is the thing this detector
-        # exists to distinguish from going nowhere - and it is ALL a resumed
-        # run does at first, because everything fetched before the restart is
-        # already on disk. Counting only new files killed exactly the
-        # downloads a restart had just brought back: two rate-limit waits
-        # during that skip phase and the run was declared stalled, having in
-        # fact been making perfectly good progress.
-        if self.dest_path and (line.startswith(self.dest_path)
-                               or line.startswith("# " + self.dest_path)):
-            self.files_downloaded += 1
-            return False
-
-        if not RATE_LIMIT_WAIT_RE.search(line):
-            return False
-
-        stalled = self._files_at_last_wait == self.files_downloaded
-        self._files_at_last_wait = self.files_downloaded
-        return stalled
 
 MEDIA_EXTENSIONS = {
     "image": {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg"},
@@ -1314,6 +1123,19 @@ def send_media_file(file_path):
                                as_attachment=as_attachment,
                                download_name=filename if as_attachment else None)
 
+
+def content_disposition_header(filename, as_attachment=True):
+    """Content-Disposition for a filename that may hold non-ASCII characters
+    (see send_media_file's own comment above for why this has to be
+    `attachment`, not the <a download> attribute alone, when download=1 is
+    asked for). filename* is RFC 5987 (what Flask's send_file also emits for
+    a non-ASCII download_name); filename is an ASCII fallback for a client
+    that does not understand it."""
+    disposition = "attachment" if as_attachment else "inline"
+    ascii_name = filename.encode("ascii", "replace").decode("ascii").replace('"', "'")
+    return f'{disposition}; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(filename, safe="")}'
+
+
 def get_ugoira_thumbnail(file_path):
     """First frame of an animation, downscaled like any other still."""
     temp_dir = tempfile.mkdtemp(prefix="ugoira_thumb_")
@@ -1439,1352 +1261,60 @@ def probe_media_details(file_path):
 
     return {k: v for k, v in details.items() if v not in (None, "")}
 
-def mark_task_started(task):
-    """Records the first Running transition. Must be called while holding
-    task_lock. Uses an explicit None-check (not dict.setdefault) since the
-    task dict already has a "started_at": None key from creation - setdefault
-    only fires when a key is *missing*, not when it's present-but-None."""
-    if task.get("started_at") is None:
-        task["started_at"] = time.time()
 
-def flatten_youtube_entry_dicts(entries):
-    """Recursively flattens yt-dlp's --flat-playlist entry tree (a channel
-    URL nests as channel -> tabs (Videos/Shorts/...) -> videos) down to a
-    flat list of the video entry dicts, in encounter order."""
-    result = []
-    for e in entries or []:
-        if not e:
-            continue
-        if e.get("entries") is not None:
-            result.extend(flatten_youtube_entry_dicts(e.get("entries")))
-        elif e.get("id"):
-            result.append(e)
-    return result
-
-def flatten_youtube_entries(entries):
-    """Same traversal as flatten_youtube_entry_dicts, but just the IDs."""
-    return [e["id"] for e in flatten_youtube_entry_dicts(entries)]
-
-# yt-dlp's per-format intermediates: "<title> [<id>].f251.webm". Present only
-# between download and merge, and only ever one stream.
-_YTDLP_FORMAT_PART = re.compile(r"\.f\d+\.[A-Za-z0-9]+$")
-# The same, as the library sees it: only after the "[<id>]" yt-dlp names its
+# yt-dlp's per-format intermediates ("<title> [<id>].f251.webm"), as the
+# library sees them: only after the "[<id>]" yt-dlp names its
 # files with, so a file of anyone else's that happens to end ".f1.mp3" stays.
 # "-sr" and similar suffixes are YouTube's own format-id variants (f399-sr).
 _YTDLP_FRAGMENT_NAME = re.compile(r"\]\.f\d+(?:-[A-Za-z]+)?\.[A-Za-z0-9]+$")
 
-# What a finished YouTube download can actually be. Used to keep a sidecar
-# (.info.json, .description) from outranking the media just by being bigger.
-_DOWNLOADED_MEDIA_EXTS = {
-    ".webm", ".mkv", ".mp4", ".m4v", ".mov", ".avi", ".flv",
-    ".m4a", ".mp3", ".opus", ".ogg", ".flac", ".wav", ".mka",
-}
 
-def find_downloaded_media_file(target_dir, video_id, listing=None):
-    """Locates the media file yt-dlp just produced for a given video ID
-    (naming template is "%(title)s [%(id)s].%(ext)s"), skipping temp files.
-
-    Pass `listing` (a pre-read os.listdir of target_dir) when resolving many
-    tracks from one folder, so a 200-track playlist doesn't re-read the same
-    directory 200 times off a spinning disk."""
-    if not video_id or (listing is None and not os.path.isdir(target_dir)):
-        return None
-    if listing is None:
-        listing = os.listdir(target_dir)
-    marker = f"[{video_id}]"
-    candidates = [
-        f for f in listing
-        if marker in f and not f.endswith((".part", ".ytdl"))
-        # "<title> [<id>].f251.webm" is one half of a download yt-dlp is
-        # about to merge, not the download. It carries the same marker, it
-        # is deleted the moment the merge finishes, and it holds only one
-        # stream - so matching it means either racing the merger to a file
-        # that is about to vanish, or extracting audio from a video-only
-        # track. Both were observed while a playlist was still running.
-        and not _YTDLP_FORMAT_PART.search(f)
-    ]
-    if not candidates:
-        return None
-    # Sorting by size alone hands the win to any sidecar bigger than the
-    # media, and an .info.json easily is. Prefer things that are actually
-    # playable; fall back to the old rule only if nothing looks like media.
-    media = [f for f in candidates
-             if os.path.splitext(f)[1].lower() in _DOWNLOADED_MEDIA_EXTS]
-    candidates = media or candidates
-
-    # Prefer the largest match in case of leftover thumbnail/info sidecars.
-    # A file can still disappear between listing and stat while a download is
-    # in flight, so a vanished candidate sorts last rather than raising.
-    def _size(name):
-        try:
-            return os.path.getsize(os.path.join(target_dir, name))
-        except OSError:
-            return -1
-
-    candidates.sort(key=_size, reverse=True)
-    if _size(candidates[0]) < 0:
-        return None
-    return os.path.join(target_dir, candidates[0])
-
-def clean_artist_name(name):
-    """YouTube Music auto-generates "<Artist> - Topic" channels for
-    non-official uploads - strip that suffix, nobody wants it in their
-    folder name or artist tag."""
-    name = name or "Unknown Artist"
-    return re.sub(r'\s*-\s*Topic$', '', name, flags=re.IGNORECASE).strip() or name
-
-def _music_extraction_cmd(track, target_dir, listing=None, keep_video=False):
-    """Builds the extractor argv for one track, or None if its downloaded
-    video isn't sitting in target_dir.
-
-    A missing video is also how an already-converted track is recognised:
-    the extractor deletes the source once the tagged audio is safely
-    written, so "no video here" means either "not downloaded" or "already
-    done" - both of which mean there is nothing to do."""
-    video_path = find_downloaded_media_file(target_dir, track["id"], listing=listing)
-    if not video_path:
-        return None, None
-
-    artist = clean_artist_name(track.get("artist"))
-    # The song itself lives under its artist, once, however many playlists
-    # hold it (user, 2026-09-20). A playlist still stays together under
-    # <Owner>/<Playlist>/ - as a folder of hard links to those files, so it
-    # reads and plays exactly as before while the audio is stored once.
-    output_dir = os.path.join(DOWNLOADS_DIR, "youtube_music", sanitize_folder_name(artist))
-
-    extractor_script = os.path.join(BASE_DIR, "youtube_music_extractor.py")
-    cmd = [
-        sys.executable, "-u", extractor_script, video_path, output_dir,
-        track.get("title") or "Unknown Title", artist, track["id"] or ""
-    ]
-    if track.get("thumbnail"):
-        cmd.append(track["thumbnail"])
-    link_dir = playlist_dir_for(track)
-    if link_dir:
-        cmd += ["--link", link_dir]
-    if keep_video:
-        cmd.append("--keep-video")
-    return cmd, output_dir
-
-
-def playlist_dir_for(track):
-    """<Owner>/<Playlist>/ for a track that came from one, else None: a single
-    video has no playlist folder, only its artist folder."""
-    if not track.get("album"):
-        return None
-    folder_owner = clean_artist_name(track.get("folder_owner") or track.get("artist"))
-    return os.path.join(DOWNLOADS_DIR, "youtube_music", sanitize_folder_name(folder_owner),
-                        sanitize_folder_name(track["album"]))
-
-
-def link_stored_songs(tracks):
-    """Puts the songs a playlist holds that are ALREADY stored into its folder,
-    as hard links. Nothing is downloaded and nothing is stored twice.
-
-    This is what a playlist sharing songs with an earlier one needs: yt-dlp's
-    archive knows the video and skips it, so before this the second playlist
-    simply had a hole where that song should be."""
-    index = music_store.read_songs_index(DOWNLOADS_DIR)
-    if not index:
-        return 0
-    linked = 0
-    for track in tracks:
-        link_dir = playlist_dir_for(track)
-        rel = index.get(track.get("id") or "")
-        if not link_dir or not rel:
-            continue
-        song = os.path.join(DOWNLOADS_DIR, rel)
-        if not os.path.isfile(song):
-            continue                      # the index remembers a file since gone
-        try:
-            _name, created = music_store.link_into(song, link_dir, track.get("id") or "")
-            linked += 1 if created else 0
-        except Exception as exc:
-            print(f"[Warning] could not link {rel} into {link_dir}: {exc}")
-    return linked
-
-def _run_music_extractions(tracks, target_dir, keep_video=False):
-    """Runs the extractor for each track one at a time. Sequential on
-    purpose: a 90-track playlist would otherwise fork 90 concurrent
-    ffmpeg + thumbnail-download processes and bury the machine. Still fully
-    decoupled from the pipeline - this runs on its own thread and the
-    download worker never waits on it."""
-    log_path = os.path.join(BASE_DIR, "youtube_music_extractor.log")
-    try:
-        listing = os.listdir(target_dir)
-    except OSError:
-        return
-    for track in tracks:
-        cmd, output_dir = _music_extraction_cmd(track, target_dir, listing=listing, keep_video=keep_video)
-        if not cmd:
-            # Not an error worth shouting about: on a resume or a re-run this
-            # is simply every track that was already converted.
-            continue
-        try:
-            with open(log_path, "a", encoding="utf-8") as log_file:
-                log_file.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} | {track.get('title')} ({track['id']}) ---\n")
-                log_file.flush()
-                subprocess.run(cmd, stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True, close_fds=True)
-        except Exception as e:
-            print(f"[Warning] youtube_music extractor failed for {track['id']}: {str(e)}")
-
-def merge_download_archive(run_archive, shared_archive):
-    """Adds a dual run's own archive to the shared one (lines not already
-    there) and removes it: a later plain download then skips these videos
-    like any other it has fetched."""
-    try:
-        with open(run_archive, encoding="utf-8") as fh:
-            new = [line.strip() for line in fh if line.strip()]
-    except OSError:
-        return
-    try:
-        with open(shared_archive, encoding="utf-8") as fh:
-            have = {line.strip() for line in fh}
-    except OSError:
-        have = set()
-    add = [line for line in dict.fromkeys(new) if line not in have]
-    try:
-        if add:
-            with open(shared_archive, "a", encoding="utf-8") as fh:
-                fh.write("".join(line + "\n" for line in add))
-        os.remove(run_archive)
-    except OSError as exc:
-        print(f"[Warning] yt-dual: archive {run_archive} not merged: {exc}", flush=True)
-
-
-def dual_complete_ids():
-    """The video ids that have BOTH halves of a "yt-dual/" download already: a
-    song in the song store and a video - one this pipeline kept under
-    music_videos/, or any copy the music catalogue matched to the song
-    (downloaded as a video before, the 4K120 copies...). An id missing
-    either half is fetched again, past the shared download archive."""
-    songs = {vid for vid, rel in music_store.read_songs_index(DOWNLOADS_DIR).items()
-             if os.path.isfile(os.path.join(DOWNLOADS_DIR, rel))}
-    videos = set()
-    kept = os.path.join(DOWNLOADS_DIR, music_store.MUSIC_VIDEOS_NAME)
-    for _dirpath, _dirs, files in os.walk(kept):
-        for name in files:
-            m = music_library.NAME_ID_RE.search(os.path.splitext(name)[0])
-            if m and music_library.is_video(name):
-                videos.add(m.group(1))
-    catalog, _building = music_catalog()
-    for s in (catalog or {}).get("songs", []):
-        if s.get("video") and s.get("video_id"):
-            videos.add(s["video_id"])
-    return songs & videos
-
-
-def maybe_spawn_youtube_music_extraction(url, info_data, target_dir, downloaded_ids=None, keep_video=False):
-    """Turns just-downloaded YouTube Music video(s) into tagged,
-    Jellyfin-friendly audio files under a separate youtube_music/ tree -
-    decoupled from the main pipeline entirely (no queueing, no rate
-    limiting, and server.py never waits on it).
-
-    Runs after the downloader exits whether or not it exited cleanly: a
-    cancelled or rate-limited playlist still leaves fully downloaded videos
-    on disk, and those are exactly as convertible as the ones from a run
-    that finished. Nothing here re-downloads anything.
-
-    downloaded_ids is unused now (kept for callers): every playlist entry is
-    considered, and the ones already converted cost a dict lookup because
-    their source video is gone.
-
-    keep_video: a "yt-dual/" download, from either kind of YouTube link - the
-    extractor keeps each video (music_videos/) instead of deleting it."""
-    if "music.youtube.com" not in url.lower() and not keep_video:
-        return
-
-    entries = flatten_youtube_entry_dicts(info_data.get("entries"))
-    if not entries:
-        tracks = [{
-            "id": info_data.get("id"),
-            "title": info_data.get("title"),
-            "artist": info_data.get("uploader") or info_data.get("channel"),
-            "thumbnail": info_data.get("thumbnail") or "",
-            "album": None,
-        }]
-    else:
-        # Per-track metadata (title/artist/thumbnail) comes from the flat
-        # playlist entries, but the playlist is kept together on disk under
-        # the owner's name - the same <Owner>/<Playlist>/ shape the videos
-        # were downloaded into.
-        #
-        # Every entry is offered, not just the ones fetched this run. The
-        # run that downloads a track and the run that converts it are no
-        # longer required to be the same one - which is what was broken:
-        # a cancelled run downloaded 51 videos and converted none, and no
-        # later run would ever look at them again, because the archive
-        # filter had already removed them from this run's id list.
-        album = info_data.get("title") or info_data.get("playlist_title")
-        owner = (info_data.get("uploader") or info_data.get("channel")
-                 or info_data.get("uploader_id") or "Unknown_Channel")
-        tracks = [{
-            "id": entry.get("id"),
-            "title": entry.get("title"),
-            "artist": entry.get("uploader") or entry.get("channel"),
-            "folder_owner": owner,
-            "thumbnail": entry.get("thumbnail") or "",
-            "album": album,
-        } for entry in entries]
-
-    if not tracks:
-        return
-    if entries:
-        record_music_source(url, tracks)
-
-    def work():
-        # First the songs this run fetched, then the ones a previous run
-        # already stored: a playlist ends up holding all of its songs either
-        # way, each of them a name for one stored file.
-        _run_music_extractions(tracks, target_dir, keep_video)
-        linked = link_stored_songs(tracks)
-        if linked:
-            print(f"[youtube-music] linked {linked} song(s) already stored into their playlist")
-
-    threading.Thread(target=work, daemon=True, name="music-extract").start()
-
-def twitter_canonical_url(url):
-    """A post link from a Twitter mirror (fxtwitter.com, vxtwitter.com,
-    fixupx.com, faggotx.com, ... - anything that classify_url took for
-    Twitter) pointed back at x.com: gallery-dl only knows the real hosts and
-    rejects the rest as "Unsupported URL"."""
-    m = re.match(r"(?i)^https?://(?:[\w-]+\.)*([\w-]+\.\w+)(/[^/?#]+/status/\d+)", url.strip())
-    if not m or m.group(1).lower() in ("x.com", "twitter.com"):
-        return url
-    return "https://x.com" + m.group(2)
-
-
-def classify_url(url):
-    url_lower = url.lower()
-    if any(k in url_lower for k in ["youtube.com", "youtu.be"]):
-        return "youtube"
-    # Ahead of twitter: "x.com" is also the end of a profile like instagram.com/max.com.
-    elif "instagram.com" in url_lower or "instagr.am" in url_lower:
-        return "instagram"
-    elif any(k in url_lower for k in ["twitter.com", "x.com"]) or url.startswith("@"):
-        return "twitter"
-    elif "pixiv" in url_lower:
-        return "pixiv"
-    elif "danbooru" in url_lower:
-        return "danbooru"
-    elif "civitai.com" in url_lower:
-        return "civitai"
-    elif "patreon.com" in url_lower:
-        return "patreon"
-    elif "bsky.app" in url_lower or "bluesky" in url_lower:
-        return "bluesky"
-    elif "deviantart.com" in url_lower:
-        return "deviantart"
-    elif "discord.com" in url_lower or "discordapp.com" in url_lower:
-        return "discord"
-    elif "bilibili.com" in url_lower or "b23.tv" in url_lower:
-        return "bilibili"
-    return "unknown"
-
-
-# Bilibili links gallery-dl handles: the pictures of an article / opus post, a
-# user's article list and their favourited opus posts. Everything else on
-# bilibili.com (videos, a user's videos, collections, favourites, bangumi)
-# is yt-dlp's.
-BILIBILI_GALLERY_RE = re.compile(r"/opus/|/read/cv|space\.bilibili\.com/\d+/article|fid=opus", re.I)
-
-
-def resolve_bilibili_short_link(url):
-    """b23.tv is Bilibili's link shortener and has no extractor of its own in
-    yt-dlp; the page it redirects to does. Returns the link unchanged when the
-    redirect cannot be followed."""
-    link = url if re.match(r"^[a-z]+://", url, re.I) else "https://" + url
-    try:
-        parsed = urllib.parse.urlsplit(link)
-    except ValueError:
-        return url
-    # Hostname must BE the shortener: a substring test let any address that merely contained "b23.tv"
-    # make the server fetch it (internal hosts included).
-    if parsed.scheme not in ("http", "https") or (parsed.hostname or "").lower() != "b23.tv":
-        return url
-    try:
-        req = urllib.request.Request(link, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            return resp.geturl() or url
-    except Exception:
-        return url
-
-def parse_progress_metrics(category, clean_line):
-    stats = pipeline_stats[category]
-    speed_match = re.search(r'(\d+(?:\.\d+)?)\s*([KMGT]?i?B)/s', clean_line, re.IGNORECASE)
-    if speed_match:
-        val, unit = float(speed_match.group(1)), speed_match.group(2).upper()
-        mult = 1.0
-        if "K" in unit: mult = 1/1024
-        elif "G" in unit: mult = 1024
-        stats["rate_mbps"] = val * mult
-
-    if any(k in clean_line.lower() for k in ["[download] destination:", "downloading item", "writing"]):
-        stats["items_downloaded"] += 1
-        item_download_events.append(time.time())
-
-# yt-dlp's refusals of a single video, as it prints them: "ERROR: [youtube] <id>:
-# <why>". A channel or playlist run carries on past each one and exits 1 at the
-# end, which on its own made every run with one age-restricted video read
-# "Failed" - and said nothing about why.
-YOUTUBE_ERROR_LINE = re.compile(r"^ERROR: (?:\[[^\]]+\] )?(?:[A-Za-z0-9_-]{11}: )?(.*)")
-YOUTUBE_SKIP_REASONS = (
-    ("age_restricted", re.compile(r"confirm your age|inappropriate for some users", re.I)),
-    ("members_only", re.compile(r"members.only|join this channel|channel.s members", re.I)),
-    ("private", re.compile(r"private video|video is private", re.I)),
-    ("geo_blocked", re.compile(r"available in your country", re.I)),
-    ("not_released", re.compile(r"premieres in|live event will begin", re.I)),
-    ("unavailable", re.compile(r"video unavailable|this video is (?:no longer|not) available|"
-                               r"has been removed|been terminated|copyright", re.I)),
-)
-YOUTUBE_SKIP_LABELS = {"age_restricted": "age-restricted", "members_only": "members-only",
-                       "private": "private", "geo_blocked": "blocked in this country",
-                       "not_released": "not released yet", "unavailable": "unavailable",
-                       "error": "other error"}
-
-
-def youtube_skip_reason(line):
-    """Why yt-dlp gave up, from one output line: a key of YOUTUBE_SKIP_LABELS -
-    "error" for any other ERROR (a bot check, HTTP 403, a missing format) - or
-    None when the line is not an error at all."""
-    m = YOUTUBE_ERROR_LINE.match(line)
-    if not m:
-        return None
-    for key, pattern in YOUTUBE_SKIP_REASONS:
-        if pattern.search(m.group(1)):
-            return key
-    return "error"
-
-
-def youtube_skip_summary(skips, cookies_signed_out=False):
-    """ "11 videos skipped: 9 age-restricted, 2 other errors", or "". """
-    total = sum(skips.values())
-    if not total:
-        return ""
-    parts = [f"{n} {YOUTUBE_SKIP_LABELS.get(key, key)}{'s' if key == 'error' and n != 1 else ''}"
-             for key, n in sorted(skips.items(), key=lambda kv: (-kv[1], kv[0]))]
-    text = f"{total} video{'' if total == 1 else 's'} skipped: {', '.join(parts)}"
-    if cookies_signed_out and (skips.get("age_restricted") or skips.get("members_only")):
-        text += " (YouTube cookies are signed out)"
-    return text
-
-
-def download_outcome(category, returncode, skips, cookies_signed_out=False):
-    """(status, progress) for a finished downloader. yt-dlp exits 1 when any
-    video failed; when every failure was a known refusal of one video, the run
-    did all it could and is Completed, with the skips named. Anything
-    unexplained still fails."""
-    summary = youtube_skip_summary(skips, cookies_signed_out)
-    tail = f" - {summary}" if summary else ""
-    if returncode == 0 or (category == "youtube" and returncode == 1
-                           and skips and not skips.get("error")):
-        return "Completed", "100% Finished" + tail
-    return "Failed", f"Exited code {returncode}" + tail
-
-
-# Tool health for the dashboard's warning: the newest finished task per tool
-# decides. Finished downloads leave the task list after minutes while failed
-# ones stay for days, so the time of each tool's last success is kept apart
-# (tool_success.json); without it, old failures with successes in between read
-# as failures in a row. A tool is "failing" when that newest
-# run failed AND either the last TOOL_FAIL_STREAK runs all failed or the error
-# is one that means the tool itself is broken (every download would hit it).
-# It clears by itself as soon as one run of that tool completes.
-TOOL_FAIL_STREAK = 2
-TOOL_BROKEN_RE = re.compile(
-    r"requested format is not available|n.?challenge|\bejs\b|jsc?\b.*(?:solver|runtime)|"
-    r"traceback|modulenotfounderror|importerror|no module named|"
-    r"unable to extract|unsupported url: *$|executable.*not found", re.I)
-TOOL_ERROR_LINE_RE = re.compile(r"^ERROR:|\[error\]|^Traceback|Error\b|Exception\b", re.I)
-# The site answered and there is nothing to download: says nothing about the tool.
-TOOL_NO_CONTENT_RE = re.compile(r"No images for Member Id", re.I)
-
-
-def tool_for_category(category):
-    if category in ("youtube", "bilibili"):
-        return "yt-dlp"
-    return "PixivUtil2" if category == "pixiv" else "gallery-dl"
-
-
-def _task_error_text(task):
-    """The last error-looking line of a task's log, else its progress text."""
-    logs = list(task.get("logs") or [])
-    for line in reversed(logs):
-        if TOOL_ERROR_LINE_RE.search(line):
-            return line.strip()[:300]
-    return str(task.get("progress") or "")[:300]
-
-
-def newest_tool_successes(tasks, known=None):
-    """{tool: time of its newest completed run}, starting from `known`."""
-    out = dict(known or {})
-    for t in tasks:
-        if t.get("status") == "Completed":
-            tool = tool_for_category(t.get("category"))
-            out[tool] = max(out.get(tool, 0), get_completion_time(t))
-    return out
-
-
-def tool_health(tasks, last_success=None):
-    """{tool: {failing, error, task_id, url, since, failures}} for tools whose
-    recent runs fail. `tasks` is any iterable of task dicts; a tool with no
-    finished run, or whose newest run succeeded, is not listed. Runs the user
-    stopped, rate-limit stalls and pages without content (the site's doing, not
-    the tool's) are not runs of the tool and are ignored. `last_success`
-    ({tool: time}) covers completed runs that already left the list."""
-    last_success = last_success or {}
-    by_tool = {}
-    for t in tasks:
-        status = t.get("status")
-        if status not in ("Completed", "Failed"):
-            continue
-        if status == "Failed" and str(t.get("progress") or "").startswith("Rate limited"):
-            continue
-        if status == "Failed" and TOOL_NO_CONTENT_RE.search(_task_error_text(t)):
-            continue
-        tool = tool_for_category(t.get("category"))
-        if status == "Failed" and get_completion_time(t) <= last_success.get(tool, 0):
-            continue
-        by_tool.setdefault(tool, []).append(t)
-    out = {}
-    for tool, runs in by_tool.items():
-        runs.sort(key=get_completion_time, reverse=True)
-        if runs[0].get("status") != "Failed":
-            continue
-        streak = 0
-        for r in runs:
-            if r.get("status") != "Failed":
-                break
-            streak += 1
-        error = _task_error_text(runs[0])
-        if streak >= TOOL_FAIL_STREAK or TOOL_BROKEN_RE.search(error):
-            out[tool] = {"failing": True, "error": error, "task_id": runs[0].get("id"),
-                         "url": runs[0].get("url"), "since": get_completion_time(runs[0]),
-                         "failures": streak}
-    return out
-
-
-YOUTUBE_AUTH_COOKIES = {"SAPISID","__Secure-1PAPISID", "__Secure-3PAPISID"}
-
-
-def youtube_cookie_status(path=None):
-    """Whether yt-dlp will treat the YouTube cookie file as signed in, by its own
-    rule (extractor/youtube/_base.py, _has_auth_cookies): LOGIN_INFO plus one of
-    SAPISID / __Secure-1PAPISID / __Secure-3PAPISID. YouTube clears LOGIN_INFO
-    when it ends an exported session and leaves the rest, and yt-dlp then runs
-    signed out without a warning. Reads cookie names and expiry, never values."""
-    path = path or os.path.join(BASE_DIR, "cookies_youtube.txt")
-    out = {"present": False, "signed_in": False, "has_login_info": False,
-           "cookies": 0, "modified_at": None, "path": path}
-    names, now = set(), time.time()
-    try:
-        modified = os.stat(path).st_mtime
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                if line.startswith("#HttpOnly_"):
-                    line = line[len("#HttpOnly_"):]
-                elif line.startswith("#"):
-                    continue
-                fields = line.rstrip("\r\n").split("\t")
-                if len(fields) < 7 or not fields[0].lstrip(".").endswith("youtube.com"):
-                    continue
-                try:
-                    expires = int(float(fields[4] or 0))
-                except ValueError:
-                    expires = 0
-                if not expires or expires >= now:
-                    names.add(fields[5])
-    except OSError:
-        return out
-    out.update(present=True, modified_at=modified, cookies=len(names),
-               has_login_info="LOGIN_INFO" in names,
-               signed_in="LOGIN_INFO" in names and bool(names & YOUTUBE_AUTH_COOKIES))
-    return out
-
-
-def execute_download_task(task_id, url, category):
-    dest_path = os.path.join(DOWNLOADS_DIR, category)
-    # Overridden below for categories (youtube, civitai) where the exact
-    # download folder is computed up front. Everything else (gallery_dl,
-    # PixivUtil2) picks its own subfolder at runtime via its own naming
-    # template, so the category root is the best we can point the media
-    # browser at.
-    target_dir = dest_path
-    cookies_youtube_path = os.path.join(BASE_DIR, "cookies_youtube.txt")
-    cookies_twitter_path = os.path.join(BASE_DIR, "cookies_twitter.txt")
-    cookies_patreon_path = os.path.join(BASE_DIR, "cookies_patreon.txt")
-    cookies_deviantart_path = os.path.join(BASE_DIR, "cookies_deviantart.txt")
-    # A signed-in session gets 1080p; 4K, 1080p high-bitrate/60 fps, HDR and
-    # Dolby need a premium (大会员) account. Without the file: 480p at most.
-    cookies_bilibili_path = os.path.join(BASE_DIR, "cookies_bilibili.txt")
-    cookies_instagram_path = os.path.join(BASE_DIR, "cookies_instagram.txt")
-    pixiv_script_path = os.path.join(BASE_DIR, "PixivUtil2", "PixivUtil2.py")
-    
-    if category == "youtube":
-        # "yt-dual/<link>": the prefix stays in the task (what the dashboard
-        # shows and re-runs); from here on only the link itself is used.
-        url, dual = split_dual_link(url)
-        cookie_state = youtube_cookie_status(cookies_youtube_path)
-        signed_out = cookie_state["present"] and not cookie_state["signed_in"]
-        with task_lock:
-            if task_id in active_tasks:
-                active_tasks[task_id]["status"] = "Running"
-                mark_task_started(active_tasks[task_id])
-                active_tasks[task_id]["progress"] = "Extracting video metadata..."
-                active_tasks[task_id]["cookies_signed_out"] = signed_out
-                active_tasks[task_id].pop("skipped", None)
-                if signed_out:
-                    # Said up front, because yt-dlp itself never says it.
-                    active_tasks[task_id]["logs"].append(
-                        "[AtriHord] YouTube cookies are signed out (LOGIN_INFO is missing) - "
-                        "age-restricted and members-only videos will be skipped. "
-                        "Re-export them: Settings > Download behaviour.")
-
-        # Step 1: Extract Metadata (No Download)
-        info_cmd = [
-            sys.executable, "-u", "-m", "yt_dlp",
-            "--dump-single-json",
-            # Playlist context on a video link must not expand the download.
-            "--no-playlist",
-            "--flat-playlist",
-            "--no-warnings"
-        ]
-        if os.path.exists(cookies_youtube_path):
-            info_cmd.extend(["--cookies", cookies_youtube_path])
-        info_cmd.append(url)
-
-        try:
-            info_result = subprocess.run(info_cmd, capture_output=True, text=True, check=True)
-            info_data = json.loads(info_result.stdout)
-        except Exception as e:
-            # A CalledProcessError's own text is just the command line; what
-            # went wrong is yt-dlp's last ERROR line.
-            errors = [l.strip() for l in (getattr(e, "stderr", None) or "").splitlines()
-                      if l.startswith("ERROR:")]
-            detail = errors[-1][len("ERROR:"):].strip()[:240] if errors else str(e)
-            reason = youtube_skip_reason(errors[-1]) if errors else None
-            with task_lock:
-                if task_id in active_tasks:
-                    task = active_tasks[task_id]
-                    task["status"] = "Failed"
-                    task["completed_at"] = time.time()
-                    progress = f"Failed to extract metadata: {detail}"
-                    if reason and reason != "error":
-                        task["skipped"] = {reason: 1}
-                        if reason in ("age_restricted", "members_only") and task.get("cookies_signed_out"):
-                            progress += " (YouTube cookies are signed out)"
-                    task["progress"] = progress
-                    task["logs"].extend(errors[-5:])
-            return
-
-        # Step 2: Determine Folder Structure in Python
-        _type = info_data.get("_type", "video")
-        
-        is_playlist = _type == "playlist" or "entries" in info_data
-        # A channel page and a real playlist BOTH come back as
-        # _type == "playlist" from the same "youtube:tab" extractor, so the
-        # extractor name can't tell them apart. What does: for a channel the
-        # top-level id IS the channel id (UC...), while a playlist's id is
-        # its list id (PL... / OLAK5uy_...) and differs from channel_id.
-        top_id = info_data.get("id")
-        is_channel = bool(top_id) and top_id == info_data.get("channel_id")
-
-        if is_channel:
-            channel_name = info_data.get("uploader") or info_data.get("channel") or info_data.get("uploader_id") or "Unknown_Channel"
-            folder_parts = [sanitize_folder_name(channel_name)]
-        elif is_playlist:
-            # Playlists nest as <Owner>/<Playlist>/ (replacing the older flat
-            # "Owner____Playlist"), so everything by one uploader groups
-            # under a single folder.
-            uploader = info_data.get("uploader") or info_data.get("channel") or info_data.get("uploader_id") or "Unknown_Channel"
-            title = info_data.get("title") or info_data.get("playlist_title") or "Unknown_Playlist"
-            folder_parts = [sanitize_folder_name(uploader), sanitize_folder_name(title)]
-        else:
-            uploader = info_data.get("uploader") or info_data.get("channel") or info_data.get("uploader_id") or "Unknown_Channel"
-            folder_parts = [sanitize_folder_name(uploader)]
-
-        target_dir = os.path.join(dest_path, *folder_parts)
-        youtube_archive_path = os.path.join(dest_path, ".yt_dlp_archive.txt")
-        # A dual run cannot use the shared archive: it lists every video ever
-        # downloaded, so the videos of songs already kept as music - exactly
-        # what such a run is for - would be skipped. Its own archive still
-        # lets a requeued run resume, and is merged into the shared one when
-        # the run ends, so a later plain download skips what this one got.
-        run_archive_path = (os.path.join(dest_path, f".yt_dlp_archive.dual-{task_id}.txt")
-                            if dual else youtube_archive_path)
-
-        # For a playlist/channel resume, filter out video IDs already
-        # recorded in the archive *before* invoking yt-dlp at all, and pass
-        # only the missing videos as explicit URLs. This is what actually
-        # avoids per-video extraction requests (webpage + player API calls)
-        # for already-downloaded videos on a resume - --download-archive
-        # alone still lets yt-dlp fully extract every playlist entry before
-        # it notices the file already exists, which burns API calls for
-        # nothing and works against the whole point of the rate limiter.
-        download_urls = [url]
-        # Which video IDs this run actually fetches - used afterward to
-        # convert only those to audio for a YouTube Music playlist.
-        downloaded_ids = None
-        if is_playlist:
-            already_downloaded_ids = set()
-            if os.path.exists(youtube_archive_path):
-                try:
-                    with open(youtube_archive_path, "r", encoding="utf-8") as f:
-                        for line in f:
-                            parts = line.strip().split()
-                            if len(parts) == 2 and parts[0] == "youtube":
-                                already_downloaded_ids.add(parts[1])
-                except Exception:
-                    pass
-
-            if dual:
-                # Done means a song AND a video, not "downloaded once".
-                already_downloaded_ids = dual_complete_ids()
-
-            entry_ids = flatten_youtube_entries(info_data.get("entries"))
-            if entry_ids:
-                remaining_ids = [vid for vid in entry_ids if vid not in already_downloaded_ids]
-                if not remaining_ids:
-                    with task_lock:
-                        if task_id in active_tasks:
-                            active_tasks[task_id]["status"] = "Completed"
-                            active_tasks[task_id]["completed_at"] = time.time()
-                            active_tasks[task_id]["progress"] = (
-                                "Every song is already here as music and as video" if dual
-                                else "All videos already downloaded (skipped, no API calls made)")
-                            active_tasks[task_id]["media_path"] = os.path.relpath(target_dir, DOWNLOADS_DIR).replace(os.sep, "/")
-                    # Downloaded is not the same as converted. Re-submitting
-                    # the playlist is the natural way to ask for a stalled
-                    # one to be finished, so let this path pick up any
-                    # videos still waiting for their audio.
-                    maybe_spawn_youtube_music_extraction(url, info_data, target_dir, None, keep_video=dual)
-                    return
-                download_urls = [f"https://www.youtube.com/watch?v={vid}" for vid in remaining_ids]
-                downloaded_ids = remaining_ids
-
-        # Step 3: Run full download directly inside computed directory.
-        # --continue (resume partial files) and a shared --download-archive
-        # are what let this pick back up at the interrupted video instead of
-        # restarting from scratch whenever a task gets requeued (server
-        # restart recovery) or aborted and retried.
-        cmd = [
-            sys.executable, "-u", "-m", "yt_dlp", "--remote-components", "ejs:github",
-            "--no-playlist",
-            "--newline",
-            "--continue",
-            "--download-archive", run_archive_path,
-            # The id is in the filename, but a filename is the one piece of
-            # a file anyone can change. --embed-metadata writes the source
-            # URL into the container's own tags (yt-dlp's PURL field), so a
-            # renamed or re-filed video still knows what it is - the same
-            # record the extracted audio carries. Costs one stream-copy
-            # remux per video, which is nothing next to fetching it.
-            "--embed-metadata", "--no-write-comments",
-            "-P", target_dir,
-            # .180B: cut the title at 180 BYTES (on a character boundary). A
-            # title in "bold" Unicode letters is 4 bytes a character and went
-            # past the 255-byte name limit ("File name too long").
-            "-o", "%(title).180B [%(id)s].%(ext)s"
-        ]
-        if is_playlist:
-            rate_limit_guard = os.path.join(BASE_DIR, "youtube_rate_limit_guard.py")
-            # %(filepath)q lets the guard tell a genuinely fresh download
-            # apart from an entry yt-dlp skipped because it (or the archive
-            # entry) already existed on disk from a previous run - only the
-            # former should count toward the rate limit / trigger a sleep.
-            exec_cmd = f"{shlex.quote(sys.executable)} {shlex.quote(rate_limit_guard)} %(filepath)q"
-            cmd.extend(["--exec", exec_cmd])
-            if dual or "music.youtube.com" in url.lower():
-                # Convert each track as it lands. The end-of-run extraction
-                # below still exists as a backstop, but on a playlist this
-                # size it would be the FIRST audio to appear after eleven
-                # hours of downloading - and nothing at all if the run were
-                # stopped before then.
-                music_hook = os.path.join(BASE_DIR, "youtube_music_hook.py")
-                cmd.extend(["--exec",
-                            f"{shlex.quote(sys.executable)} {shlex.quote(music_hook)} "
-                            f"%(filepath)q %(id)q %(title)q %(uploader)q %(thumbnail)q"
-                            + (" --keep-video" if dual else "")])
-        if os.path.exists(cookies_youtube_path):
-            cmd.extend(["--cookies", cookies_youtube_path])
-        cmd.extend(download_urls)
-
-    elif category == "twitter":
-        target_url = twitter_canonical_url(url)
-        if target_url.startswith("@"):
-            handle = target_url.lstrip("@").strip()
-            target_url = f"https://x.com/{handle}/media"
-
-        cmd = [
-            sys.executable, "-u", "-m", "gallery_dl",
-            "-o", f"base-directory={dest_path}",
-            "-o", 'directory=["@{author[name]}"]'
-        ]
-        if os.path.exists(cookies_twitter_path):
-            cmd.extend(["--cookies", cookies_twitter_path])
-        cmd.append(target_url)
-
-    elif category == "pixiv":
-        artist_match = re.search(r'pixiv\.net/(?:[a-zA-Z]+/)?users/(\d+)', url)
-        artwork_match = re.search(r'pixiv\.net/(?:[a-zA-Z]+/)?artworks/(\d+)', url)
-
-        pixiv_python_executable = os.path.join(BASE_DIR, "PixivUtil2", "pixiv_venv", "bin", "python")
-
-        if artist_match:
-            artist_id = artist_match.group(1)
-            cmd = [pixiv_python_executable, "-u", pixiv_script_path, "-s", "1", artist_id, "-x"]
-        elif artwork_match:
-            artwork_id = artwork_match.group(1)
-            cmd = [pixiv_python_executable, "-u", pixiv_script_path, "-s", "2", artwork_id, "-x"]
-        else:
-            with task_lock:
-                if task_id in active_tasks:
-                    active_tasks[task_id]["status"] = "Failed"
-                    active_tasks[task_id]["completed_at"] = time.time()
-                    active_tasks[task_id]["progress"] = "Unsupported or invalid Pixiv URL format."
-            return
-
-    elif category == "danbooru":
-        cmd = [
-            sys.executable, "-u", "-m", "gallery_dl",
-            "-o", f"base-directory={dest_path}",
-            "-o", 'directory=["{search_tags}"]',
-            url
-        ]
-
-    elif category == "bluesky":
-        cmd = [
-            sys.executable, "-u", "-m", "gallery_dl",
-            "-o", f"base-directory={dest_path}",
-            "-o", 'directory=["@{author[handle]}"]',
-            url
-        ]
-
-    elif category == "patreon":
-        cmd = [
-            sys.executable, "-u", "-m", "gallery_dl",
-            "-o", f"base-directory={dest_path}",
-            "-o", 'directory=["{creator}"]'
-        ]
-        if os.path.exists(cookies_patreon_path):
-            cmd.extend(["--cookies", cookies_patreon_path])
-        cmd.append(url)
-
-    elif category == "instagram":
-        # Instagram sends everyone without a session to its login page.
-        if not os.path.exists(cookies_instagram_path):
-            with task_lock:
-                if task_id in active_tasks:
-                    active_tasks[task_id]["status"] = "Failed"
-                    active_tasks[task_id]["completed_at"] = time.time()
-                    active_tasks[task_id]["progress"] = "Instagram needs a signed-in cookie file (cookies_instagram.txt)."
-            return
-        # Post id first: the leading digits are what image_dedup.py groups a post
-        # by and what orders posts; the shortcode is what the post's URL is made of.
-        cmd = [
-            sys.executable, "-u", "-m", "gallery_dl",
-            "-o", f"base-directory={dest_path}",
-            "-o", 'directory=["@{username}"]',
-            "-o", "filename={post_id}_{num}_{post_shortcode}.{extension}",
-            "--cookies", cookies_instagram_path,
-            url
-        ]
-    elif category == "deviantart":
-        cmd = [
-            sys.executable, "-u", "-m", "gallery_dl",
-            "-o", f"base-directory={dest_path}",
-            "-o", 'directory=["{author[username]}"]'
-        ]
-        if os.path.exists(cookies_deviantart_path):
-            cmd.extend(["--cookies", cookies_deviantart_path])
-        cmd.append(url)
-
-    elif category == "civitai":
-        info_cmd = [
-            sys.executable, "-u", "-m", "gallery_dl",
-            "-j", url
-        ]
-        
-        uploader = "Unknown_User"
-        model_name = "Unknown_Model"
-
-        try:
-            info_result = subprocess.run(info_cmd, capture_output=True, text=True, check=True)
-            raw_data = json.loads(info_result.stdout)
-            
-            # gallery_dl gibt eine verschachtelte Liste aus: [[2, meta_dict], [3, url, meta_dict]]
-            meta = {}
-            if isinstance(raw_data, list):
-                for entry in raw_data:
-                    if isinstance(entry, list):
-                        for item in entry:
-                            if isinstance(item, dict) and "category" in item:
-                                meta = item
-                                break
-                    if meta:
-                        break
-
-            if meta:
-                # 1. Uploader auslesen
-                user_obj = meta.get("user")
-                if isinstance(user_obj, dict):
-                    uploader = user_obj.get("username") or uploader
-                elif isinstance(user_obj, str):
-                    uploader = user_obj
-
-                if uploader == "Unknown_User":
-                    uploader = meta.get("username") or meta.get("author") or uploader
-
-                # 2. Modellname / Post / ID auslesen
-                model_obj = meta.get("model")
-                if isinstance(model_obj, dict):
-                    model_name = model_obj.get("name") or model_name
-
-                if model_name == "Unknown_Model":
-                    file_obj = meta.get("file") if isinstance(meta.get("file"), dict) else {}
-                    post_id = file_obj.get("postId")
-                    
-                    if meta.get("modelName"):
-                        model_name = meta.get("modelName")
-                    elif meta.get("title"):
-                        model_name = meta.get("title")
-                    elif post_id:
-                        model_name = f"Post_{post_id}"
-                    elif meta.get("id"):
-                        model_name = f"Image_{meta.get('id')}"
-
-        except Exception:
-            pass
-
-        folder_name = sanitize_folder_name(f"{uploader}____{model_name}")
-        target_dir = os.path.join(dest_path, folder_name)
-
-        cmd = [
-            sys.executable, "-u", "-m", "gallery_dl",
-            "-o", f"base-directory={target_dir}",
-            "-o", 'directory=[]',
-            url
-        ]
-
-    elif category == "bilibili":
-        link = resolve_bilibili_short_link(url)
-        if BILIBILI_GALLERY_RE.search(link):
-            # gallery-dl's default directory starts with the category, so
-            # with downloads/ as the base this lands in downloads/bilibili/.
-            cmd = [sys.executable, "-u", "-m", "gallery_dl",
-                   "-o", f"base-directory={DOWNLOADS_DIR}", link]
-            if os.path.exists(cookies_bilibili_path):
-                cmd.extend(["--cookies", cookies_bilibili_path])
-        else:
-            # Same shape as a YouTube video download: one folder per uploader,
-            # the id in the name, and an archive so a re-run or a user's video
-            # list only fetches what is missing.
-            cmd = [
-                sys.executable, "-u", "-m", "yt_dlp",
-                "--newline", "--continue",
-                "--download-archive", os.path.join(dest_path, ".yt_dlp_archive.txt"),
-                "--embed-metadata", "--no-write-comments",
-                "-P", dest_path,
-                "-o", "%(uploader,uploader_id|Unknown_Uploader).180B/%(title).180B [%(id)s].%(ext)s",
-            ]
-            if os.path.exists(cookies_bilibili_path):
-                cmd.extend(["--cookies", cookies_bilibili_path])
-            cmd.append(link)
-
-    else:
-        cmd = [sys.executable, "-u", "-m", "gallery_dl", "--directory", dest_path, url]
-
-    media_path = os.path.relpath(target_dir, DOWNLOADS_DIR).replace(os.sep, "/")
-
-    with task_lock:
-        if task_id in active_tasks:
-            active_tasks[task_id]["status"] = "Running"
-            mark_task_started(active_tasks[task_id])
-            active_tasks[task_id]["progress"] = "Initiating process..."
-            active_tasks[task_id]["media_path"] = media_path
-
-    # gallery-dl / yt-dlp update themselves (tool_updater.py): never start one
-    # while pip is swapping its package.
-    TOOL_UPDATER.before_launch(cmd)
-
-    env = os.environ.copy()
-    env["PYTHONUNBUFFERED"] = "1"
-
-    # Stopped for a restart while it slept off a rate limit: go on from the position it was at.
-    with task_lock:
-        cursor = (active_tasks.get(task_id) or {}).pop("resume_cursor", None)
-    if cursor and "gallery_dl" in cmd:
-        at = cmd.index("gallery_dl") + 1
-        cmd = cmd[:at] + ["-o", cursor] + cmd[at:]
-
-    try:
-        proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, bufsize=1, env=env, cwd=dest_path
-        )
-        with task_lock:
-            running_processes[task_id] = proc
-
-        stall_detector = RateLimitStallDetector(dest_path)
-        stalled_on_rate_limit = False
-        skips = {}
-
-        for line in iter(proc.stdout.readline, ''):
-            clean_line = line.strip()
-            if not clean_line:
-                continue
-
-            if stall_detector.observe(clean_line):
-                stalled_on_rate_limit = True
-            skip = youtube_skip_reason(clean_line) if category == "youtube" else None
-
-            with task_lock:
-                if task_id not in active_tasks:
-                    break
-                active_tasks[task_id]["logs"].append(clean_line)
-                if skip:
-                    # Counted from the stream: the log keeps only its last
-                    # MAX_LOG_LINES lines.
-                    skips[skip] = skips.get(skip, 0) + 1
-                    active_tasks[task_id]["skipped"] = dict(skips)
-                if "%" in clean_line:
-                    match = re.search(r'(\d{1,3}\.\d%)', clean_line)
-                    if match:
-                        active_tasks[task_id]["progress"] = f"Downloading: {match.group(1)}"
-                else:
-                    active_tasks[task_id]["progress"] = clean_line[:60]
-                parse_progress_metrics(category, clean_line)
-
-            if stalled_on_rate_limit:
-                print(f"[Warning] {category} task {task_id} rate-limited with no progress "
-                      f"between waits - stopping it: {url}")
-                with task_lock:
-                    if task_id in active_tasks:
-                        active_tasks[task_id]["status"] = "Failed"
-                        active_tasks[task_id]["completed_at"] = time.time()
-                        # Nothing is lost by stopping: already-downloaded
-                        # files are skipped on a re-run, so retrying later
-                        # picks up exactly where this left off.
-                        active_tasks[task_id]["progress"] = (
-                            "Rate limited with no progress - stopped, retry later")
-                proc.terminate()
-                break
-
-        proc.wait()
-
-        task_started_at, finished_ok = None, False
-        with task_lock:
-            running_processes.pop(task_id, None)
-            # A stall stop has already written its own status and message;
-            # don't overwrite it with the kill's exit code. Same for a
-            # shutdown, which has already re-queued this task to resume on
-            # the next start - "Failed, exited code -9" would undo that.
-            if (task_id in active_tasks and not stalled_on_rate_limit
-                    and not SHUTTING_DOWN.is_set()
-                    and active_tasks[task_id]["status"] != "Terminated"):
-                task_started_at = active_tasks[task_id].get("started_at") or active_tasks[task_id].get("created_at")
-                status, progress = download_outcome(category, proc.returncode, skips,
-                                                    active_tasks[task_id].get("cookies_signed_out"))
-                if status == "Failed":
-                    TOOL_UPDATER.download_failed(cmd)
-                active_tasks[task_id]["status"] = status
-                active_tasks[task_id]["completed_at"] = time.time()
-                active_tasks[task_id]["progress"] = progress
-                finished_ok = status == "Completed"
-                summary = youtube_skip_summary(skips, active_tasks[task_id].get("cookies_signed_out"))
-                if summary:
-                    # Closes the log too - the ERROR lines are what someone
-                    # opening "View Logs" sees.
-                    active_tasks[task_id]["logs"].append(f"[AtriHord] {summary}")
-
-        if finished_ok and task_started_at:
+def library_intake(target_dir, since, category):
+    """New files have arrived in target_dir (a download, begun at `since`): the lists, the day's volume and the caches
+    hear of them, then the background work on new files gets them. Called by modules/downloads; what listens to
+    "download.finished" gets (category, [{"root", "path"}, ...]) afterwards."""
+    new_paths = scan_new_media_since(target_dir, since)
+    if new_paths:
+        recent_media_store.record_recent_media(BASE_DIR, new_paths)
+        # Feeds "Downloaded (24h)" without anyone having to walk
+        # the library for it. These inodes were just read by
+        # scan_new_media_since, so the stats come from cache.
+        produced = 0
+        for item in new_paths:
+            full = resolve_media_path(item.get("root") or DEFAULT_ROOT_ID,
+                                      item.get("path") or "")
             try:
-                new_paths = scan_new_media_since(target_dir, task_started_at)
-                if new_paths:
-                    recent_media_store.record_recent_media(BASE_DIR, new_paths)
-                    # Feeds "Downloaded (24h)" without anyone having to walk
-                    # the library for it. These inodes were just read by
-                    # scan_new_media_since, so the stats come from cache.
-                    produced = 0
-                    for item in new_paths:
-                        full = resolve_media_path(item.get("root") or DEFAULT_ROOT_ID,
-                                                  item.get("path") or "")
-                        try:
-                            produced += os.stat(full).st_size if full else 0
-                        except OSError:
-                            pass
-                    record_download_volume(produced)
-                    # A finished download is the main way the library grows,
-                    # and until now nothing told the search index about it -
-                    # only the short TTL did, by re-walking every root. Saying
-                    # so explicitly is what lets that TTL be long.
-                    invalidate_media_caches()
-                    # Posts that are one picture cut into pieces, joined in
-                    # the background (post_stitch.py).
-                    # Then, once the pieces are joined (a joined picture is a
-                    # picture too), the same picture twice is looked for
-                    # (image_dedup.py).
-                    dedup_next = ((lambda: image_dedup_after_download(new_paths))
-                                  if image_dedup_enabled() else None)
-                    if category == "twitter" and twitter_stitch_enabled():
-                        stitch_after_download(new_paths, then=dedup_next)
-                    elif dedup_next:
-                        dedup_next()
-                    # User, 2026-10-18: repeating intros/outros are looked for
-                    # in the folders that just got a new video (video_trim.py).
-                    _video_trim.enqueue_paths(new_paths)
-            except Exception as e:
-                print(f"[Warning] Failed to update recent-media list for task {task_id}: {str(e)}")
+                produced += os.stat(full).st_size if full else 0
+            except OSError:
+                pass
+        record_download_volume(produced)
+        # A finished download is the main way the library grows,
+        # and until now nothing told the search index about it -
+        # only the short TTL did, by re-walking every root. Saying
+        # so explicitly is what lets that TTL be long.
+        invalidate_media_caches()
+        # Posts that are one picture cut into pieces, joined in
+        # the background (post_stitch.py).
+        # Then, once the pieces are joined (a joined picture is a
+        # picture too), the same picture twice is looked for
+        # (image_dedup.py).
+        dedup_next = ((lambda: image_dedup_after_download(new_paths))
+                      if image_dedup_enabled() else None)
+        if category == "twitter" and twitter_stitch_enabled():
+            stitch_after_download(new_paths, then=dedup_next)
+        elif dedup_next:
+            dedup_next()
+        # User, 2026-10-18: repeating intros/outros are looked for
+        # in the folders that just got a new video (video_trim.py).
+        _video_trim.enqueue_paths(new_paths)
+        modules_emit("download.finished", category, new_paths)
 
-        # Not gated on the exit code: a cancelled or rate-limited YouTube
-        # Music run leaves finished videos behind, and leaving them
-        # unconverted in youtube/ is how a stopped playlist used to end up
-        # with nothing in youtube_music/ at all - permanently, since a retry
-        # skips them via the download archive.
-        if category == "youtube":
-            if dual:
-                merge_download_archive(run_archive_path, youtube_archive_path)
-            maybe_spawn_youtube_music_extraction(url, info_data, target_dir, downloaded_ids, keep_video=dual)
-
-    except Exception as e:
-        with task_lock:
-            running_processes.pop(task_id, None)
-            if task_id in active_tasks:
-                active_tasks[task_id]["status"] = "Failed"
-                active_tasks[task_id]["completed_at"] = time.time()
-                active_tasks[task_id]["progress"] = str(e)
-
-# -------------------------------------------------------------------
-# Queues & State Persistence
-# -------------------------------------------------------------------
-
-def get_completion_time(task):
-    return task.get("completed_at") or task.get("created_at") or 0
-
-def _load_tool_success():
-    try:
-        with open(TOOL_SUCCESS_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return {k: float(v) for k, v in data.items()}
-    except FileNotFoundError:
-        return {}
-    except Exception as e:
-        print(f"[Warning] Failed to load {TOOL_SUCCESS_FILE}: {e}")
-        return {}
-
-
-_tool_success = _load_tool_success()
-
-
-def remember_tool_success():
-    """Keep each tool's newest success before the task is cleaned up. Call inside task_lock."""
-    global _tool_success
-    newest = newest_tool_successes(active_tasks.values(), _tool_success)
-    if newest == _tool_success:
-        return
-    _tool_success = newest
-    try:
-        with open(TOOL_SUCCESS_FILE + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(newest, f, indent=1)
-        os.replace(TOOL_SUCCESS_FILE + ".tmp", TOOL_SUCCESS_FILE)
-    except Exception as e:
-        print(f"[Warning] Failed to save {TOOL_SUCCESS_FILE}: {e}")
-
-
-def cleanup_completed_tasks():
-    """Löscht alte Tasks. Muss innerhalb eines task_lock-Blocks aufgerufen werden!"""
-    now = time.time()
-    finished = sorted((t for t in active_tasks.values()
-                       if t.get("status") in ("Completed", "Terminated", "Failed")),
-                      key=get_completion_time)
-    to_delete = set()
-
-    # Failed: kept FAILED_TASK_KEEP_SECONDS (at most FAILED_TASK_MAX), so it
-    # can still be run again later. Gone sooner when it no longer means
-    # anything: a later run of the same link completed, or the same link
-    # failed again (only its newest failure is listed).
-    completed_at = {}
-    newest_failed = {}
-    for t in finished:
-        if t.get("status") == "Completed":
-            completed_at[t.get("url")] = max(completed_at.get(t.get("url"), 0), get_completion_time(t))
-        elif t.get("status") == "Failed":
-            newest_failed[t.get("url")] = t["id"]   # sorted oldest first: the last one wins
-    failed = [t for t in finished if t.get("status") == "Failed"]
-    for task in failed:
-        task_time = get_completion_time(task)
-        if (task_time == 0 or now - task_time > FAILED_TASK_KEEP_SECONDS
-                or newest_failed.get(task.get("url")) != task["id"]
-                or completed_at.get(task.get("url"), 0) >= task_time):
-            to_delete.add(task["id"])
-    kept_failed = [t for t in failed if t["id"] not in to_delete]
-    for task in kept_failed[:max(0, len(kept_failed) - FAILED_TASK_MAX)]:
-        to_delete.add(task["id"])
-
-    # Completed and Terminated: a short while, as before.
-    completed_tasks = [t for t in finished if t.get("status") != "Failed"]
-    for task in completed_tasks:
-        task_time = get_completion_time(task)
-        if task_time == 0 or (now - task_time > MAX_COMPLETED_AGE_SECONDS):
-            to_delete.add(task["id"])
-
-    remaining = [t for t in completed_tasks if t["id"] not in to_delete]
-    if len(remaining) > MAX_COMPLETED_TASKS:
-        overflow_count = len(remaining) - MAX_COMPLETED_TASKS
-        for task in remaining[:overflow_count]:
-            to_delete.add(task["id"])
-
-    for task_id in to_delete:
-        del active_tasks[task_id]
-
-_state_file_lock = threading.RLock()      # the shutdown handler may save in the middle of a save
-_state_saves = {"taken": 0, "written": 0}
-
-
-def save_state():
-    """Bereinigt und speichert den Zustand atomar ab."""
-    with task_lock:
-        remember_tool_success()
-        cleanup_completed_tasks()
-        serializable_data = []
-        for task in active_tasks.values():
-            task_copy = task.copy()
-            if isinstance(task_copy.get("logs"), deque):
-                task_copy["logs"] = list(task_copy["logs"])
-            serializable_data.append(task_copy)
-        _state_saves["taken"] += 1
-        number = _state_saves["taken"]
-
-    # One writer at a time: two at once shared the temp file, and the second
-    # found it already renamed away. Never the older list over the newer one.
-    with _state_file_lock:
-        if number < _state_saves["written"]:
-            return
-        temp_file = TASKS_STATE_FILE + ".tmp"
-        try:
-            with open(temp_file, "w", encoding="utf-8") as f:
-                json.dump(serializable_data, f, indent=2, ensure_ascii=False)
-            os.replace(temp_file, TASKS_STATE_FILE)
-            _state_saves["written"] = number
-        except Exception as e:
-            print(f"[Error] Fehlschlag beim Speichern von {TASKS_STATE_FILE}: {str(e)}")
-
-def load_state():
-    """Stellt gespeicherte Tasks wieder her."""
-    if not os.path.exists(TASKS_STATE_FILE):
-        return
-
-    try:
-        with open(TASKS_STATE_FILE, "r", encoding="utf-8") as f:
-            tasks_list = json.load(f)
-    except Exception as e:
-        print(f"[Warning] Failed to load {TASKS_STATE_FILE}: {str(e)}")
-        return
-
-    with task_lock:
-        # A download that was waiting out a rate limit had its pipeline: it gets it back first.
-        for task in sorted(tasks_list, key=lambda t: not t.get("resume_not_before")):
-            task_id = task.get("id")
-            category = task.get("category")
-            status = task.get("status")
-
-            if not task_id or not category:
-                continue
-
-            if "logs" in task and isinstance(task["logs"], list):
-                task["logs"] = deque(task["logs"], maxlen=MAX_LOG_LINES)
-            else:
-                task["logs"] = deque(maxlen=MAX_LOG_LINES)
-
-            active_tasks[task_id] = task
-            if status in ("Queued", "Running"):
-                task["status"] = "Queued"
-                task["progress"] = "Queued (Recovered)"
-                if category in pipelines:
-                    pipelines[category].put(task_id)
-
-# -------------------------------------------------------------------
-# Pipeline Usage Tracking (persisted, lock-enforced access)
-# -------------------------------------------------------------------
-
-def _read_usage_unlocked():
-    if not os.path.exists(USAGE_FILE):
-        return {}
-    with open(USAGE_FILE, "r", encoding="utf-8") as f:
-        return json.load(f)
-
-def _write_usage_unlocked(data):
-    temp_file = USAGE_FILE + ".tmp"
-    with open(temp_file, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-    os.replace(temp_file, USAGE_FILE)
-
-def _prune_usage(data):
-    """Entfernt Tageseintraege, die aelter als USAGE_RETENTION_DAYS sind. Reine Funktion."""
-    cutoff = date.today() - timedelta(days=USAGE_RETENTION_DAYS - 1)
-    pruned = {}
-    for cat, days in data.items():
-        kept_days = {
-            day_str: count for day_str, count in days.items()
-            if _safe_parse_date(day_str) and _safe_parse_date(day_str) >= cutoff
-        }
-        if kept_days:
-            pruned[cat] = kept_days
-    return pruned
-
-def _safe_parse_date(day_str):
-    try:
-        return date.fromisoformat(day_str)
-    except (ValueError, TypeError):
-        return None
-
-def record_pipeline_usage(category):
-    """Einziger Weg, die Nutzung einer Pipeline zu erhoehen."""
-    today_str = date.today().isoformat()
-    with usage_lock:
-        try:
-            data = _read_usage_unlocked()
-        except Exception as e:
-            print(f"[Warning] Failed to read {USAGE_FILE}: {str(e)}")
-            data = {}
-        data.setdefault(category, {})
-        data[category][today_str] = data[category].get(today_str, 0) + 1
-        data = _prune_usage(data)
-        try:
-            _write_usage_unlocked(data)
-        except Exception as e:
-            print(f"[Warning] Failed to write {USAGE_FILE}: {str(e)}")
-
-def get_weekly_usage():
-    """Einziger Weg, die Nutzung der letzten USAGE_RETENTION_DAYS Tage zu lesen."""
-    with usage_lock:
-        try:
-            data = _read_usage_unlocked()
-        except Exception as e:
-            print(f"[Warning] Failed to read {USAGE_FILE}: {str(e)}")
-            data = {}
-        pruned = _prune_usage(data)
-        if pruned != data:
-            try:
-                _write_usage_unlocked(pruned)
-            except Exception as e:
-                print(f"[Warning] Failed to write {USAGE_FILE}: {str(e)}")
-        return {
-            cat: sum(pruned.get(cat, {}).values())
-            for cat in ALL_CATEGORIES
-        }
 
 # -------------------------------------------------------------------
 # System Stats (CPU/RAM/Network/Disk) — sampled in the background so the
 # polled /api/system-stats endpoint just reads a cached snapshot.
 # -------------------------------------------------------------------
 
-def count_items_last_minutes(minutes):
-    """Muss innerhalb eines task_lock-Blocks aufgerufen werden!"""
-    cutoff = time.time() - minutes * 60
-    while item_download_events and item_download_events[0] < cutoff:
-        item_download_events.popleft()
-    return len(item_download_events)
 
 # --- "Downloaded (24h)" ----------------------------------------------------
 # This used to be a full os.walk of DOWNLOADS_DIR with a stat() per file, run
@@ -2934,8 +1464,8 @@ def stats_sampler_loop():
         vm = psutil.virtual_memory()
         disk = psutil.disk_usage(DOWNLOADS_DIR)
 
-        with task_lock:
-            items_60 = count_items_last_minutes(60)
+        items_in = module_feature("downloads.items_last_minutes")
+        items_60 = items_in(60) if items_in else 0
 
         update = {
             "cpu_percent": round(cpu, 1),
@@ -2959,159 +1489,14 @@ def stats_sampler_loop():
         with system_stats_lock:
             SYSTEM_STATS.update(update)
 
-def worker_fallback(task_id, url, category):
-    RESTART.hold_while_draining()      # stays Queued (and persisted) until the restart
-    with task_lock:
-        if task_id in active_tasks:
-            active_tasks[task_id]["status"] = "Running"
-            mark_task_started(active_tasks[task_id])
-    save_state()
-    execute_download_task(task_id, url, category)
-    save_state()
-
-def wait_for_rate_limit_reset(task_id):
-    """A task a restart took out of a rate-limit wait sits out the rest of it first. It holds its pipeline
-    as it did before, but stays Queued: another restart does not wait for it, and Terminate works."""
-    while True:
-        RESTART.hold_while_draining()
-        with task_lock:
-            task = active_tasks.get(task_id)
-            until = (task or {}).get("resume_not_before")
-            if not until or task.get("status") != "Queued" or time.time() >= until:
-                if task:
-                    task.pop("waiting_for_rate_limit", None)
-                return
-            task["waiting_for_rate_limit"] = True
-            task["progress"] = "Waiting for the rate limit until " + time.strftime("%H:%M", time.localtime(until))
-        if SHUTTING_DOWN.wait(min(1.0, max(0.05, until - time.time()))):
-            return
-
-def worker_loop(category):
-    q = pipelines[category]
-    while True:
-        task_id = q.get()
-        if task_id is None:
-            break
-        # A restart is pending: leave the task Queued - it is in tasks.json and
-        # the next process requeues it - and do not start anything new.
-        RESTART.hold_while_draining()
-        wait_for_rate_limit_reset(task_id)
-        if SHUTTING_DOWN.is_set():
-            break                       # the process is ending: the task stays Queued
-
-        with task_lock:
-            task = active_tasks.get(task_id)
-            if task and task.get("status") != "Terminated":
-                task.pop("resume_not_before", None)
-                task["status"] = "Running"
-                mark_task_started(task)
-            else:
-                task = None
-
-        save_state()
-
-        if task:
-            # A task that raises must not take the whole pipeline with it:
-            # an uncaught exception ends this thread, and the category's queue
-            # then fills up forever without a word (2026-09-25: a NameError in
-            # the first recovered YouTube task stalled YouTube for two days).
-            try:
-                execute_download_task(task["id"], task["url"], task["category"])
-            except Exception as exc:
-                traceback.print_exc()
-                with task_lock:
-                    t = active_tasks.get(task_id)
-                    if t and t.get("status") in ("Queued", "Running"):
-                        t["status"] = "Failed"
-                        t["completed_at"] = time.time()
-                        t["progress"] = f"Failed: {exc}"
-                        t["logs"].append(f"[Error] {type(exc).__name__}: {exc}")
-            save_state()
-            wait_s = CONFIG.get("pipeline_wait_seconds", {}).get(category, 0)
-            if wait_s > 0:
-                time.sleep(wait_s)
-        else:
-            save_state()
-
-        q.task_done()
-
-# State laden: fills the pipeline queues. The workers that drain them start
-# at the very END of this module - see start_pipeline_workers().
-load_state()
-
-threading.Thread(target=stats_sampler_loop, daemon=True).start()
-
-def stop_rate_limited_downloads(sleepers):
-    """For (task, process) pairs asleep on a rate limit: interrupts instead of killing, because gallery-dl
-    then prints the position to continue from, and keeps that on the task."""
-    for _, proc in sleepers:
-        try:
-            proc.send_signal(signal.SIGINT)
-        except Exception:
-            pass
-    until = time.time() + 5
-    while time.time() < until:
-        # The worker thread reads the last lines into the task's log; wait for it to get them.
-        with task_lock:
-            for task, _ in sleepers:
-                for line in list(task.get("logs") or [])[-20:]:
-                    match = GALLERY_CURSOR_RE.search(line)
-                    if match:
-                        task["resume_cursor"] = match.group(1)
-            done = all(task.get("resume_cursor") or proc.poll() is not None for task, proc in sleepers)
-        if done and all(task.get("resume_cursor") for task, _ in sleepers):
-            return
-        if done:
-            until = min(until, time.time() + 0.5)       # ended without one: a moment for the reader
-        time.sleep(0.05)
 
 def handle_shutdown_signal(signum, frame):
-    """Kill in-flight download subprocesses on server shutdown so they don't
-    keep running as orphans and race with the requeued task after restart
-    (load_state() marks Running/Queued tasks as "Queued (Recovered)").
-
-    The requeue depends on those tasks still reading as Running/Queued in
-    tasks.json, and that was a race: killing the subprocess makes the
-    worker's `proc.wait()` return a non-zero code, which it writes as
-    "Failed" - a status load_state() does NOT requeue. Whether a restart
-    resumed a download or silently dropped it came down to which thread got
-    there first. So mark them Queued and persist that BEFORE the kill, and
-    have the worker leave the status alone once SHUTTING_DOWN is set."""
+    """The modules put away what they were doing (the downloads go back into the queue file: modules/downloads,
+    downloads_shutdown), then the process ends."""
     SHUTTING_DOWN.set()
-    requeued = 0
-    sleepers = []
-    with task_lock:
-        for task_id, task in active_tasks.items():
-            if task.get("status") == "Running" and _restart_waits_out_rate_limit(task):
-                until = rate_limit_reset_time(task["logs"][-1], time.time())
-                if until:
-                    task["resume_not_before"] = until
-                if task_id in running_processes:
-                    sleepers.append((task, running_processes[task_id]))
-        for task in active_tasks.values():
-            if task.get("status") in ("Running", "Queued"):
-                task["status"] = "Queued"
-                task["progress"] = "Queued (server restarting)"
-                requeued += 1
-    if requeued:
-        # Called outside the lock - save_state takes it itself.
-        save_state()
-        print(f"[Info] Shutting down: {requeued} download(s) queued to resume on restart.")
-
-    if sleepers:
-        stop_rate_limited_downloads(sleepers)
-        save_state()
-        print(f"[Info] Shutting down: {len(sleepers)} download(s) waiting on a rate limit will wait out the rest.")
-
-    with task_lock:
-        procs = list(running_processes.values())
-    if procs:
-        print(f"[Info] Shutting down: terminating {len(procs)} active download process(es)...")
-    for proc in procs:
-        try:
-            proc.kill()
-        except Exception:
-            pass
+    modules = globals().get("MODULES")      # made at the end of this file; a signal can come before that
+    if modules is not None:
+        modules.shutdown()
     sys.exit(0)
 
 signal.signal(signal.SIGTERM, handle_shutdown_signal)
@@ -3132,32 +1517,10 @@ RESTART_WAITS_FOR_THREADS = {
     "music-extract": "YouTube Music extraction", "stitch-download": "Twitter stitching (download)",
     "stitch-library": "Twitter stitching (library)", "imgdedup-download": "image dedup (download)",
     "imgdedup-library": "image dedup (library)", "character-blacklist": "character blacklist pass",
-    "song-merge": "song merge", "video-offsets": "video offsets", "watch-metadata": "watch metadata",
-    "watch-art-upscale": "watch art upscale", "dimensions-backfill": "dimensions backfill",
+    "dimensions-backfill": "dimensions backfill",
 }
 _restart_writes = {"n": 0}
 _restart_writes_lock = threading.Lock()
-
-
-def _restart_waits_out_rate_limit(task):
-    """The downloader's last word is that it sleeps off a rate limit. Nothing is in transfer then, so a
-    restart does not wait for it: the task is requeued and skips what is already on disk. With its next
-    line of output it counts as running again."""
-    logs = task.get("logs")
-    return bool(logs) and bool(RATE_LIMIT_WAIT_RE.search(logs[-1]))
-
-
-def _restart_probe_downloads():
-    with task_lock:
-        return [f"{t.get('category')}: {t.get('url')} ({t.get('progress') or '?'})"
-                for t in active_tasks.values()
-                if t.get("status") == "Running" and not _restart_waits_out_rate_limit(t)]
-
-
-def _restart_probe_upscales():
-    with _upscale_cv:
-        return [job["spec"].get("path") or key for key, job in _upscale_jobs.items()
-                if job.get("status") == "working"]
 
 
 def _restart_probe_threads():
@@ -3167,32 +1530,15 @@ def _restart_probe_threads():
 
 def _restart_probe_misc():
     out = []
-    if _stereo3d_stepping.is_set():
-        out.append("3D dispatcher step (upload or collect)")
-    if genre_map_building():
-        out.append("genre map build")
-    run_lock = getattr(TOOL_UPDATER, "_run_lock", None)
-    if run_lock is not None and run_lock.locked():
-        out.append("tool update (yt-dlp / gallery-dl)")
     with _restart_writes_lock:
         if _restart_writes["n"]:
             out.append(f"{_restart_writes['n']} write request(s) in flight (uploads, edits)")
     return out
 
 
-def _restart_flush_upscale_index():
-    with _upscale_cv:
-        if _upscale_index["loaded"]:
-            _save_upscale_index()
-
-
-RESTART.add_probe("downloads", _restart_probe_downloads)
-RESTART.add_probe("live upscales", _restart_probe_upscales)
 RESTART.add_probe("background jobs", _restart_probe_threads)
 RESTART.add_probe("other", _restart_probe_misc)
 RESTART.on_exit("share stats", lambda: flush_share_stats())
-RESTART.on_exit("upscale index", _restart_flush_upscale_index)
-RESTART.on_exit("3D queue", lambda: stereo3d_service().flush())
 
 
 @app.before_request
@@ -3250,170 +1596,8 @@ def logout():
     # they would be let straight back in.
     if not AUTH_URL:
         return redirect("/")
-    return redirect(AUTH_URL + "/logout?rd=" + quote((PUBLIC_URL or "") + "/", safe=""))
-
-@app.route("/api/download", methods=["POST"])
-@require_admin
-def trigger_download():
-    data = request.get_json(silent=True) or {}
-    url = data.get("url", "").strip()
-
-    if not url:
-        return jsonify({"error": "URL parameter is required"}), 400
-    link, dual = split_dual_link(url)
-    if dual:
-        if not get_sso_user():
-            return jsonify({"error": "yt-dual/ links are for the web page, not the API"}), 400
-        if classify_url(link) != "youtube":
-            return jsonify({"error": "yt-dual/ works with YouTube links only"}), 400
-        url = DUAL_PREFIX + link
-    try:
-        task_id, category = queue_download(url)
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-    return jsonify({"success": True, "task_id": task_id, "category": category})
-
-
-# "yt-dual/<link>": a YouTube video or playlist kept as music AND as video
-# (user, 2026-09-23: "How can I download a playlist as both music and
-# videos?" - then: "let us not enable dual download via API and instead only
-# via the webpage, maybe by manually modifying the link"). The prefix is kept
-# in the task's own url, so the dashboard shows it and its Re-run button and
-# a restart's recovery bring it back as the same kind of download;
-# execute_download_task takes it off before anything reads the link. Only a
-# request from the web page (an SSO session) may start one - an API key is
-# refused, as asked.
-DUAL_PREFIX = "yt-dual/"
-DUAL_LINK_RE = re.compile(r"^\s*yt-dual(?:\s*[:/]\s*|\s+)(\S.*)$", re.IGNORECASE)
-
-
-def split_dual_link(url):
-    """(the link, True) for "yt-dual/<link>" - "yt-dual:" and a link without
-    https:// as well - and (url, False) for anything else."""
-    m = DUAL_LINK_RE.match(url or "")
-    if not m:
-        return url, False
-    link = m.group(1).strip()
-    if not re.match(r"^[a-z][a-z0-9+.-]*://", link, re.IGNORECASE):
-        link = "https://" + link
-    return link, True
-
-
-_PLAIN_URL_RE = re.compile(
-    r"""^(?:https?://[^\s/?#<>"'`\x5c]+[^\s<>"'`\x5c]*|@[\w.\-]{1,100}|[A-Za-z0-9][A-Za-z0-9.\-]*\.[A-Za-z]{2,}(?:[/?#][^\s<>"'`\x5c]*)?)$""")
-
-
-def download_url_is_plain(url):
-    """A link is handed to yt-dlp / gallery-dl as one command-line argument, so anything starting with "-"
-    would be read as an OPTION (yt-dlp --exec runs a program). classify_url only looks for a site name
-    anywhere in the text, so it cannot be the guard: accept http(s) links, "@handle" and bare "site.tld/..."
-    without whitespace or control characters, nothing else."""
-    return (isinstance(url, str) and 0 < len(url) <= 2000 and not url.startswith("-")
-            and _PLAIN_URL_RE.match(url) is not None and not any(ord(c) < 32 or ord(c) == 127 for c in url))
-
-
-def queue_download(url):
-    """Queues a download of `url` exactly as the dashboard does: (task id,
-    category), or ValueError for a site nothing here downloads. The music
-    page's playlist sync goes through here too."""
-    if not download_url_is_plain(url[len(DUAL_PREFIX):] if url.startswith(DUAL_PREFIX) else url):
-        raise ValueError("Rejected: not a plain web address")
-    category = classify_url(url)
-    if category == "unknown":
-        raise ValueError("Rejected: Unsupported website URL format")
-
-    task_id = secrets.token_hex(8)
-
-    with task_lock:
-        active_tasks[task_id] = {
-            "id": task_id,
-            "url": url,
-            "category": category,
-            "status": "Queued",
-            "progress": "0%",
-            "logs": deque(maxlen=MAX_LOG_LINES),
-            "created_at": time.time(),
-            "started_at": None,
-            "completed_at": None,
-            "media_path": None
-        }
-
-    save_state()
-    record_pipeline_usage(category)
-
-    if category in pipelines:
-        pipelines[category].put(task_id)
-    else:
-        threading.Thread(target=worker_fallback, args=(task_id, url, category), daemon=True).start()
-    return task_id, category
-
-@app.route("/api/tasks", methods=["GET"])
-@require_admin
-def get_tasks():
-    tasks_response = []
-    with task_lock:
-        for task in active_tasks.values():
-            task_copy = task.copy()
-            if isinstance(task_copy.get("logs"), deque):
-                task_copy["logs"] = list(task_copy["logs"])
-            tasks_response.append(task_copy)
-            
-    return jsonify(tasks_response)
-
-@app.route("/api/pipes", methods=["GET"])
-@require_admin
-def get_pipes():
-    max_display = CONFIG.get("max_displayed_tasks_per_pipe", 5)
-    weekly_usage = get_weekly_usage()
-
-    out = {}
-    with task_lock:
-        for cat, q in pipelines.items():
-            stats = pipeline_stats[cat]
-            elapsed = max(1, time.time() - stats["last_time"])
-
-            current_task = None
-            for t in active_tasks.values():
-                if t["category"] == cat and t["status"] == "Running":
-                    current_task = {"id": t["id"], "url": t["url"], "progress": t["progress"], "started_at": t.get("started_at")}
-                    break
-
-            remaining_slots = max(0, max_display - (1 if current_task else 0))
-            upcoming_tasks = []
-            for task_id in list(q.queue)[:remaining_slots]:
-                t = active_tasks.get(task_id)
-                if t:
-                    upcoming_tasks.append({"id": t["id"], "url": t["url"], "status": t["status"], "created_at": t.get("created_at")})
-
-            out[cat] = {
-                "queued": q.qsize(),
-                "rate_mbps": round(stats["rate_mbps"], 2),
-                "items_per_hr": round(stats["items_downloaded"] * 3600 / elapsed, 1),
-                "total_mb": round(stats["session_total_mb"], 2),
-                "current_task": current_task,
-                "upcoming_tasks": upcoming_tasks,
-                "weekly_usage": weekly_usage.get(cat, 0)
-            }
-    return jsonify(out)
-
-# Auto-update of gallery-dl and yt-dlp (tool_updater.py). User, 2026-11-29:
-# "Make the app auto-update gallery-dl and yt-dlp" - after every Twitter
-# download failed on an outdated gallery-dl. Off with
-# "tool_auto_update": false in config.json.
-TOOL_UPDATER = tool_updater.create(BASE_DIR, enabled=lambda: CONFIG.get("tool_auto_update", True))
-
-
-@app.route("/api/downloads/tool-updates", methods=["GET"])
-@require_admin
-def tool_updates_status():
-    return jsonify(TOOL_UPDATER.snapshot())
-
-
-@app.route("/api/downloads/tool-updates/check", methods=["POST"])
-@require_admin
-def tool_updates_check():
-    TOOL_UPDATER.request_check()
-    return jsonify({"success": True})
+    back = module_site_home(request.host) or PUBLIC_URL or ""
+    return redirect(auth_url_for(request.host) + "/logout?rd=" + quote(back + "/", safe=""))
 
 
 @app.route("/api/system-stats", methods=["GET"])
@@ -3449,75 +1633,6 @@ def set_prefs():
 
     return jsonify(updated_user.get("prefs") or dict(DEFAULT_PREFS))
 
-@app.route("/api/task/<task_id>/terminate", methods=["POST"])
-@require_admin
-def terminate_task(task_id):
-    with task_lock:
-        task = active_tasks.get(task_id)
-        if not task:
-            return jsonify({"error": "Not found"}), 404
-        task["status"] = "Terminated"
-        task["completed_at"] = time.time()
-        proc = running_processes.get(task_id)
-        if proc:
-            proc.kill()
-
-    save_state()
-    return jsonify({"success": True})
-
-@app.route("/api/task/<task_id>/dismiss", methods=["POST"])
-@require_admin
-def dismiss_task(task_id):
-    """Takes a finished task off the list (failed ones stay for days)."""
-    with task_lock:
-        task = active_tasks.get(task_id)
-        if not task:
-            return jsonify({"error": "Not found"}), 404
-        if task.get("status") not in ("Completed", "Terminated", "Failed"):
-            return jsonify({"error": "Only a finished task can be dismissed"}), 409
-        del active_tasks[task_id]
-    save_state()
-    return jsonify({"success": True})
-
-@app.route("/api/task/<task_id>/prioritize", methods=["POST"])
-@require_admin
-def prioritize_task(task_id):
-    with task_lock:
-        task = active_tasks.get(task_id)
-        # One sitting out a rate limit is already in its worker's hands: queueing it again would run it twice.
-        if not task or task["status"] != "Queued" or task.get("waiting_for_rate_limit"):
-            return jsonify({"error": "Cannot prioritize non-queued task"}), 400
-        cat = task["category"]
-        q = pipelines[cat]
-        items = []
-        while not q.empty():
-            items.append(q.get_nowait())
-        items = [i for i in items if i != task_id]
-        items.insert(0, task_id)
-        for i in items:
-            q.put(i)
-
-    return jsonify({"success": True})
-
-@app.route("/api/pipe/<category>/purge", methods=["POST"])
-@require_admin
-def purge_pipe(category):
-    if category not in pipelines:
-        return jsonify({"error": "Invalid pipe"}), 404
-
-    with task_lock:
-        q = pipelines[category]
-        while not q.empty():
-            try:
-                tid = q.get_nowait()
-                if tid in active_tasks:
-                    active_tasks[tid]["status"] = "Terminated"
-                    active_tasks[tid]["completed_at"] = time.time()
-            except queue.Empty:
-                break
-
-    save_state()
-    return jsonify({"success": True})
 
 @app.route("/api/me", methods=["GET"])
 def get_me():
@@ -5798,12 +3913,13 @@ def three_d_filter(args):
     change all the time, and a query share stores those filters."""
     if (args.get("stereo") or "").strip().lower() not in ("1", "true", "yes"):
         return None
-    return stereo3d_service().ready_paths()
+    ready = module_feature("stereo3d.ready_paths")
+    return ready() if ready is not None else frozenset()
 
 
 def is_three_d(ready, root_id, rel_path):
     """Converted already, or stereo by nature."""
-    return (root_id, rel_path) in ready or stereo3d.is_native_3d(rel_path)
+    return (root_id, rel_path) in ready or stereo_names.is_native_3d(rel_path)
 
 
 def filters_active(filters):
@@ -5969,10 +4085,17 @@ def _measure_dimensions_loop():
 FAVORITES_FILE = os.path.join(BASE_DIR, "favorites.json")
 _favorites_lock = threading.Lock()
 _favorites = {"loaded": False, "data": {}}
-# Functions called after every change: fn(username, root_id, rel_path, on, favourited_at). A list
-# the 3D code registers into (below), so set_favorite itself depends on nothing else - the harnesses
-# that load it out of the AST (stitch_check, favorites_check) neither need nor pull in the 3D side.
+# Functions called after every change: fn(username, root_id, rel_path, on, favourited_at). A list, so
+# set_favorite itself depends on nothing else - the harnesses that load it out of the AST (stitch_check,
+# favorites_check) need no modules. The one entry tells the optional modules (2D -> 3D listens).
 _favorite_listeners = []
+
+
+def _announce_favorite(username, root_id, rel_path, on, stamp):
+    modules_emit("favorite.changed", username, root_id, rel_path, on, stamp)
+
+
+_favorite_listeners.append(_announce_favorite)
 
 
 def _favorites_data():
@@ -5996,7 +4119,7 @@ def user_favorites(username):
 def set_favorite(username, root_id, rel_path, on):
     """Adds or removes one favourite; returns how many the account has. Every way a
     favourite comes or goes passes through here, which is where an admin's favourite
-    video or picture reaches the 3D queue (a _favorite_listeners entry, after the lock)."""
+    video or picture reaches the 3D module's queue (a _favorite_listeners entry, after the lock)."""
     stamp = None
     with _favorites_lock:
         data = _favorites_data()
@@ -6253,13 +4376,27 @@ def is_browser_navigation():
         return True
     return "text/html" in request.headers.get("Accept", "")
 
+def auth_url_for(host):
+    """The sign-in site for a host: of several (MEDIA_AUTH_URL) the one whose name shares the longest end with it, at
+    least two labels ("second.net"), else the first."""
+    def common(url):
+        n = 0
+        for a, b in zip(reversed((urllib.parse.urlsplit(url).hostname or "").split(".")),
+                        reversed((host or "").split(":")[0].lower().split("."))):
+            if a != b:
+                break
+            n += 1
+        return n
+    best = max(AUTH_URLS, key=common) if AUTH_URLS else ""
+    return best if best and common(best) > 1 else AUTH_URL
+
 def login_redirect_for(target_url):
     # Caddy normally redirects an unauthenticated browser to Authelia before it
     # reaches this app; this is the fallback for a request that bypassed the
     # proxy or arrived without an API key.
     if not AUTH_URL:
         return Response("Sign in required: the reverse proxy did not send an identity.", 401, mimetype="text/plain")
-    return redirect(AUTH_URL + "/?rd=" + quote(target_url, safe=""))
+    return redirect(auth_url_for(urllib.parse.urlsplit(target_url).netloc) + "/?rd=" + quote(target_url, safe=""))
 
 # Where a twitter, pixiv or instagram download came from, rebuilt from the place the
 # downloader put it - no extra read of the file and no lookup:
@@ -6467,137 +4604,11 @@ def genre_info(root_id, rel_path):
             " ORDER BY p DESC", (row[0],))]
         on_map = conn.execute("SELECT 1 FROM audio_embeddings WHERE media_id = ?",
                               (row[0],)).fetchone() is not None
-        return {"done": bool(row[1]), "styles": styles, "on_map": on_map}
+        return {"done": bool(row[1]), "styles": styles, "on_map": on_map and module_running("music")}
     except Exception as exc:
         print(f"[Warning] genre info for {rel_path}: {exc}")
         return None
 
-
-# ---------------------------------------------------------------------------
-# Genre map (genres.html): every analysed track, placed so that tracks the
-# genre model hears alike sit together. genre_map.py lays it out in a child
-# process - seconds to minutes of O(n^2) numpy that has no place in a request
-# thread or in this process's memory - and the route serves what it wrote,
-# starting a rebuild when the store has moved on.
-# ---------------------------------------------------------------------------
-GENRE_MAP_REBUILD_S = 600          # at most one build started per 10 minutes
-GENRE_MAP_THREADS = "4"            # BLAS threads for the build: it shares the VM
-_genre_map = {"proc": None, "started": 0.0, "finished": 0.0, "exit": None,
-              "last_line": "", "data": None, "mtime": None, "idsum": 0}
-_genre_map_lock = threading.Lock()
-
-
-def genre_map_building():
-    proc = _genre_map["proc"]
-    return proc is not None and proc.poll() is None
-
-
-def genre_map_loaded():
-    """The last map genre_map.py wrote, parsed once per write."""
-    try:
-        mtime = os.path.getmtime(genre_map.map_path(BASE_DIR))
-    except OSError:
-        return None
-    if _genre_map["mtime"] != mtime:
-        data = genre_map.load_map(BASE_DIR)
-        _genre_map.update(data=data, mtime=mtime,
-                          idsum=sum(t["id"] for t in data["tracks"]) if data else 0)
-    return _genre_map["data"]
-
-
-def start_genre_map_build():
-    """genre_map.py in the background. False while one runs, or when one
-    started under GENRE_MAP_REBUILD_S ago - during a backfill the store moves
-    on every few seconds, and the map need not chase it."""
-    with _genre_map_lock:
-        if genre_map_building() or time.time() - _genre_map["started"] < GENRE_MAP_REBUILD_S:
-            return False
-        env = dict(os.environ, OPENBLAS_NUM_THREADS=GENRE_MAP_THREADS,
-                   OMP_NUM_THREADS=GENRE_MAP_THREADS, MKL_NUM_THREADS=GENRE_MAP_THREADS)
-        try:
-            proc = subprocess.Popen(
-                [sys.executable, "-u", os.path.join(BASE_DIR, "genre_map.py"), BASE_DIR],
-                cwd=BASE_DIR, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        except OSError as exc:
-            _genre_map.update(started=time.time(), exit=-1, last_line=str(exc)[:300])
-            return False
-        _genre_map.update(proc=proc, started=time.time(), exit=None, last_line="")
-
-    def watch():
-        for line in proc.stdout:
-            if line.strip():
-                _genre_map["last_line"] = line.strip()[:300]
-        _genre_map.update(exit=proc.wait(), finished=time.time())
-        if _genre_map["exit"]:
-            print(f"[Warning] genre map build failed ({_genre_map['exit']}): {_genre_map['last_line']}")
-
-    threading.Thread(target=watch, daemon=True, name="genre-map").start()
-    return True
-
-
-def genre_map_counts(conn):
-    """(tracks with an embedding, sum of their media ids): the map is behind
-    when either differs from what it was built from - a count alone would
-    miss one track trashed while another arrived."""
-    return conn.execute(
-        "SELECT COUNT(*), COALESCE(SUM(e.media_id), 0) FROM audio_embeddings e"
-        " JOIN media m ON m.id = e.media_id WHERE m.trashed IS NULL").fetchone()
-
-
-def genre_map_behind(data, count, idsum):
-    return count > 0 and (data is None or data.get("count") != count or _genre_map["idsum"] != idsum)
-
-
-@app.route("/api/media/genre-map", methods=["GET"])
-def media_genre_map():
-    """The map for genres.html: every track with an embedding in a root the
-    user may see, as rows in the order of "fields". A map behind the store is
-    served as it is while a rebuild runs; the page polls and glides over."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    try:
-        conn = media_ai.connect(BASE_DIR)
-        count, idsum = genre_map_counts(conn)
-        music, analysed = conn.execute(
-            "SELECT COUNT(*), COALESCE(SUM(genre_model IS NOT NULL), 0) FROM media"
-            " WHERE kind = 'audio' AND trashed IS NULL").fetchone()
-        trashed = {r[0] for r in conn.execute(
-            "SELECT id FROM media WHERE kind = 'audio' AND trashed IS NOT NULL")}
-    except Exception as exc:
-        print(f"[Warning] genre map unavailable: {exc}")
-        return jsonify({"error": "The AI index is not available"}), 503
-
-    data = genre_map_loaded()
-    stale = genre_map_behind(data, count, idsum)
-    if stale:
-        start_genre_map_build()
-
-    allowed = {r["id"] for r in roots_for_user(user)}
-    root_index = {}
-    rows = []
-    for t in (data or {}).get("tracks", []):
-        if t["root"] not in allowed or t["id"] in trashed:
-            continue
-        ri = root_index.setdefault(t["root"], len(root_index))
-        rows.append([t["id"], ri, t["path"], t["size"], t["g"], t["s"], t["p2"], t["p3"]])
-    failed = _genre_map["exit"] not in (None, 0) and not genre_map_building()
-    return jsonify({
-        "fields": ["id", "root", "path", "size", "genre", "styles", "xy", "xyz"],
-        "tracks": rows,
-        "parents": (data or {}).get("parents", []),
-        "styles": (data or {}).get("styles", []),
-        "roots": [{"id": rid, "name": (get_root(rid) or {}).get("name", rid)} for rid in root_index],
-        "built": (data or {}).get("built"),
-        "method": (data or {}).get("method"),
-        "model": (data or {}).get("model"),
-        "building": genre_map_building(),
-        "stale": stale,
-        # The build's own last line for an admin; it can name server paths.
-        "error": (_genre_map["last_line"] if is_admin(user) else "the layout could not be built") if failed else None,
-        "music": music,
-        "analysed": analysed,
-    })
 
 @app.route("/api/media/file", methods=["GET"])
 def media_file():
@@ -7689,164 +5700,6 @@ _indexing_cache = {"at": 0.0, "data": None}
 INDEXING_CACHE_S = 5.0
 
 
-# ---------------------------------------------------------------------------
-# The review queue
-# ---------------------------------------------------------------------------
-# Every route here PROPOSES. The sweep writes rows and stops; accepting one is
-# a separate request from a person, and it then goes down the same trash-and-
-# ban path as deleting by hand. Nothing in this file deletes on its own.
-
-@app.route("/api/media/profiles", methods=["GET"])
-@require_admin
-def media_profiles():
-    """Accounts, what they look like, and what they have been marked as."""
-    try:
-        conn = media_ai.connect(BASE_DIR)
-        shapes = media_review.profile_shapes(conn)
-    except Exception as exc:
-        print(f"[Warning] profiles unavailable: {exc}")
-        return jsonify({"items": []})
-    items = sorted(shapes.values(), key=lambda p: -p["files"])
-    return jsonify({"items": items[:1000], "total": len(items)})
-
-
-@app.route("/api/media/profiles/<source>/<handle>", methods=["POST"])
-@require_admin
-def media_profile_mark(source, handle):
-    """Mark an account, or clear the mark and fall back to what the files say."""
-    body = request.get_json(silent=True) or {}
-    kind = (body.get("kind") or "").strip().lower()
-    if kind not in ("", media_review.KIND_PHOTO, media_review.KIND_ANIME,
-                    media_review.KIND_MIXED):
-        return jsonify({"error": "unknown kind"}), 400
-    # Absent means "leave it alone", so marking a kind does not silently reset
-    # exemptions set earlier, and setting an exemption does not clear the kind.
-    raw_exempt = body.get("exempt")
-    if raw_exempt is None and body.get("allow_sketch") is not None:
-        # The older single-flag form, still accepted.
-        raw_exempt = ["sketch"] if body.get("allow_sketch") else []
-    conn = media_ai.connect(BASE_DIR)
-
-    row = conn.execute("SELECT kind, exempt FROM profiles"
-                       " WHERE source=? AND handle=?", (source, handle)).fetchone()
-    now_kind = kind or (row["kind"] if row else "")
-    if raw_exempt is None:
-        now_exempt = media_review.parse_exempt(row["exempt"] if row else "")
-    else:
-        if isinstance(raw_exempt, str):
-            raw_exempt = raw_exempt.split(",")
-        unknown = [str(x) for x in raw_exempt
-                   if str(x).strip() not in media_review.EXEMPT_KEYS]
-        if unknown:
-            return jsonify({"error": "unknown exemption(s): %s" % ", ".join(unknown),
-                            "known": list(media_review.EXEMPT_KEYS)}), 400
-        now_exempt = media_review.parse_exempt(",".join(str(x) for x in raw_exempt))
-
-    # The row exists to carry EITHER a kind or an exemption. Deleting it when
-    # the kind is cleared would throw the exemptions away with it.
-    if not now_kind and not now_exempt:
-        conn.execute("DELETE FROM profiles WHERE source=? AND handle=?",
-                     (source, handle))
-    else:
-        conn.execute(
-            "INSERT INTO profiles (source, handle, kind, exempt, updated_at)"
-            " VALUES (?, ?, ?, ?, ?) ON CONFLICT(source, handle)"
-            " DO UPDATE SET kind=excluded.kind, exempt=excluded.exempt,"
-            " updated_at=excluded.updated_at",
-            (source, handle, now_kind, ",".join(sorted(now_exempt)), time.time()))
-    conn.commit()
-    return jsonify({"ok": True, "source": source, "handle": handle,
-                    "kind": now_kind or None, "exempt": sorted(now_exempt)})
-
-
-_review_sweep = {"running": False, "at": 0.0, "result": None}
-_review_auto = {"running": False, "started": 0.0, "finished": 0.0, "total": 0,
-                "done": 0, "trashed": 0, "missing": 0, "failed": 0,
-                "batches": [], "by_reason": {}, "error": None}
-AUTO_TRASH_CHUNK = 500
-
-
-def auto_trash_pending():
-    """Trash every pending suggestion of a rule the user trusts to act alone.
-
-    See media_review.AUTO_TRASH_REASONS for which rules and why. It goes
-    through trash_resolved - the same trash, ban and tombstone path as a review
-    discard - so every file stays restorable, and each batch manifest names the
-    rule instead of a person. No LABEL is written: a label is a person's
-    judgement, and counting the rule's own actions as confirmations would let
-    its precision grade itself. Chunks of AUTO_TRASH_CHUNK keep one trash batch
-    to a size a restore can still be reasoned about.
-    """
-    reasons = auto_trash_reasons()
-    st = _review_auto
-    st.update({"running": True, "started": time.time(), "finished": 0.0, "total": 0,
-               "done": 0, "trashed": 0, "missing": 0, "failed": 0,
-               "batches": [], "by_reason": {}, "error": None})
-    try:
-        conn = media_ai.connect(BASE_DIR)
-        holes = ",".join("?" * len(reasons))
-        rows = conn.execute(
-            "SELECT s.media_id, s.reason, m.root, m.path FROM suggestions s"
-            " JOIN media m ON m.id = s.media_id"
-            " WHERE s.state = 'pending' AND m.trashed IS NULL"
-            f" AND s.reason IN ({holes})", list(reasons)).fetchall()
-        st["total"] = len(rows)
-        # One rule per trash batch, named in its manifest, so undoing what one
-        # rule did is a list of batches rather than a search through mixed ones.
-        work = []
-        for reason in reasons:
-            mine = [r for r in rows if r["reason"] == reason]
-            work += [(reason, mine[i:i + AUTO_TRASH_CHUNK])
-                     for i in range(0, len(mine), AUTO_TRASH_CHUNK)]
-        for reason, chunk in work:
-            user = {"username": "auto: " + reason}
-            resolved, ids = [], {}
-            for r in chunk:
-                full = resolve_media_path(r["root"], r["path"])
-                if not full or not os.path.exists(full):
-                    st["missing"] += 1
-                    continue
-                resolved.append((r["root"], r["path"], full))
-                ids[(r["root"], r["path"])] = r["media_id"]
-            if resolved:
-                batch, deleted, _notes, failed = trash_resolved(resolved, DELETE_BAN, user)
-                st["batches"].append(batch)
-                st["trashed"] += len(deleted)
-                st["by_reason"][reason] = st["by_reason"].get(reason, 0) + len(deleted)
-                st["failed"] += len(failed)
-                now = time.time()
-                conn.executemany(
-                    "UPDATE suggestions SET state='deleted', decided_at=?"
-                    " WHERE media_id=? AND state='pending'",
-                    [(now, ids[(d["root"], d["path"])]) for d in deleted])
-                conn.commit()
-            st["done"] += len(chunk)
-    except Exception as exc:
-        st["error"] = str(exc)
-        print(f"[Warning] auto-trash failed: {exc}")
-    finally:
-        st["running"] = False
-        st["finished"] = time.time()
-
-
-def start_auto_trash():
-    """Start the pass in the background; False if one is running or no rule is trusted."""
-    if _review_auto["running"] or not auto_trash_reasons():
-        return False
-    _review_auto["running"] = True        # claimed before the thread exists
-    threading.Thread(target=auto_trash_pending, daemon=True, name="auto-trash").start()
-    return True
-
-
-@app.route("/api/media/review/auto", methods=["GET", "POST"])
-@require_admin
-def media_review_auto():
-    """Status of the automatic trash pass; POST starts one now."""
-    started = start_auto_trash() if request.method == "POST" else False
-    return jsonify(dict(_review_auto, started=started,
-                        reasons=list(auto_trash_reasons())))
-
-
 # --- Twitter posts cut into pieces ------------------------------------------
 # post_stitch.py decides which pictures of a post are one picture and joins
 # them; this is what happens around it (user, 2026-09-23: replace the pieces,
@@ -8316,542 +6169,6 @@ def image_dedup_status():
     return jsonify(dict(_idd, started=started, enabled=image_dedup_enabled(), last=_idd_last, download=_idd_dl))
 
 
-@app.route("/api/media/review/scan", methods=["POST"])
-@require_admin
-def media_review_scan():
-    """Re-read every tagged file and refresh the queue.
-
-    Synchronous: it is a few seconds over a few thousand rows, and a
-    background job here would need its own progress channel to say something
-    the caller already knows.
-    """
-    if _review_sweep["running"]:
-        return jsonify({"error": "a scan is already running"}), 409
-    _review_sweep["running"] = True
-    try:
-        conn = media_ai.connect(BASE_DIR)
-        result = media_review.sweep(conn)
-    except Exception as exc:
-        print(f"[Warning] review sweep failed: {exc}")
-        return jsonify({"error": str(exc)}), 500
-    finally:
-        _review_sweep["running"] = False
-    _review_sweep.update({"at": time.time(), "result": result})
-    # Rules the user trusts to act alone are applied straight after the scan,
-    # in the background - trashing thousands of files takes minutes.
-    result = dict(result, auto_trash_started=start_auto_trash())
-    return jsonify(result)
-
-
-@app.route("/api/media/review", methods=["GET"])
-@require_admin
-def media_review_queue():
-    """What the sweep thinks does not belong, worst first."""
-    user = get_authenticated_user()
-    try:
-        limit = min(500, max(1, int(request.args.get("limit", 100))))
-    except ValueError:
-        limit = 100
-    state = (request.args.get("state") or "pending").strip().lower()
-    if state not in ("pending", "kept", "deleted"):
-        state = "pending"
-
-    # KEYSET paging, not OFFSET. The queue shrinks while it is being worked -
-    # deciding a batch removes those rows from `pending` - so the Nth row is
-    # not the same row it was a moment ago, and an offset would step straight
-    # over as many suggestions as had just been decided. Resuming from the last
-    # row actually seen cannot skip anything, however much the list moved.
-    after_score = request.args.get("after_score")
-    after_id = request.args.get("after_id")
-    # One rule at a time when the person asks for it: working through one kind
-    # of suggestion in a row is quicker, and the answers more consistent, than
-    # a queue that mixes food photos with sketches.
-    reason = (request.args.get("reason") or "").strip()
-    where = "s.state = ? AND m.trashed IS NULL"
-    args = [state]
-    if reason:
-        where += " AND s.reason = ?"
-        args.append(reason)
-    if after_score is not None and after_id is not None:
-        try:
-            # Same tuple as the sort: score descending, then media_id ascending
-            # to break ties, so "after" means strictly later in that order.
-            args += [float(after_score), float(after_score), int(after_id)]
-            where += " AND (COALESCE(s.score, 0) < ?" \
-                     " OR (COALESCE(s.score, 0) = ? AND s.media_id > ?))"
-        except (TypeError, ValueError):
-            pass
-    args.append(limit)
-
-    conn = media_ai.connect(BASE_DIR)
-    rows = conn.execute(
-        "SELECT s.media_id, s.reason, s.detail, s.score, m.root, m.path"
-        " FROM suggestions s JOIN media m ON m.id = s.media_id"
-        f" WHERE {where}"
-        " ORDER BY COALESCE(s.score, 0) DESC, s.media_id LIMIT ?", args).fetchall()
-
-    allowed = {r["id"] for r in roots_for_user(user)}
-    wanted = [(r["root"], r["path"], False) for r in rows if r["root"] in allowed]
-    entries = {(e["root"], e["path"]): e for e in build_entries_for(wanted)}
-
-    items = []
-    for r in rows:
-        entry = entries.get((r["root"], r["path"]))
-        if not entry:
-            continue
-        items.append({**entry, "media_id": r["media_id"], "reason": r["reason"],
-                      "detail": r["detail"], "score": r["score"],
-                      "profile": (media_review.profile_of(r["path"]) or (None, None))[1]})
-
-    counts = {r["state"]: r["n"] for r in conn.execute(
-        "SELECT state, COUNT(*) AS n FROM suggestions GROUP BY state")}
-    # Per-rule counts for the picker, over what the queue can actually show (a
-    # trashed file is not in it). First page only: paging does not change
-    # which rules have something waiting.
-    reasons = None
-    if after_id is None:
-        reasons = [{"reason": r["reason"], "n": r["n"]} for r in conn.execute(
-            "SELECT s.reason AS reason, COUNT(*) AS n FROM suggestions s"
-            " JOIN media m ON m.id = s.media_id"
-            " WHERE s.state = 'pending' AND m.trashed IS NULL"
-            " GROUP BY s.reason ORDER BY n DESC")]
-    try:
-        stats = media_review.label_stats(conn)
-    except Exception as exc:
-        print(f"[Warning] label stats failed: {exc}")
-        stats = {}
-    last = rows[-1] if rows else None
-    in_view = None
-    if reasons is not None:
-        in_view = sum(r["n"] for r in reasons if not reason or r["reason"] == reason)
-    return jsonify({"items": items, "counts": counts, "state": state,
-                    "reason": reason or None, "reasons": reasons,
-                    "pending_in_view": in_view,
-                    "stats": stats,
-                    "has_more": len(rows) == limit,
-                    "next_score": (last["score"] if last else None) or 0,
-                    "next_id": last["media_id"] if last else None})
-
-
-@app.route("/api/media/review/decide", methods=["POST"])
-@require_admin
-def media_review_decide():
-    """Keep or delete reviewed files. Deleting goes through the ordinary
-    trash, including the ban that keeps a file from coming back."""
-    user = get_authenticated_user()
-    body = request.get_json(silent=True) or {}
-    ids = [int(i) for i in (body.get("media_ids") or []) if str(i).isdigit()]
-    decision = (body.get("decision") or "").strip().lower()
-    mode = DELETE_BAN if body.get("mode", "ban") == "ban" else DELETE_RELEASE
-    if not ids:
-        return jsonify({"error": "nothing to decide on"}), 400
-    if decision not in ("keep", "keep_anyway", "delete"):
-        return jsonify(
-            {"error": "decision must be keep, keep_anyway or delete"}), 400
-
-    conn = media_ai.connect(BASE_DIR)
-    holes = ",".join("?" * len(ids))
-    rows = conn.execute(
-        f"SELECT id, root, path FROM media WHERE id IN ({holes})", ids).fetchall()
-
-    # A durable label for every decision, in both branches. `suggestions` is
-    # queue state - it tracks what still needs looking at - while `labels` is
-    # the record of what was judged, and that has to outlive the file.
-    shapes = {}
-    try:
-        shapes = media_review.profile_shapes(conn)
-    except Exception:
-        pass
-
-    def label_all(verdict, acted, only=None):
-        for r in rows:
-            if only is not None and (r["root"], r["path"]) not in only:
-                continue
-            try:
-                media_review.record_label(
-                    conn, r["id"], r["path"], r["root"], "review", verdict,
-                    acted=acted, by=user["username"], shapes=shapes)
-            except Exception as exc:
-                print(f"[Warning] label not recorded for {r['path']}: {exc}")
-
-    if decision in ("keep", "keep_anyway"):
-        # Both leave the file alone; they differ in what they say about the
-        # RULE. "keep" means the suggestion was wrong. "keep_anyway" means it
-        # was right and the file is wanted regardless - which is a correct
-        # flag, and must not be recorded as a false positive or the next
-        # classifier learns to stop finding these.
-        label_all(media_review.VERDICT_BELONGS if decision == "keep"
-                  else media_review.VERDICT_NOT, "kept")
-        conn.executemany(
-            "UPDATE suggestions SET state='kept', decided_at=? WHERE media_id=?",
-            [(time.time(), i) for i in ids])
-        conn.commit()
-        return jsonify({"kept": len(ids), "decision": decision,
-                        "stats": media_review.label_stats(conn)})
-
-    resolved, failed = [], []
-    for r in rows:
-        if not root_visible_to(user, r["root"]):
-            failed.append({"path": r["path"], "error": "forbidden"})
-            continue
-        full = resolve_media_path(r["root"], r["path"])
-        if not full or not os.path.exists(full):
-            failed.append({"path": r["path"], "error": "not found"})
-            continue
-        resolved.append((r["root"], r["path"], full))
-
-    done_paths = {(r[0], r[1]) for r in resolved}
-    # BEFORE the files move: record_label reads the file's tags, and the row
-    # is about to be marked trashed.
-    label_all(media_review.VERDICT_NOT, "deleted", only=done_paths)
-
-    batch, deleted, notes, more_failed = trash_resolved(resolved, mode, user)
-    failed.extend(more_failed)
-    done = {(d["root"], d["path"]) for d in deleted}
-    conn.executemany(
-        "UPDATE suggestions SET state='deleted', decided_at=? WHERE media_id=?",
-        [(time.time(), r["id"]) for r in rows if (r["root"], r["path"]) in done])
-    conn.commit()
-    return jsonify({"batch": batch, "deleted": len(deleted), "failed": failed,
-                    "mode": mode})
-
-
-@app.route("/api/media/training", methods=["GET"])
-@require_admin
-def media_training_queue():
-    """A random sample to judge blind.
-
-    The response deliberately does NOT say whether the rules flagged a file,
-    what reason they gave or what they scored. A label cast while looking at
-    the machine's opinion is a vote on that opinion, and the whole point of
-    this queue is a judgement the rules did not influence.
-    """
-    user = get_authenticated_user()
-    try:
-        limit = min(100, max(1, int(request.args.get("limit", 24))))
-    except ValueError:
-        limit = 24
-
-    conn = media_ai.connect(BASE_DIR)
-    try:
-        rows = media_review.sample_for_training(conn, limit)
-    except Exception as exc:
-        print(f"[Warning] training sample failed: {exc}")
-        rows = []
-
-    allowed = {r["id"] for r in roots_for_user(user)}
-    wanted = [(r["root"], r["path"], False) for r in rows if r["root"] in allowed]
-    entries = {(e["root"], e["path"]): e for e in build_entries_for(wanted)}
-
-    # Other files from the same account, as the reference to judge against.
-    # Fetched per profile rather than per file so a batch of 24 costs one
-    # query per distinct account, and the same strip is reused across a
-    # profile's several files in the sample.
-    wanted_profiles = {}
-    for r in rows:
-        who = media_review.profile_of(r["path"])
-        if who:
-            wanted_profiles.setdefault(who, []).append(r["path"])
-    siblings = {}
-    for who, own in wanted_profiles.items():
-        prefix = f"{who[0]}/{who[1]}/"
-        try:
-            near = conn.execute(
-                "SELECT root, path FROM media WHERE path LIKE ? AND trashed IS NULL"
-                " ORDER BY RANDOM() LIMIT 12", (prefix + "%",)).fetchall()
-        except Exception:
-            near = []
-        picked = [(n["root"], n["path"], False) for n in near
-                  if n["path"] not in own and n["root"] in allowed][:4]
-        siblings[who] = [{"root": e["root"], "path": e["path"],
-                          "mtime": e["mtime"], "type": e.get("type")}
-                         for e in build_entries_for(picked)]
-
-    items = []
-    for r in rows:
-        entry = entries.get((r["root"], r["path"]))
-        if not entry:
-            continue
-        who = media_review.profile_of(r["path"])
-        items.append({**entry, "media_id": r["id"],
-                      "profile": who[1] if who else None,
-                      "siblings": siblings.get(who, [])})
-
-    try:
-        stats = media_review.label_stats(conn)
-    except Exception as exc:
-        print(f"[Warning] label stats failed: {exc}")
-        stats = {}
-    return jsonify({"items": items, "stats": stats})
-
-
-@app.route("/api/media/training/decide", methods=["POST"])
-@require_admin
-def media_training_decide():
-    """Record a blind judgement. This queue LABELS; it does not delete.
-
-    A file judged not to belong is left exactly where it is - the training
-    sample has to stay a random sample of the library, and quietly deleting
-    from it would make the next sample a sample of what survived previous
-    rounds of judgement.
-    """
-    user = get_authenticated_user()
-    body = request.get_json(silent=True) or {}
-
-    # A batch, because the page stages answers and sends them together - one
-    # request per click made a slip permanent before it was visible. The
-    # single-answer form is still accepted.
-    batch = body.get("decisions")
-    if batch is None:
-        batch = [{"media_id": body.get("media_id"),
-                  "verdict": body.get("verdict")}]
-    if not isinstance(batch, list) or not batch:
-        return jsonify({"error": "nothing to record"}), 400
-
-    verdicts = (media_review.VERDICT_BELONGS, media_review.VERDICT_NOT,
-                media_review.VERDICT_UNSURE)
-    wanted = {}
-    for item in batch:
-        verdict = (str(item.get("verdict") or "")).strip().lower()
-        if verdict not in verdicts:
-            return jsonify({"error": f"unknown verdict: {verdict}"}), 400
-        try:
-            wanted[int(item.get("media_id"))] = verdict
-        except (TypeError, ValueError):
-            return jsonify({"error": "media_id required"}), 400
-
-    conn = media_ai.connect(BASE_DIR)
-    holes = ",".join("?" * len(wanted))
-    rows = conn.execute(
-        f"SELECT id, root, path FROM media WHERE id IN ({holes})",
-        list(wanted)).fetchall()
-    if not rows:
-        return jsonify({"error": "no such file"}), 404
-    try:
-        shapes = media_review.profile_shapes(conn)
-    except Exception:
-        shapes = {}
-
-    recorded, refused = 0, []
-    for row in rows:
-        if not root_visible_to(user, row["root"]):
-            refused.append(row["path"])
-            continue
-        media_review.record_label(conn, row["id"], row["path"], row["root"],
-                                  "training", wanted[row["id"]], acted="none",
-                                  by=user["username"], shapes=shapes)
-        recorded += 1
-    if refused:
-        return jsonify({"error": "Forbidden", "paths": refused}), 403
-    return jsonify({"ok": True, "recorded": recorded,
-                    "stats": media_review.label_stats(conn)})
-
-
-@app.route("/api/media/labels/mine", methods=["GET"])
-@require_admin
-def media_labels_mine():
-    """Your own answers, for checking. Suspicious ones first, then newest.
-
-    The suspicion check is internal-consistency only - the same post answered
-    two ways, near-identical pictures answered two ways, a lone odd answer in
-    an otherwise consistent account. Deliberately NOT "the rules disagree with
-    you": the rules are what these labels measure, and grading the labels by
-    them would be circular.
-    """
-    user = get_authenticated_user()
-    # Disagreement is the default because it is the only view with a job:
-    # the rest of the panel just lists answers back, while this one is where
-    # the rules are wrong and where a learned rule gets its training signal.
-    verdict = (request.args.get("verdict") or "disagree").strip().lower()
-    if verdict not in ("belongs", "not_belongs", "unsure", "all", "disagree"):
-        verdict = "disagree"
-    try:
-        limit = min(300, max(1, int(request.args.get("limit", 60))))
-    except ValueError:
-        limit = 60
-
-    conn = media_ai.connect(BASE_DIR)
-    try:
-        suspects = {x["label_id"]: x for x in media_review.suspect_labels(conn, 300)}
-    except Exception as exc:
-        print(f"[Warning] suspect labels failed: {exc}")
-        suspects = {}
-
-    sql = ("SELECT id, root, path, profile, verdict, tags, decided_at FROM labels"
-           " WHERE queue = 'training'")
-    args = []
-    if verdict not in ("all", "disagree"):
-        sql += " AND verdict = ?"
-        args.append(verdict)
-    elif verdict == "disagree":
-        sql += " AND verdict != 'unsure'"
-    sql += " ORDER BY decided_at DESC"
-    if verdict != "disagree":
-        sql += " LIMIT ?"
-        args.append(limit)
-    rows = conn.execute(sql, args).fetchall()
-
-    # What the tagger would say about each, judged on the snapshot taken when
-    # the answer was given but with today's rules.
-    try:
-        shapes = media_review.profile_shapes(conn)
-    except Exception:
-        shapes = {}
-    opinions = {}
-    for r in rows:
-        try:
-            snapshot = json.loads(r["tags"] or "{}")
-        except (ValueError, TypeError):
-            snapshot = {}
-        who = media_review.profile_of(r["path"])
-        kind = (shapes.get(who) or {}).get("kind") if who else None
-        opinions[r["id"]] = media_review.judge(r["path"], snapshot, kind)
-
-    if verdict == "disagree":
-        # A disagreement in either direction: something the rules missed, or
-        # something they flagged that the user kept.
-        rows = [r for r in rows
-                if bool(opinions.get(r["id"]))
-                != (r["verdict"] == media_review.VERDICT_NOT)][:limit]
-
-    allowed = {r["id"] for r in roots_for_user(user)}
-    wanted = [(r["root"], r["path"], False) for r in rows if r["root"] in allowed]
-    entries = {(e["root"], e["path"]): e for e in build_entries_for(wanted)}
-
-    # The account strip again - the same reference the answer was given
-    # against, so a re-check is made on the same evidence.
-    strips = {}
-    for r in rows:
-        who = media_review.profile_of(r["path"])
-        if not who or who in strips:
-            continue
-        try:
-            near = conn.execute(
-                "SELECT root, path FROM media WHERE path LIKE ? AND trashed IS NULL"
-                " ORDER BY RANDOM() LIMIT 10", (f"{who[0]}/{who[1]}/%",)).fetchall()
-        except Exception:
-            near = []
-        picked = [(n["root"], n["path"], False) for n in near
-                  if n["path"] != r["path"] and n["root"] in allowed][:4]
-        strips[who] = [{"root": e["root"], "path": e["path"], "mtime": e["mtime"]}
-                       for e in build_entries_for(picked)]
-
-    items = []
-    for r in rows:
-        entry = entries.get((r["root"], r["path"]))
-        if not entry:
-            continue
-        who = media_review.profile_of(r["path"])
-        sus = suspects.get(r["id"])
-        rule = opinions.get(r["id"])
-        if rule and r["verdict"] != media_review.VERDICT_NOT:
-            disagreement = "the tagger flagged this (%s) and you kept it" % rule[0]
-        elif not rule and r["verdict"] == media_review.VERDICT_NOT:
-            disagreement = "the tagger saw nothing wrong with this"
-        else:
-            disagreement = None
-        items.append({**entry, "label_id": r["id"], "verdict": r["verdict"],
-                      "profile": r["profile"], "siblings": strips.get(who, []),
-                      "suspect": sus["why"] if sus else None,
-                      "suspect_weight": sus["weight"] if sus else 0,
-                      "rule_said": rule[0] if rule else None,
-                      "decided_at": r["decided_at"],
-                      "disagreement": disagreement})
-    if verdict == "disagree":
-        # The rules' false positives first: they are far rarer than the misses
-        # and each one is a rule to reconsider, where a miss is just another
-        # example for the pile. Suspicion weight is irrelevant here - it grades
-        # answers against each other, not against the rules.
-        items.sort(key=lambda i: (0 if i.get("rule_said") else 1,
-                                  -i.get("decided_at", 0)))
-    else:
-        # Suspicious first, then most recent - a slip is likeliest in what was
-        # just done, and likelier still in what the checks picked out.
-        items.sort(key=lambda i: -i["suspect_weight"])
-
-    counts = {r["verdict"]: r["n"] for r in conn.execute(
-        "SELECT verdict, COUNT(*) AS n FROM labels WHERE queue='training'"
-        " GROUP BY verdict")}
-
-    # How many disagreements exist in total, counted over every label rather
-    # than this page, so the header can say it without a second request.
-    missed = kept = 0
-    try:
-        for r in conn.execute("SELECT id, path, verdict, tags FROM labels"
-                              " WHERE queue='training' AND verdict != 'unsure'"):
-            try:
-                snap = json.loads(r["tags"] or "{}")
-            except (ValueError, TypeError):
-                snap = {}
-            who = media_review.profile_of(r["path"])
-            kind = (shapes.get(who) or {}).get("kind") if who else None
-            flagged = bool(media_review.judge(r["path"], snap, kind))
-            if r["verdict"] == media_review.VERDICT_NOT and not flagged:
-                missed += 1
-            elif r["verdict"] != media_review.VERDICT_NOT and flagged:
-                kept += 1
-    except Exception as exc:
-        print(f"[Warning] disagreement count failed: {exc}")
-
-    return jsonify({"items": items, "counts": counts, "verdict": verdict,
-                    "suspect_total": len(suspects),
-                    "missed": missed, "kept_over_rule": kept})
-
-
-@app.route("/api/media/labels/<int:label_id>", methods=["POST"])
-@require_admin
-def media_label_change(label_id):
-    """Change an answer, or withdraw it entirely."""
-    body = request.get_json(silent=True) or {}
-    conn = media_ai.connect(BASE_DIR)
-    if body.get("delete"):
-        # Withdrawn rather than corrected: the file goes back into the pool to
-        # be asked about again, which is the right outcome for a misclick on
-        # something the user could not actually judge.
-        conn.execute("DELETE FROM labels WHERE id = ?", (label_id,))
-        conn.commit()
-        return jsonify({"ok": True, "deleted": label_id})
-
-    verdict = (body.get("verdict") or "").strip().lower()
-    if verdict not in (media_review.VERDICT_BELONGS, media_review.VERDICT_NOT,
-                       media_review.VERDICT_UNSURE):
-        return jsonify({"error": "unknown verdict"}), 400
-    conn.execute("UPDATE labels SET verdict = ?, decided_at = ? WHERE id = ?",
-                 (verdict, time.time(), label_id))
-    conn.commit()
-    return jsonify({"ok": True, "id": label_id, "verdict": verdict,
-                    "stats": media_review.label_stats(conn)})
-
-
-@app.route("/api/media/labels/stats", methods=["GET"])
-@require_admin
-def media_label_stats():
-    """How the rules are actually doing, measured against the blind labels."""
-    return jsonify(media_review.label_stats(media_ai.connect(BASE_DIR)))
-
-
-@app.route("/api/media/labels/export", methods=["GET"])
-@require_admin
-def media_label_export():
-    """The whole label set as JSON lines - a training corpus you can take away.
-
-    Each line is self-contained: path, profile, the tag vector as it stood
-    when the judgement was made, what the rules said at the time, and the
-    verdict. Nothing here needs the database it came from.
-    """
-    conn = media_ai.connect(BASE_DIR)
-    def stream():
-        for r in conn.execute(
-                "SELECT queue, root, path, profile, profile_kind, reason, score,"
-                " flagged, verdict, acted, tags, decided_at, decided_by"
-                " FROM labels ORDER BY decided_at"):
-            row = dict(r)
-            row["tags"] = json.loads(row["tags"] or "{}")
-            yield json.dumps(row, ensure_ascii=False) + "\n"
-    return Response(stream(), mimetype="application/x-ndjson", headers={
-        "Content-Disposition": 'attachment; filename="media-labels.jsonl"'})
-
-
 def indexer_heartbeat():
     """(beat, alive, state, left): what the indexer's own status file says.
 
@@ -8998,11 +6315,11 @@ def _gpu_changed():
     """What was cached under the old setting (or worker) is asked again."""
     with _worker_call_lock:
         _worker_call_cache.clear()
-    _interp_worker.update(at=0.0, status=None)
     _worker_status_cache.update(at=0.0, data=None)
+    modules_emit("gpu.changed")
 
 
-GPU = gpu_control.Control(lambda: CONFIG, _gpu_save, _gpu_worker_call, _gpu_changed)
+GPU = gpu_control.Control(lambda: CONFIG, _gpu_save, _gpu_worker_call, _gpu_changed, module_on=module_running)
 
 
 @app.route("/api/settings/gpu", methods=["GET"])
@@ -9037,25 +6354,6 @@ def vision_worker_status():
     if got["state"] == "ok":
         return {"reachable": True, **got["data"]}
     return {"reachable": False}
-
-
-def stereo_queue_counts():
-    """The server's own 3D queue (stereo3d_queue.json) by state, read from the
-    file. Never through the service: that would start its dispatcher on a host
-    that does not use 3D. {"state": "none"} when there is no queue file."""
-    try:
-        with open(STEREO3D_QUEUE_FILE, encoding="utf-8") as fh:
-            data = json.load(fh) or {}
-    except FileNotFoundError:
-        return {"state": "none", "counts": {}, "total": 0}
-    except (OSError, ValueError) as exc:
-        return {"state": "unreadable", "error": str(exc)[:200], "counts": {}, "total": 0}
-    counts = {}
-    for item in (data.get("items") or []) if isinstance(data, dict) else []:
-        if isinstance(item, dict):
-            key = str(item.get("state") or "unknown")
-            counts[key] = counts.get(key, 0) + 1
-    return {"state": "ok", "counts": counts, "total": sum(counts.values())}
 
 
 _worker_status_cache = {"at": 0.0, "data": None}
@@ -9095,25 +6393,27 @@ def media_worker_status():
         worker = {"state": got["state"], "error": got.get("error", "")}
     tagger_id = (worker.get("tagger") or {}).get("id") or None
 
-    stereo_got = worker_call("/v1/stereo/status")
-    if stereo_got["state"] == "ok":
-        d = stereo_got["data"]
-        gate = d.get("gate") if isinstance(d.get("gate"), dict) else {}
-        run = d.get("running") if isinstance(d.get("running"), dict) else None
-        stereo_worker = {
-            "state": "ok" if d.get("available") else "unavailable",
-            "missing": d.get("missing") or [], "paused": d.get("paused"),
-            "running": ({k: run.get(k) for k in ("label", "kind", "files", "running_s", "state")}
-                        if run else None),
-            "counts": d.get("counts") or {}, "waiting": len(d.get("waiting") or []),
-            "held": len(d.get("held") or []),
-            "gate": {"open": gate.get("open"), "reason": gate.get("reason")},
-            "disk_free_gb": d.get("disk_free_gb"), "min_free_gb": d.get("min_free_gb"),
-        }
-    else:
-        stereo_worker = {"state": stereo_got["state"], "error": stereo_got.get("error", "")}
-    stereo = {"enabled": bool(stereo3d_settings().get("enabled")),
-              "worker": stereo_worker, "queue": stereo_queue_counts()}
+    # The 3D module's part; without the module there is none, and the worker is not asked about it.
+    stereo, stereo_here = None, module_feature("stereo3d.worker_status")
+    if stereo_here is not None:
+        stereo_got = worker_call("/v1/stereo/status")
+        if stereo_got["state"] == "ok":
+            d = stereo_got["data"]
+            gate = d.get("gate") if isinstance(d.get("gate"), dict) else {}
+            run = d.get("running") if isinstance(d.get("running"), dict) else None
+            stereo_worker = {
+                "state": "ok" if d.get("available") else "unavailable",
+                "missing": d.get("missing") or [], "paused": d.get("paused"),
+                "running": ({k: run.get(k) for k in ("label", "kind", "files", "running_s", "state")}
+                            if run else None),
+                "counts": d.get("counts") or {}, "waiting": len(d.get("waiting") or []),
+                "held": len(d.get("held") or []),
+                "gate": {"open": gate.get("open"), "reason": gate.get("reason")},
+                "disk_free_gb": d.get("disk_free_gb"), "min_free_gb": d.get("min_free_gb"),
+            }
+        else:
+            stereo_worker = {"state": stereo_got["state"], "error": stereo_got.get("error", "")}
+        stereo = dict(stereo_here(), worker=stereo_worker)
 
     tagging = {"model": tagger_id, "counted": "model" if tagger_id else "any stamp",
                "done": None, "total": None}
@@ -9123,7 +6423,9 @@ def media_worker_status():
     except Exception as exc:
         print(f"[Warning] worker status: tag progress unavailable: {exc}")
 
-    data = {"at": now, "indexer": indexer, "worker": worker, "stereo": stereo, "tagging": tagging}
+    data = {"at": now, "indexer": indexer, "worker": worker, "tagging": tagging}
+    if stereo is not None:
+        data["stereo"] = stereo
     _worker_status_cache.update({"at": now, "data": data})
     return jsonify(data)
 
@@ -10621,502 +7923,18 @@ def build_filter_options():
 
 
 # -------------------------------------------------------------------
-# Live upscaling
+# Shared by the features that work on the vision worker, and by settings that name folders. They are exported to
+# modules (live upscaling, whose section this was, 2D to 3D, Smooth motion); search by image asks for the address.
 # -------------------------------------------------------------------
-# An image someone keeps looking at is upscaled on the vision worker
-# (Real-ESRGAN, vision/upscaler.py) until a zoom of `zoom_factor` on their
-# screen stays sharp, and the page swaps it in. One job at a time, newest
-# first - the picture on screen now matters more than one flicked past a
-# minute ago. Results are cached ON THE MEDIA DISK, not /data2: /data2 is a
-# thin pool, and write-and-delete churn is exactly what filled it and froze
-# this VM in August. Evicted `cache_days` after the last view.
 
-UPSCALE_EXTS = {".jpg", ".jpeg", ".jfif", ".png", ".webp", ".bmp"}
-# What Florence's caption says about the MEDIUM. Measured 2026-09-14 on 32,755
-# captioned files against photos WD14 calls realistic and pixiv/danbooru
-# drawings. "anime" is in 19% of photo captions ("a cosplay
-# costume, likely inspired by the popular anime series") against 11% of
-# drawings', and "painting" (one hanging on the wall) in 0.6% of each - neither
-# names a medium. Florence calls drawings "animated" (72%, photos 0.5%) and
-# photos of cosplayers "cosplay" (35%, drawings 0.2%). Checked in this order: a
-# photo word, an artwork word, then a costume or a photo mentioned in passing,
-# which drawings have as well ("an animated woman in a pirate costume").
-UPSCALE_CAPTION_PHOTO = re.compile(r"\b(cosplay\w*|selfie|photograph\w*|real[- ]life|wigs?|photo of)\b", re.I)
-UPSCALE_CAPTION_ART = re.compile(
-    r"\b(animated|animation|illustration\w*|drawing|drawn|artwork|digital art|digital painting|cartoon\w*"
-    r"|manga|comic|sketch|chibi|pixel art)\b", re.I)
-UPSCALE_CAPTION_COSTUME = re.compile(r"\b(costumes?|photos?)\b", re.I)
-UPSCALE_QUEUE_MAX = 8
-_upscale_cv = threading.Condition()
-_upscale_index = {"loaded": False, "entries": {}, "dirty": False, "dir": None}
-_upscale_jobs = {}          # key -> {"status", "error", "at", "spec"}
-_upscale_queue = []         # keys waiting, newest last
-
-
-def upscale_settings():
-    merged = json.loads(json.dumps(DEFAULT_CONFIG["live_upscale"]))
-    merged.update(CONFIG.get("live_upscale") or {})
-    return merged
-
-
-def upscale_cache_dir():
-    wanted = upscale_settings().get("cache_dir") or cache_location("upscale", os.path.join(
-        os.path.dirname(os.path.realpath(DOWNLOADS_DIR)), "atrihord-upscale-cache"))
-    cached = _upscale_index["dir"]
-    # On the fallback the wanted place is tried again every ten minutes, so
-    # creating it (on /mnt/media that needs root) takes effect without a restart.
-    if cached and cached[0] == wanted and (cached[1] == wanted or time.time() - cached[2] < 600):
-        return cached[1]
-    path = wanted
+def vision_worker_address():
+    """(base URL, token) of the vision worker - the indexer's own setting."""
     try:
-        os.makedirs(path, exist_ok=True)
-        if not os.access(path, os.W_OK):
-            raise OSError("not writable")
-    except OSError as exc:
-        path = os.path.join(BASE_DIR, "media_upscale_cache")
-        os.makedirs(path, exist_ok=True)
-        if not cached or cached[1] != path:
-            print(f"[Warning] live upscale cache {wanted} unusable ({exc}); using {path} until it is",
-                  flush=True)
-    if cached and cached[1] != path:
-        _upscale_index["loaded"] = False        # another directory, another index
-    _upscale_index["dir"] = (wanted, path, time.time())
-    return path
-
-
-def _upscale_entries():
-    """The cache index. Caller holds _upscale_cv."""
-    if not _upscale_index["loaded"]:
-        try:
-            with open(os.path.join(upscale_cache_dir(), "index.json"), encoding="utf-8") as fh:
-                _upscale_index["entries"] = json.load(fh) or {}
-        except (OSError, ValueError):
-            _upscale_index["entries"] = {}
-        _upscale_index["loaded"] = True
-    return _upscale_index["entries"]
-
-
-def _save_upscale_index():
-    """Caller holds _upscale_cv."""
-    path = os.path.join(upscale_cache_dir(), "index.json")
-    with open(path + ".tmp", "w", encoding="utf-8") as fh:
-        json.dump(_upscale_index["entries"], fh, separators=(",", ":"))
-    os.replace(path + ".tmp", path)
-    _upscale_index["dirty"] = False
-
-
-def _touch_upscale(key):
-    """The cached entry, marked as looked at now - the eviction clock. None for
-    a cover's copy over "Largest song cover": a plan at the box can have the
-    old copy's key (2x of a 2560 x 1440 cover came back 4x), and it is made
-    again under that key within the box."""
-    cap = cover_size_cap(upscale_settings())
-    with _upscale_cv:
-        entry = _upscale_entries().get(key)
-        if not entry or _over_cover_cap(entry, cap):
-            return None
-        entry["last_viewed"] = time.time()
-        _upscale_index["dirty"] = True
-        return dict(entry)
-
-
-# The photo upscalers the vision worker offers (vision/upscaler.py MODEL_SPECS),
-# in the order Settings lists them: the user's shortlist from a side-by-side on
-# their own photos, 2026-09-14. Artwork keeps the anime model,
-# which was fine; "general" (Real-ESRGAN x2plus) was the photo model before and
-# wiped skin texture.
-UPSCALE_PHOTO_MODELS = {
-    "nomoswebphoto-realplksr": "4xNomosWebPhoto RealPLKSR",
-    "nmkd-siax": "4x NMKD Siax CX",
-    "ultrasharp": "4x-UltraSharp",
-    "nomos2-otf-esrgan": "4xNomos2 otf ESRGAN",
-}
-UPSCALE_MODEL_LABELS = {**UPSCALE_PHOTO_MODELS, "anime": "Real-ESRGAN anime 6B",
-                        "general": "Real-ESRGAN x2plus"}
-
-
-def photo_upscale_model(cfg):
-    """The photo upscaler Settings names, or the default for a name the list
-    does not offer."""
-    model = cfg.get("photo_model")
-    return model if model in UPSCALE_PHOTO_MODELS else DEFAULT_CONFIG["live_upscale"]["photo_model"]
-
-
-def upscale_model_from(tags, caption, face, cfg):
-    """(model, why) from what the vision models saw - tags as {tag: p}, the
-    caption, the best face score: "anime" for artwork, the photo upscaler
-    Settings names for photos, cosplay and renders. why is None when nothing
-    decided and default_model applied.
-
-    In order: photo tags; the caption naming a photo, then artwork, then a
-    costume or a photo in passing (UPSCALE_CAPTION_*); a face detected at least
-    face_min_score surely; anime tags. Photo tags come first: WD14 tags a cosplay
-    photo "1girl" just like a drawing, but only calls photographs and 3D renders
-    "realistic". It leaves many cosplay photos without a photo tag, and for
-    those "1girl" - or the word "anime" in the caption - used to pick the anime
-    model.
-    """
-    photo = photo_upscale_model(cfg)
-    min_p = float(cfg.get("tag_min_confidence") or 0.35)
-    for tag in cfg.get("photo_tags") or []:
-        if tags.get(tag, 0) >= min_p:
-            return photo, f"tag {tag}"
-    if UPSCALE_CAPTION_PHOTO.search(caption):
-        return photo, "caption describes a photo"
-    if UPSCALE_CAPTION_ART.search(caption):
-        return "anime", "caption describes artwork"
-    if UPSCALE_CAPTION_COSTUME.search(caption):
-        return photo, "caption mentions a costume or a photo"
-    min_face = float(cfg.get("face_min_score") or 0.8)
-    if min_face < 1 and face >= min_face:
-        return photo, f"face detected at {face:.2f}"
-    for tag in cfg.get("anime_tags") or []:
-        if tags.get(tag, 0) >= min_p:
-            return "anime", f"tag {tag}"
-    return ("anime" if cfg.get("default_model") == "anime" else photo), None
-
-
-def film_grain_hint(root_id, rel_path, cfg=None):
-    """True when the tagger called this picture film_grain. Only a hint for the
-    vision worker, which still measures the grain itself: the tag lowers how
-    much it needs to see (JPEG leaves little of subtle grain), and a tagged
-    picture whose grain JPEG erased is still left alone."""
-    cfg = cfg or upscale_settings()
-    try:
-        conn = media_ai.connect(BASE_DIR)
-        row = conn.execute(
-            "SELECT t.p FROM media m JOIN media_tags t ON t.media_id = m.id"
-            " WHERE m.root = ? AND m.path = ? AND t.tag = 'film_grain'", (root_id, rel_path)).fetchone()
-    except Exception:
-        return False
-    return bool(row) and (row["p"] or 0.0) >= float(cfg.get("tag_min_confidence") or 0.35)
-
-
-def choose_upscale_model(root_id, rel_path):
-    """(model, why) for a picture, by upscale_model_from's rules on what the
-    AI index holds for it."""
-    cfg = upscale_settings()
-    tags, caption, face = {}, "", 0.0
-    try:
-        conn = media_ai.connect(BASE_DIR)
-        row = conn.execute("SELECT id, caption FROM media WHERE root=? AND path=?",
-                           (root_id, rel_path)).fetchone()
-        if row:
-            caption = row["caption"] or ""
-            tags = {r["tag"]: (r["p"] or 0.0) for r in conn.execute(
-                "SELECT tag, p FROM media_tags WHERE media_id=?", (row["id"],))}
-            face = conn.execute("SELECT MAX(det_score) AS s FROM faces WHERE media_id=?",
-                                (row["id"],)).fetchone()["s"] or 0.0
-    except Exception as exc:
-        print(f"[Warning] upscale model choice: {exc}")
-    model, reason = upscale_model_from(tags, caption, face, cfg)
-    return model, reason or ("not indexed yet" if not tags and not caption and not face else "no deciding tag")
-
-
-# THE MODEL FOR ONE FILE, SET BY HAND. The rules answer from what the vision
-# models saw, and for some files there is nothing there to read differently:
-# twitter/@_m_3030/2092241371868635209_1.jpg is a cosplay photograph that
-# Florence captions "The image is animated, giving it a dynamic feel" (an
-# artwork word), that WD14 gives no photo tag at all and tags "1girl" 0.99, and
-# whose one face scores 0.67 against the 0.8 the face rule needs - three
-# independent reasons for the anime model and not one signal for the right one
-# This is the escape hatch for those: it wins
-# over the whole chain, and the choices made here are the labelled data a real
-# photo-vs-drawing classifier will be measured against.
-#
-# Kept beside the AI index, not in it: the index holds what the models really
-# said, and a person disagreeing with the conclusion does not make the caption
-# wrong. Same reasoning as upscale_covers.json above.
-#
-# The KIND is stored ("photo" or "anime"), not the model name, so a file set to
-# "photo" follows live_upscale.photo_model when that is changed in Settings -
-# the user picked "a photograph", not "4xNomosWebPhoto".
-UPSCALE_MODEL_STORE = os.path.join(BASE_DIR, "upscale_models.json")
-UPSCALE_MODEL_STORE_MAX = 20000
-UPSCALE_MODEL_KINDS = ("photo", "anime")
-_model_lock = threading.Lock()
-_model_overrides = {"loaded": False, "entries": {}}     # root -> path -> {kind, by, at}
-
-
-def _model_store():
-    """Caller holds _model_lock."""
-    if not _model_overrides["loaded"]:
-        try:
-            with open(UPSCALE_MODEL_STORE, encoding="utf-8") as fh:
-                loaded = json.load(fh)
-            _model_overrides["entries"] = loaded if isinstance(loaded, dict) else {}
-        except (OSError, ValueError):
-            _model_overrides["entries"] = {}
-        _model_overrides["loaded"] = True
-    return _model_overrides["entries"]
-
-
-def _save_model_store():
-    """Caller holds _model_lock."""
-    entries = _model_overrides["entries"]
-    total = sum(len(paths) for paths in entries.values())
-    if total > UPSCALE_MODEL_STORE_MAX:
-        # Oldest first: what someone set today is what they still care about.
-        flat = sorted((e.get("at") or 0, root, path)
-                      for root, paths in entries.items() for path, e in paths.items())
-        for _, root, path in flat[:total - UPSCALE_MODEL_STORE_MAX]:
-            entries[root].pop(path, None)
-    for root in [r for r, paths in entries.items() if not paths]:
-        entries.pop(root, None)
-    try:
-        with open(UPSCALE_MODEL_STORE + ".tmp", "w", encoding="utf-8") as fh:
-            json.dump(entries, fh, separators=(",", ":"))
-        os.replace(UPSCALE_MODEL_STORE + ".tmp", UPSCALE_MODEL_STORE)
-    except OSError as exc:
-        print(f"[Warning] live upscale: {UPSCALE_MODEL_STORE} not saved: {exc}", flush=True)
-
-
-def upscale_model_override(root_id, rel_path):
-    """{kind, by, at} for a file whose model was set by hand, or None."""
-    with _model_lock:
-        entry = (_model_store().get(root_id) or {}).get(rel_path)
-        return dict(entry) if isinstance(entry, dict) else None
-
-
-def set_upscale_model_override(root_id, rel_path, kind, by):
-    """kind "photo" or "anime" to set, None to go back to the rules."""
-    with _model_lock:
-        entries = _model_store()
-        if kind is None:
-            (entries.get(root_id) or {}).pop(rel_path, None)
-        else:
-            entries.setdefault(root_id, {})[rel_path] = {"kind": kind, "by": by, "at": time.time()}
-        _save_model_store()
-    return upscale_model_override(root_id, rel_path)
-
-
-# Music covers. An audio file's preview shows the cover embedded in it (the
-# picture /api/media/thumbnail serves, get_embedded_cover), and that cover is
-# upscaled by the same rules as a picture file: the same wait, zoom, limits,
-# cache and model rules. The AI index holds no audio, so the question the model
-# rules answer from it - photo or artwork? - is asked of the cover itself: the
-# vision worker analyses it once (caption, tags, faces, as the indexer does for
-# a picture) when the page first asks for the upscale, and the answer is kept
-# in upscale_covers.json - not in the index, where it would make songs turn up
-# in picture searches.
-UPSCALE_COVER_STORE = os.path.join(BASE_DIR, "upscale_covers.json")
-UPSCALE_COVER_STORE_MAX = 5000
-_cover_lock = threading.Lock()
-_cover_sizes = {}          # (full path, size, mtime_ns) -> (w, h), or None for no readable cover
-_cover_analysis = {"loaded": False, "entries": {}}
-_cover_failures = {}       # store key -> (at, error); not asked again for ten minutes
-_cover_busy = set()        # store keys being analysed right now
-
-
-def upscale_cover_bytes(full):
-    cover = get_embedded_cover(full)
-    return cover[1] if cover and cover[1] else None
-
-
-def upscale_cover_size(full, st):
-    """(width, height) of the cover in an audio file, or None when it has none.
-    Kept per version of the file: the page asks every two seconds while a job
-    runs, and reading a cover out means parsing the file."""
-    key = (full, st.st_size, st.st_mtime_ns)
-    with _cover_lock:
-        if key in _cover_sizes:
-            return _cover_sizes[key]
-    blob = upscale_cover_bytes(full)
-    size = media_dimensions.probe_image(io.BytesIO(blob)) if blob else None
-    with _cover_lock:
-        if len(_cover_sizes) > 2000:
-            _cover_sizes.clear()
-        _cover_sizes[key] = size
-    return size
-
-
-def _cover_store():
-    """What the worker saw in each cover analysed so far. Caller holds _cover_lock."""
-    if not _cover_analysis["loaded"]:
-        try:
-            with open(UPSCALE_COVER_STORE, encoding="utf-8") as fh:
-                _cover_analysis["entries"] = json.load(fh) or {}
-        except (OSError, ValueError):
-            _cover_analysis["entries"] = {}
-        _cover_analysis["loaded"] = True
-    return _cover_analysis["entries"]
-
-
-def _cover_known(store_key, st, cfg):
-    """(model, why) from a stored analysis of this version of the file, or from a
-    failure less than ten minutes old (the default model, and why); None when
-    the worker has yet to be asked. Caller holds _cover_lock."""
-    entry = _cover_store().get(store_key)
-    if entry and entry.get("size") == st.st_size and entry.get("mtime_ns") == st.st_mtime_ns:
-        model, reason = upscale_model_from(entry.get("tags") or {}, entry.get("caption") or "",
-                                           float(entry.get("face") or 0), cfg)
-        return model, "cover: " + (reason or "nothing in it decides")
-    failed = _cover_failures.get(store_key)
-    if failed and time.time() - failed[0] < 600:
-        return upscale_model_from({}, "", 0.0, cfg)[0], f"cover not analysed: {failed[1]}"
-    return None
-
-
-def analyse_cover(blob):
-    """(caption, {tag: p}, best face score) for one picture from the vision
-    worker's /v1/analyze - the passes the indexer asks for, less OCR. Sent as
-    urgent: someone is looking at it, and allow_urgent_anytime in the worker's
-    config lets that through outside its processing window."""
-    GPU.check("search")
-    base, token = vision_worker_address()
-    boundary = secrets.token_hex(16).encode()
-    body = (b"--" + boundary + b'\r\nContent-Disposition: form-data; name="file"; filename="cover"\r\n'
-            b"Content-Type: application/octet-stream\r\n\r\n" + blob + b"\r\n")
-    for name, value in (("tasks", "caption,tags,faces"), ("urgent", "1"), ("gpu_task", "search")):
-        body += (b"--" + boundary + b'\r\nContent-Disposition: form-data; name="' + name.encode()
-                 + b'"\r\n\r\n' + value.encode() + b"\r\n")
-    body += b"--" + boundary + b"--\r\n"
-    req = urllib.request.Request(base.rstrip("/") + "/v1/analyze", data=body, method="POST")
-    req.add_header("Content-Type", "multipart/form-data; boundary=" + boundary.decode())
-    if token:
-        req.add_header("Authorization", "Bearer " + token)
-    try:
-        # Up to a minute when the worker has unloaded its models and loads them first.
-        with urllib.request.urlopen(req, timeout=180) as r:
-            data = json.loads(r.read()) or {}
-    except urllib.error.HTTPError as exc:
-        text = exc.read()[:1000].decode("utf-8", "replace")
-        try:
-            detail = json.loads(text) or {}
-        except ValueError:
-            detail = {}
-        raise RuntimeError(f"the vision worker refused it (HTTP {exc.code}): "
-                           f"{detail.get('error') or text[:200] or exc.reason}")
-    except TimeoutError:
-        raise RuntimeError("the vision worker did not answer within 3 minutes")
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f"the vision worker could not be reached ({exc.reason})")
-    if data.get("failed"):
-        raise RuntimeError(f"the vision worker could not read the cover: {data['failed'][0].get('error')}")
-    result = (data.get("results") or [{}])[0]
-    tags = {}
-    for entries in (result.get("tags") or {}).values():
-        for e in entries or []:
-            tags[e["tag"]] = max(tags.get(e["tag"], 0.0), float(e.get("p") or 0))
-    face = max((float(f.get("det_score") or 0) for f in result.get("faces") or []), default=0.0)
-    return (result.get("caption") or "").strip(), tags, face
-
-
-def _analyse_cover_now(store_key, rel_path, full, st):
-    try:
-        blob = upscale_cover_bytes(full)
-        if not blob:
-            raise RuntimeError("the cover could not be read out of the file")
-        caption, tags, face = analyse_cover(blob)
-    except Exception as exc:
-        print(f"[Warning] live upscale: cover of {rel_path} not analysed: {exc}", flush=True)
-        with _cover_lock:
-            _cover_failures[store_key] = (time.time(), str(exc)[:200])
-        return
-    with _cover_lock:
-        store = _cover_store()
-        store[store_key] = {"size": st.st_size, "mtime_ns": st.st_mtime_ns, "caption": caption,
-                            "tags": {t: round(p, 3) for t, p in tags.items()},
-                            "face": round(face, 4), "at": round(time.time())}
-        _cover_failures.pop(store_key, None)
-        if len(store) > UPSCALE_COVER_STORE_MAX:
-            for old in sorted(store, key=lambda k: store[k].get("at") or 0)[:len(store) - UPSCALE_COVER_STORE_MAX]:
-                store.pop(old, None)
-        try:
-            with open(UPSCALE_COVER_STORE + ".tmp", "w", encoding="utf-8") as fh:
-                json.dump(store, fh, separators=(",", ":"))
-            os.replace(UPSCALE_COVER_STORE + ".tmp", UPSCALE_COVER_STORE)
-        except OSError as exc:
-            print(f"[Warning] live upscale: {UPSCALE_COVER_STORE} not saved: {exc}", flush=True)
-
-
-def cover_upscale_model(root_id, rel_path, full, st, analyse):
-    """(model, why) for an audio file's cover, by upscale_model_from's rules on
-    what the vision worker saw in it. Before the cover is analysed: (None, a
-    status for the page) - "none", as nothing can be cached under a model not
-    chosen yet, or "working" while another request is asking. With analyse this
-    call asks the worker itself, which takes seconds, up to a minute while the
-    worker loads its models."""
-    store_key = root_id + "\0" + rel_path
-    cfg = upscale_settings()
-    with _cover_lock:
-        known = _cover_known(store_key, st, cfg)
-        busy = store_key in _cover_busy
-        mine = known is None and analyse and not busy
-        if mine:
-            _cover_busy.add(store_key)
-    if mine:
-        try:
-            _analyse_cover_now(store_key, rel_path, full, st)
-        finally:
-            with _cover_lock:
-                _cover_busy.discard(store_key)
-                known = _cover_known(store_key, st, cfg)
-    if known is None:
-        return None, ("working" if busy else "none")
-    return known
-
-
-# Soft covers: covers larger than they are sharp. A visualiser channel's 4K
-# upload is often a smaller render stretched to 4K, and its cover - a frame of
-# it - holds no more than that: "not needed" by its size, soft on the screen
-# (user, 2026-09-27: "All music visualizations by MHM and Spirit that are 4K
-# are still not sharp. They should also be fed into the upscaler. Geoxor can be
-# treated normally, though. There should be a list of folders where the song
-# covers are treated as if they were not high enough resolution."). A cover in
-# one of live_upscale.soft_cover_folders counts as at most soft_cover_height
-# pixels on its short side: it is shrunk to that before the GPU pass and
-# upscaled from there like any small cover. A model fed the
-# 4K frame itself would see soft edges spread over several pixels and keep
-# them; at the size the picture really has, they are one pixel wide and it
-# draws them sharp.
-#
-# Soft covers, found by measuring (user, 2026-09-28: "You may also
-# automatically detect when a cover is basically a 4K image that is at most as
-# sharp as 1440p ... The info panel must list when this happened."). A cover
-# of 4K or more outside the list is measured once per file version
-# (cover_edge_steepness): on its strong edges, the share of the edge's
-# contrast its steepest single pixel step holds, at 4K. A sharp 4K cover
-# limited to 1080p measures about 0.40, to 1440p 0.47; real Geoxor covers
-# 0.42-0.77 (median 0.59), MHM and Spirit 0.29-0.54 (median 0.40). At or below
-# soft_cover_auto_edge (0.40: no Geoxor cover, 58% of MHM/Spirit, and on a
-# contact sheet only visibly blurred covers from other channels) the cover is
-# soft, and shrinking it to 1080p first loses nothing it had. What did NOT
-# separate them: halving and restoring (PSNR 43 / 45 / 41 dB),
-# the energy above 1440p, the spectrum's fall into the noise floor, and how
-# much edge steepness a trip through 1440p costs - MHM covers keep fine
-# texture above 1440p while their edges are soft, so the soft part is the
-# drawing, not a stretch from a smaller size.
-#
-# Every cover since 2026-09-28 (user: "Ok, apply the measured upscaling
-# approach to ALL covers for now."): soft_cover_auto_min_long, default 0,
-# instead of 4K only (3800 brings that back). The measurement is in pixels of
-# the size it is taken at - the cover fitted into 3840 x 2160, smaller ones as
-# they are - so 0.40 means "no sharper than half that size" at every size.
-# Half is only how far the measurement vouches for; how far a soft cover IS
-# shrunk is soft_cover_height on its short side, like a listed cover (user,
-# 2026-09-28, after 1080p covers went to 960 x 540: "Shrinking 1080p by half
-# seems like it would loose most of the detail. If somehow possibly, don't
-# shrink under 1440p, even if the result is way bigger than needed."). So
-# with 1440: a soft 4K cover is taken as 2560 x 1440 and made 2x (5120 x
-# 2880 for a 4K screen), a 1440p or 1080p cover is never shrunk, and never
-# measured either. The half size still binds if soft_cover_height is set
-# lower. Never smaller than max_factor can bring back to the screen, and not
-# at all when that leaves more than SOFT_AUTO_MAX_SCALE of the file: a
-# shrink that small is not worth the measurement.
-_soft_names = {"pair": (None, {})}         # (the catalogue it was built from, {(root, path): all its names})
-SOFT_AUTO_MAX_SCALE = 0.8
-SOFT_EDGE_STORE = os.path.join(BASE_DIR, "upscale_cover_edges.json")
-SOFT_EDGE_STORE_MAX = 20000
-_soft_edge_lock = threading.Lock()         # one measurement at a time; guards the store
-_soft_edges = {"loaded": False, "entries": {}}
-
-
-def _soft_folder_rules(cfg):
-    """[(root id or None, folder)] from soft_cover_folders. An entry is a folder
-    as the details panel names it - "Downloads / youtube_music/MHM" - or a bare
-    path, which counts in every root."""
-    return named_folder_rules(cfg.get("soft_cover_folders"))
+        with open(os.path.join(BASE_DIR, "indexer_config.json"), encoding="utf-8") as fh:
+            cfg = json.load(fh) or {}
+    except (OSError, ValueError):
+        cfg = {}
+    return (cfg.get("worker") or DEFAULT_WORKER_URL), (cfg.get("token") or "")
 
 
 def named_folder_rules(entries):
@@ -11141,1960 +7959,46 @@ def named_folder_rules(entries):
     return rules
 
 
-def _song_names(root_id, rel_path):
-    """Every (root, path) the music catalogue knows this file by - its home
-    under the channel and the hard links playlists hold of it - so a song
-    played from a playlist is in its channel's folder too. Only the name
-    asked for while there is no catalogue, or for a file that is not a song
-    there. Never starts a catalogue build."""
-    with _music_lock:
-        catalog = _music["catalog"]
-    if catalog is None:
-        return {(root_id, rel_path)}
-    built_from, names = _soft_names["pair"]
-    if built_from is not catalog:
-        names = {}
-        for s in catalog.get("songs") or []:
-            group = {(s["root"], s["path"])} | {tuple(n) for n in s.get("names") or []}
-            if len(group) > 1:
-                for n in group:
-                    names[n] = group
-        _soft_names["pair"] = (catalog, names)     # one assignment: never a new catalogue with old names
-    return names.get((root_id, rel_path)) or {(root_id, rel_path)}
-
-
-def soft_cover_folder(root_id, rel_path, cfg):
-    """The soft_cover_folders entry that holds this audio file under any of its
-    names - its folder or one above it - or None."""
-    rules = _soft_folder_rules(cfg)
-    if not rules:
-        return None
-    for root, path in sorted(_song_names(root_id, rel_path)):
-        path = unicodedata.normalize("NFC", path)
-        for rule_root, folder in rules:
-            if (rule_root is None or rule_root == root) and path.startswith(folder + "/"):
-                return folder
-    return None
-
-
-def soft_cover_blob(blob, size):
-    """The cover shrunk to `size` (Lanczos), as PNG so the shrinking is the only
-    loss: what the GPU pass of a soft cover starts from."""
-    from PIL import Image
-    img = Image.open(io.BytesIO(blob))
-    img.load()
-    if img.mode not in ("RGB", "RGBA"):
-        img = img.convert("RGBA" if "A" in img.getbands() or "transparency" in img.info else "RGB")
-    out = io.BytesIO()
-    img.resize((int(size[0]), int(size[1])), Image.LANCZOS).save(out, "PNG", compress_level=1)
-    return out.getvalue()
-
-
-def _max_filter(a, r):
-    """The maximum over the (2r+1)-square around each pixel (separable)."""
-    import numpy as np
-    out = a.copy()
-    for d in range(1, r + 1):
-        np.maximum(out[:, d:], a[:, :-d], out=out[:, d:])
-        np.maximum(out[:, :-d], a[:, d:], out=out[:, :-d])
-    rows = out.copy()
-    for d in range(1, r + 1):
-        np.maximum(out[d:, :], rows[:-d, :], out=out[d:, :])
-        np.maximum(out[:-d, :], rows[d:, :], out=out[:-d, :])
-    return out
-
-
-def edge_steepness(blob):
-    """How steep a picture's edges are as a 3840 x 2160 screen shows it: over
-    the pixels near a strong edge (a 7 x 7 window spanning more than 80 grey
-    levels), the median of the window's steepest single pixel step over its
-    span. 1.0 is a hard one-pixel step. None when there are too few strong
-    edges to tell (dark or flat covers) - never taken as soft."""
-    import numpy as np
-    from PIL import Image
-    grey = Image.open(io.BytesIO(blob)).convert("L")
-    s = min(3840 / grey.size[0], 2160 / grey.size[1], 1.0)
-    if s < 0.999:
-        grey = grey.resize((max(1, round(grey.size[0] * s)), max(1, round(grey.size[1] * s))), Image.LANCZOS)
-    a = np.asarray(grey, dtype=np.float32)
-    span = _max_filter(a, 3) + _max_filter(-a, 3)
-    strong = span > 80
-    if int(strong.sum()) < 2000:
-        return None
-    step = np.zeros_like(a)
-    step[:, :-1] = np.abs(np.diff(a, axis=1))
-    step[:-1, :] = np.maximum(step[:-1, :], np.abs(np.diff(a, axis=0)))
-    return float(np.median(_max_filter(step, 3)[strong] / span[strong]))
-
-
-_UNMEASURED = object()
-
-
-def _soft_edge_store():
-    """Caller holds _soft_edge_lock."""
-    if not _soft_edges["loaded"]:
-        try:
-            with open(SOFT_EDGE_STORE, encoding="utf-8") as fh:
-                _soft_edges["entries"] = json.load(fh) or {}
-        except (OSError, ValueError):
-            _soft_edges["entries"] = {}
-        _soft_edges["loaded"] = True
-    return _soft_edges["entries"]
-
-
-def cover_edge_steepness(root_id, rel_path, full, st, measure):
-    """edge_steepness of this version of an audio file's cover, measured once
-    and kept in upscale_cover_edges.json (None: too few edges to tell). Not
-    measured yet and `measure` off - the page's check on opening, which has to
-    answer at once - gives _UNMEASURED."""
-    store_key = root_id + "\0" + rel_path
-
-    def known():
-        entry = _soft_edge_store().get(store_key)
-        if entry and entry.get("size") == st.st_size and entry.get("mtime_ns") == st.st_mtime_ns:
-            return entry.get("edge")
-        return _UNMEASURED
-
-    with _soft_edge_lock:
-        value = known()
-    if value is not _UNMEASURED or not measure:
-        return value
-    # Under the lock: two asks for one cover measure it once. Half a second of
-    # CPU on a 4K cover, then never again for this version of the file.
-    with _soft_edge_lock:
-        value = known()
-        if value is not _UNMEASURED:
-            return value
-        try:
-            blob = upscale_cover_bytes(full)
-            value = edge_steepness(blob) if blob else None
-        except Exception as exc:
-            # Not stored: the next ask tries again. None is "not soft".
-            print(f"[Warning] live upscale: cover of {rel_path} not measured: {exc}", flush=True)
-            return None
-        store = _soft_edge_store()
-        store[store_key] = {"size": st.st_size, "mtime_ns": st.st_mtime_ns,
-                            "edge": None if value is None else round(value, 4), "at": round(time.time())}
-        if len(store) > SOFT_EDGE_STORE_MAX:
-            for old in sorted(store, key=lambda k: store[k].get("at") or 0)[:len(store) - SOFT_EDGE_STORE_MAX]:
-                store.pop(old, None)
-        try:
-            with open(SOFT_EDGE_STORE + ".tmp", "w", encoding="utf-8") as fh:
-                json.dump(store, fh, separators=(",", ":"))
-            os.replace(SOFT_EDGE_STORE + ".tmp", SOFT_EDGE_STORE)
-        except OSError as exc:
-            print(f"[Warning] live upscale: {SOFT_EDGE_STORE} not saved: {exc}", flush=True)
-    return value
-
-
-_worker_upscale_limit = {"px": None, "at": 0.0}
-_worker_upscale_limit_lock = threading.Lock()
-
-
-def worker_upscale_limit_px(refresh=False):
-    """The vision worker's own ceiling on an upscale's output (upscale_max_output_px
-    in its /v1/status), cached five minutes; None when it cannot be asked. Plans
-    stay within the lower of this and the "Largest result" setting - the two used
-    to be independent, so a 256 MP setting planned jobs a 64 MP worker refused
-    with HTTP 413. The lock is held across the request: one call at a time."""
-    with _worker_upscale_limit_lock:
-        cached = _worker_upscale_limit
-        if not refresh and cached["at"] and time.time() - cached["at"] < 300:
-            return cached["px"]
-        base, token = vision_worker_address()
-        req = urllib.request.Request(base.rstrip("/") + "/v1/status")
-        if token:
-            req.add_header("Authorization", "Bearer " + token)
-        try:
-            with urllib.request.urlopen(req, timeout=5) as r:
-                px = int((json.loads(r.read()) or {}).get("upscale_max_output_px") or 0) or None
-        except (OSError, ValueError):
-            px = cached["px"]              # keep what was known; the worker may be restarting
-        cached.update(px=px, at=time.time())
-        return px
-
-
-def note_worker_upscale_limit(px):
-    with _worker_upscale_limit_lock:
-        _worker_upscale_limit.update(px=px, at=time.time())
-
-
-# Under this much room a megapixel limit leaves nothing worth a GPU pass, and the
-# file is shown as it is.
-UPSCALE_MIN_SCALE = 1.1
-COVER_SIZE_CHOICES = ("3840x2160", "5120x2880", "7680x4320", "15360x8640", "none")
-
-
-def cover_size_cap(cfg):
-    """(width, height) no song cover's upscaled copy may exceed, or None.
-    User, 2026-09-28: "cap the size of song cover upscale files that are cached
-    to 8K (7680 x 4320) after the removal of the black bars. Downscaling after
-    upscaling is allowed." - "the cap should be a setting". A box, not
-    megapixels: a square or portrait cover stops at its height, as it would on
-    that screen. Black bars are to be cut out of the cover file itself (the
-    border cropping), so once that has run the size planned from is the
-    picture without them."""
-    raw = str(cfg.get("cover_max_size", "7680x4320") or "").lower().replace("×", "x").replace(" ", "")
-    w, _, h = raw.partition("x")
-    try:
-        w, h = int(w), int(h)
-    except ValueError:
-        return None
-    return (w, h) if w > 0 and h > 0 else None
-
-
-def _over_cover_cap(entry, cap):
-    out = entry.get("out") or [0, 0]
-    return bool(cap and entry.get("cover") and (out[0] > cap[0] or out[1] > cap[1]))
-
-
-def plan_upscale(root_id, rel_path, need_w, need_h, analyse=False):
-    """(job spec, None), or (None, a status for the page). An audio file is
-    planned for its cover ("Music covers" above). analyse lets this call have
-    the worker analyse a cover the model choice has not seen yet: the page's
-    ask after view_seconds does, its check on opening does not."""
-    cfg = upscale_settings()
-    if not cfg.get("enabled"):
-        return None, {"status": "disabled"}
-    full = resolve_media_path(root_id, rel_path)
-    if not full or not os.path.isfile(full):
-        return None, {"status": "missing"}
-    cover = classify_media_type(full) == "audio"
-    if not cover and os.path.splitext(full)[1].lower() not in UPSCALE_EXTS:
-        return None, {"status": "unsupported"}
-    st = os.stat(full)
-    dims = None if cover else media_dimensions_map().get(media_dimensions.key_for(root_id, rel_path))
-    if cover:
-        width, height = upscale_cover_size(full, st) or (0, 0)
-    elif dims and len(dims) > 2 and dims[2] == st.st_size:
-        width, height = dims[0], dims[1]
-    else:
-        width, height = media_dimensions.probe_image(full) or (0, 0)
-    if not width or not height:
-        return None, {"status": "unsupported"}
-    # A soft cover is planned as the smaller picture it really is: `width` and
-    # `height` are that size from here on, and _run_upscale sends it shrunk.
-    soft = None
-    if cover:
-        short = int(cfg.get("soft_cover_height") or 0)
-        folder = soft_cover_folder(root_id, rel_path, cfg) if short else None
-        if folder:
-            # Shrunk to soft_cover_height when larger. A listed cover at or
-            # under it is soft at its own size, and upscaled all the same: the
-            # folder says its covers are never sharp enough (user, 2026-09-28,
-            # of a 2560 x 1440 MHM cover "not needed" on a 1440p screen: "This
-            # should not have happened").
-            s = min(1.0, short / min(width, height))
-            soft = {"height": min(short, min(width, height)), "folder": folder, "file": [width, height],
-                    "size": [max(1, round(width * s)), max(1, round(height * s))]}
-        elif cfg.get("soft_cover_auto", True) and max(width, height) >= int(cfg.get("soft_cover_auto_min_long") or 0):
-            # soft_cover_height on the short side, like a listed cover; never
-            # below half the size edge_steepness measures at (fitted into 3840
-            # x 2160), nor smaller than max_factor brings back to the screen.
-            fit = min(3840 / width, 2160 / height, 1.0)
-            s = max(fit / 2, short / min(width, height),
-                    max(need_w / width, need_h / height) / max(2, int(cfg.get("max_factor") or 4)))
-            size = [max(1, round(width * s)), max(1, round(height * s))]
-            # On every screen: a soft cover is upscaled even where its soft
-            # size already fills it (below), so the answer depends on it.
-            if s <= SOFT_AUTO_MAX_SCALE:
-                edge = cover_edge_steepness(root_id, rel_path, full, st, measure=analyse)
-                if edge is _UNMEASURED:
-                    return None, {"status": "none", "unmeasured": True}
-                limit = float(cfg.get("soft_cover_auto_edge") or 0)
-                if edge is not None and edge <= limit:
-                    soft = {"height": min(size), "folder": None, "file": [width, height], "size": size,
-                            "auto": {"edge": round(edge, 3), "limit": round(limit, 3)}}
-        if soft:
-            width, height = soft["size"]
-    # A soft cover is never "not needed": it goes through the upscaler on
-    # every screen, 2x at least from its soft size, however much bigger than
-    # the screen that is (user, 2026-09-28, after a listed 4K cover taken as
-    # 2560 x 1440 came out "not needed" on a 1440p screen: "don't shrink under
-    # 1440p, even if the result is way bigger than needed" / "This should not
-    # have happened").
-    if not soft and width >= need_w and height >= need_h:
-        return None, {"status": "not_needed", "width": width, "height": height, **({"soft": soft} if soft else {})}
-    ratio = max(need_w / width, need_h / height)
-    # The smallest whole factor that reaches the zoom - never below 2, since a
-    # result barely larger than the original is not worth a GPU pass - up to
-    # max_factor. Whole factors keep one cached copy good for many screens.
-    # 1e-9: a ratio of 2.0000000001 out of float division is still 2x.
-    needed = max(2, math.ceil(ratio - 1e-9))
-    wanted = min(needed, max(2, int(cfg.get("max_factor") or 4)))
-    # The lower of the "Largest result" setting and the vision worker's own
-    # ceiling - and which one it was, because the details panel names it.
-    setting_px = float(cfg.get("max_output_megapixels") or 64) * 1e6
-    worker_px = worker_upscale_limit_px()
-    max_px, limit_by = setting_px, "setting"
-    if worker_px and worker_px < setting_px:
-        max_px, limit_by = float(worker_px), "worker"
-    area = width * height
-    limited = None
-    if area * wanted * wanted <= max_px:
-        factor, target = wanted, (width * wanted, height * wanted)
-        if wanted < needed:
-            limited = {"needed": needed, "by": "max_factor"}
-    else:
-        # Bound by megapixels: the LARGEST picture within the limit, at whatever
-        # scale that is. The limit caps what is served; it is never a reason to
-        # serve less (a whole factor below it) or nothing. Only a file already
-        # about as large as the limit is left as it is.
-        scale = math.sqrt(max_px / area)
-        if scale < UPSCALE_MIN_SCALE:
-            return None, {"status": "too_large", "width": width, "height": height,
-                          "original_mp": round(area / 1e6, 1),
-                          "limit_mp": round(max_px / 1e6, 1), "limit_by": limit_by}
-        target = (int(width * scale), int(height * scale))
-        factor = math.ceil(scale)
-        limited = {"needed": needed, "by": limit_by, "limit_mp": round(max_px / 1e6, 1)}
-    max_scale = max(2, int(cfg.get("max_factor") or 4))
-    # A song cover's copy fits "Largest song cover": the model still runs its
-    # whole factor, the worker shrinks the pass into the box - this target, and
-    # max_scale for a pass that overshoots it (a 4x model on a 2560 x 1440
-    # cover came back 10240 x 5760: 68 such copies in the cache on 2026-09-28).
-    cap = cover_size_cap(cfg) if cover else None
-    if cap:
-        cap_scale = min(cap[0] / width, cap[1] / height)
-        max_scale = min(max_scale, cap_scale)
-        if target[0] > cap[0] or target[1] > cap[1]:
-            if cap_scale < UPSCALE_MIN_SCALE:
-                return None, {"status": "too_large", "width": width, "height": height,
-                              "original_mp": round(area / 1e6, 1), "limit_by": "cover_size",
-                              "limit_size": list(cap)}
-            target = (min(cap[0], int(width * cap_scale)), min(cap[1], int(height * cap_scale)))
-            factor = math.ceil(cap_scale - 1e-9)
-            limited = {"needed": needed, "by": "cover_size", "size": list(cap)}
-    if cover:
-        model, reason = cover_upscale_model(root_id, rel_path, full, st, analyse)
-        if not model:
-            return None, {"status": reason}
-    else:
-        model, reason = choose_upscale_model(root_id, rel_path)
-    # Set by hand for this one file: it wins over every rule, covers included.
-    # The model is in the cache key, so flipping back and forth costs one GPU
-    # pass each way and then never again - the other copy is still cached.
-    override = upscale_model_override(root_id, rel_path)
-    if override:
-        model = "anime" if override.get("kind") == "anime" else photo_upscale_model(cfg)
-        reason = f"set by hand ({override.get('by') or 'unknown'})"
-    # Film grain is put back on artwork only: the photo models were chosen for
-    # how they handle a photo's own noise, and a camera's noise is not a texture
-    # someone laid there on purpose.
-    grain = model == "anime" and bool(cfg.get("restore_grain", True))
-    # A whole factor keys as it always did ("3"); a size at a limit keys by that
-    # size, so the two can never be mistaken for each other. Grain is part of
-    # the key: a copy made without it is made again, once, when next viewed -
-    # and so is one made with an older way of drawing it (GRAIN_VERSION).
-    size_key = str(factor) if target == (width * factor, height * factor) else f"{target[0]}x{target[1]}"
-    # A soft cover's copy is another picture than one upscaled from the whole
-    # cover: its own key, and the lookups keep the two apart (cached_upscale_of).
-    raw = "\0".join((root_id, rel_path, str(st.st_size), str(st.st_mtime_ns), size_key,
-                     model + (f"+grain{GRAIN_VERSION}" if grain else "") + (f"+soft{soft['height']}" if soft else "")))
-    return {"key": hashlib.sha256(raw.encode("utf-8")).hexdigest()[:40], "root": root_id,
-            "path": rel_path, "full": full, "factor": factor, "model": model,
-            "grain": grain, "grain_hint": grain and film_grain_hint(root_id, rel_path, cfg),
-            "grain_version": GRAIN_VERSION if grain else None,
-            "reason": reason, "src": [width, height], "limited": limited,
-            "override": override.get("kind") if override else None,
-            "target": list(target), "scale": round(target[0] / width, 2), "cover": cover,
-            "soft": soft, "version": upscale_version(st),
-            # The bounds a pass that overshoots the target may be served within.
-            "max_px": int(max_px), "max_scale": max_scale}, None
-
-
-def vision_worker_address():
-    """(base URL, token) of the vision worker - the indexer's own setting."""
-    try:
-        with open(os.path.join(BASE_DIR, "indexer_config.json"), encoding="utf-8") as fh:
-            cfg = json.load(fh) or {}
-    except (OSError, ValueError):
-        cfg = {}
-    return (cfg.get("worker") or DEFAULT_WORKER_URL), (cfg.get("token") or "")
-
-
-GRAIN_INFO_KEYS = ("added", "why", "sigma", "kept", "added_sigma", "mono", "size", "fine", "hinted", "seconds")
-
-# How the vision worker draws film grain (vision/grain.py). Bump it with every
-# change to what grain.py draws: a copy made with grain under an older version
-# is then made again when next viewed, instead of waiting for Settings > Clear
-# cache. 2: grain drawn twice as fine as the original's pixels (user,
-# 2026-09-22: "The grain should be higher frequency" - "2x finer A looks good").
-GRAIN_VERSION = 2
-
-
-def parse_grain_header(raw):
-    """What the vision worker did about film grain (its X-Upscale-Grain
-    header), reduced to the fields the details panel shows - or None when it
-    was not asked or sent nothing readable. A worker from before grain.py
-    sends no header at all."""
-    if not raw:
-        return None
-    try:
-        info = json.loads(raw)
-    except ValueError:
-        return None
-    if not isinstance(info, dict):
-        return None
-    out = {}
-    for key in GRAIN_INFO_KEYS:
-        value = info.get(key)
-        if isinstance(value, bool) or (key in ("added", "hinted") and value is not None):
-            out[key] = bool(value)
-        elif isinstance(value, (int, float)):
-            out[key] = round(float(value), 3)
-        elif isinstance(value, str):
-            out[key] = value[:200]
-    return out if "added" in out else None
-
-
-class UpscaleLimitError(RuntimeError):
-    """The worker refused an output over its own ceiling (HTTP 413)."""
-
-    def __init__(self, message, max_output_px):
-        super().__init__(message)
-        self.max_output_px = max_output_px
-
-
-def _run_upscale(spec):
-    GPU.check("upscale")
-    cfg = upscale_settings()
-    base, token = vision_worker_address()
-    if spec.get("cover"):
-        blob = upscale_cover_bytes(spec["full"])
-        if not blob:
-            raise RuntimeError("the cover could not be read out of the file")
-        # A listed cover no larger than soft_cover_height goes as it is.
-        if spec.get("soft") and list(spec["soft"].get("file") or []) != list(spec["src"]):
-            blob = soft_cover_blob(blob, spec["src"])
-    else:
-        with open(spec["full"], "rb") as fh:
-            blob = fh.read()
-    boundary = secrets.token_hex(16).encode()
-    body = (b"--" + boundary + b'\r\nContent-Disposition: form-data; name="file"; filename="image"\r\n'
-            b"Content-Type: application/octet-stream\r\n\r\n" + blob + b"\r\n")
-    target = spec.get("target") or [spec["src"][0] * spec["factor"], spec["src"][1] * spec["factor"]]
-    # keep_larger: when the model passes overshoot the target, the worker hands
-    # the larger picture back instead of shrinking it (within max_px / max_scale).
-    for name, value in (("model", spec["model"]), ("factor", str(spec["factor"])),
-                        ("width", str(target[0])), ("height", str(target[1])),
-                        ("quality", str(cfg.get("quality") or 92)), ("keep_larger", "1"),
-                        ("max_px", str(spec.get("max_px") or 0)), ("max_scale", str(spec.get("max_scale") or 0)),
-                        ("grain", "1" if spec.get("grain") else "0"),
-                        ("grain_hint", "1" if spec.get("grain_hint") else "0")):
-        body += (b"--" + boundary + b'\r\nContent-Disposition: form-data; name="' + name.encode()
-                 + b'"\r\n\r\n' + value.encode() + b"\r\n")
-    body += b"--" + boundary + b"--\r\n"
-    req = urllib.request.Request(base.rstrip("/") + "/v1/upscale", data=body, method="POST")
-    req.add_header("Content-Type", "multipart/form-data; boundary=" + boundary.decode())
-    if token:
-        req.add_header("Authorization", "Bearer " + token)
-    try:
-        with urllib.request.urlopen(req, timeout=600) as r:
-            data = r.read()
-            ctype = (r.headers.get("Content-Type") or "image/webp").split(";")[0]
-            size = r.headers.get("X-Upscale-Size") or "0x0"
-            seconds = float(r.headers.get("X-Upscale-Seconds") or 0)
-            grain_info = parse_grain_header(r.headers.get("X-Upscale-Grain"))
-    except urllib.error.HTTPError as exc:
-        # What the worker said, as words for the details panel - not its JSON.
-        body = exc.read()[:1000].decode("utf-8", "replace")
-        try:
-            detail = json.loads(body) or {}
-        except ValueError:
-            detail = {}
-        if detail.get("gpu"):                    # the worker's GPU setting, or the card is missing
-            GPU.wake.set()
-            raise gpu_control.Refused(detail.get("error") or "no GPU for upscaling")
-        if exc.code == 413 and detail.get("max_output_px"):
-            raise UpscaleLimitError(detail.get("error") or "over the worker's limit", int(detail["max_output_px"]))
-        raise RuntimeError(f"the vision worker refused it (HTTP {exc.code}): "
-                           f"{detail.get('error') or body[:200] or exc.reason}")
-    except TimeoutError:
-        raise RuntimeError("the vision worker did not answer within 10 minutes")
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f"the vision worker could not be reached ({exc.reason})")
-    ext = {"image/webp": ".webp", "image/png": ".png", "image/jpeg": ".jpg"}.get(ctype, ".webp")
-    name = spec["key"] + ext
-    target = os.path.join(upscale_cache_dir(), name)
-    with open(target + ".part", "wb") as fh:
-        fh.write(data)
-    os.replace(target + ".part", target)
-    out_w, _, out_h = size.partition("x")
-    now = time.time()
-    return {"root": spec["root"], "path": spec["path"], "factor": spec["factor"],
-            "model": spec["model"], "reason": spec["reason"], "file": name, "bytes": len(data),
-            "src": spec["src"], "out": [int(out_w or 0), int(out_h or 0)], "limited": spec.get("limited"),
-            # The scale actually served, which is more than planned when a pass overshot.
-            "scale": (round(int(out_w) / spec["src"][0], 2) if out_w and spec["src"][0] else spec.get("scale")),
-            "seconds": round(seconds, 2), "created": now, "last_viewed": now,
-            # Asked, whatever the worker answered: that is what the cache
-            # lookup matches on (a worker without grain.py sends no answer).
-            **({"grain_asked": True, "grain_version": spec.get("grain_version") or 1} if spec.get("grain") else {}),
-            **({"grain": grain_info} if grain_info else {}),
-            **({"version": spec["version"]} if spec.get("version") else {}),
-            **({"cover": True} if spec.get("cover") else {}),
-            **({"soft": spec["soft"]} if spec.get("soft") else {})}
-
-
-def _upscale_worker_loop():
-    while True:
-        RESTART.hold_while_draining()                # no new upscale while a restart waits
-        with _upscale_cv:
-            while not _upscale_queue:
-                _upscale_cv.wait()
-            key = _upscale_queue.pop()               # newest first
-            job = _upscale_jobs.get(key)
-            if not job or job["status"] != "queued":
-                continue
-            job["status"], job["at"] = "working", time.time()
-            spec = job["spec"]
-        try:
-            entry = _run_upscale(spec)
-            with _upscale_cv:
-                _upscale_entries()[key] = entry
-                _save_upscale_index()
-                _upscale_jobs.pop(key, None)
-        except UpscaleLimitError as exc:
-            # The worker's ceiling is lower than what was planned with (it changed
-            # since it was read): remember it and drop the job, so the next poll
-            # plans within it at once instead of showing a failure for ten minutes.
-            print(f"[Info] live upscale of {spec['path']} re-planned: {exc}", flush=True)
-            note_worker_upscale_limit(exc.max_output_px)
-            with _upscale_cv:
-                _upscale_jobs.pop(key, None)
-        except gpu_control.Refused as exc:
-            # Switched off while it waited: not a failure of this picture. The page's next
-            # ask gets the reason (upscale_answer).
-            print(f"[Info] live upscale of {spec['path']} dropped: {exc}", flush=True)
-            with _upscale_cv:
-                _upscale_jobs.pop(key, None)
-        except Exception as exc:
-            print(f"[Warning] live upscale failed for {spec['path']}: {exc}", flush=True)
-            with _upscale_cv:
-                _upscale_jobs[key] = {"status": "failed", "error": str(exc)[:300],
-                                      "at": time.time(), "spec": spec}
-
-
-def upscale_evict_once():
-    """Drops what nobody has looked at for cache_days, then the least recently
-    viewed until the cache fits cache_max_gb. Returns how many went."""
-    cfg = upscale_settings()
-    cache = upscale_cache_dir()
-    now = time.time()
-    max_age = float(cfg.get("cache_days") or 7) * 86400
-    max_bytes = float(cfg.get("cache_max_gb") or 20) * 1024 ** 3
-    cap = cover_size_cap(cfg)
-    removed = 0
-    with _upscale_cv:
-        entries = _upscale_entries()
-        for key, entry in list(entries.items()):
-            path = os.path.join(cache, entry.get("file") or "")
-            # A cover's copy over "Largest song cover" is never shown again
-            # (cached_upscale_of), so it only takes room.
-            if (now - float(entry.get("last_viewed") or 0) > max_age or not os.path.isfile(path)
-                    or _over_cover_cap(entry, cap)):
-                try:
-                    os.remove(path)
-                except OSError:
-                    pass
-                entries.pop(key, None)
-                removed += 1
-        total = sum(int(e.get("bytes") or 0) for e in entries.values())
-        for key, entry in sorted(entries.items(), key=lambda kv: kv[1].get("last_viewed") or 0):
-            if total <= max_bytes:
-                break
-            try:
-                os.remove(os.path.join(cache, entry["file"]))
-            except OSError:
-                pass
-            total -= int(entry.get("bytes") or 0)
-            entries.pop(key, None)
-            removed += 1
-        if removed or _upscale_index["dirty"]:
-            _save_upscale_index()
-        known = {e.get("file") for e in entries.values()}
-    # A file with no index entry: a crash between writing it and the index.
-    for name in os.listdir(cache):
-        full = os.path.join(cache, name)
-        if name.startswith("index.json") or name in known:
-            continue
-        try:
-            if now - os.path.getmtime(full) > 86400:
-                os.remove(full)
-                removed += 1
-        except OSError:
-            pass
-    return removed
-
-
-def _upscale_maintenance_loop():
-    """Saves the last-viewed clock every five minutes, evicts hourly."""
-    ticks = 0
-    while True:
-        try:
-            if ticks % 12 == 0:
-                gone = upscale_evict_once()
-                if gone:
-                    print(f"[Info] live upscale cache: evicted {gone}", flush=True)
-            elif _upscale_index["dirty"]:
-                with _upscale_cv:
-                    _save_upscale_index()
-        except Exception as exc:
-            print(f"[Warning] live upscale maintenance: {exc}", flush=True)
-        ticks += 1
-        time.sleep(300)
-
-
-@app.route("/api/media/upscale/config", methods=["GET"])
-def media_upscale_config():
-    """What the preview needs to decide when to ask."""
-    if not get_authenticated_user():
-        return jsonify({"error": "Unauthorized"}), 401
-    cfg = upscale_settings()
-    # The labels name the model in the details panel and on the chip.
-    return jsonify({**{k: cfg.get(k) for k in ("enabled", "view_seconds", "zoom_factor")},
-                    # Which of the photo models "set to photograph" means today.
-                    "photo_model": photo_upscale_model(cfg),
-                    "model_labels": UPSCALE_MODEL_LABELS})
-
-
-@app.route("/api/media/upscale/model", methods=["POST"])
-def media_upscale_model():
-    """Body {root, path, model: "photo" | "anime" | null}: the model for ONE
-    file when the rules got it wrong, null to go back to the rules. The page
-    then asks for the upscale again; the copy made under the old model stays
-    cached, so going back is instant.
-
-    Anyone who may see the library may set it - the same reach as the rest of
-    the upscale API - and who set it is kept, because it is one shared answer
-    for everybody rather than a per-account preference like a favourite."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    data = request.get_json(silent=True) or {}
-    root_id = (data.get("root") or DEFAULT_ROOT_ID).strip()
-    rel_path = (data.get("path") or "").strip("/").replace("\\", "/")
-    kind = data.get("model")
-    if kind is not None and kind not in UPSCALE_MODEL_KINDS:
-        return jsonify({"error": 'model must be "photo", "anime" or null'}), 400
-    if not rel_path or not root_visible_to(user, root_id):
-        return jsonify({"error": "Forbidden"}), 403
-    set_upscale_model_override(root_id, rel_path, kind, user["username"])
-    model = None if kind is None else ("anime" if kind == "anime" else photo_upscale_model(upscale_settings()))
-    print(f"upscale model for {root_id}/{rel_path} set to {kind or 'automatic'} by {user['username']}",
-          flush=True)
-    return jsonify({"override": kind, "model": model,
-                    "label": UPSCALE_MODEL_LABELS.get(model) if model else None})
-
-
-@app.route("/api/media/upscale", methods=["POST"])
-def media_upscale():
-    """Body: {root, path, need_w, need_h, check_only}. need_* is the pixel size
-    the image must reach to stay sharp at the zoom factor on the viewer's
-    screen. check_only answers from the cache without starting a job - the
-    page asks that the moment an image opens, so something upscaled on an
-    earlier visit is swapped in without waiting again."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    data = request.get_json(silent=True) or {}
-    root_id = (data.get("root") or DEFAULT_ROOT_ID).strip()
-    rel_path = (data.get("path") or "").strip("/").replace("\\", "/")
-    if not rel_path or not root_visible_to(user, root_id):
-        return jsonify({"error": "Forbidden"}), 403
-    answer, code = upscale_answer(root_id, rel_path, data, lambda key: f"/api/media/upscaled?key={key}")
-    return jsonify(answer), code
-
-
-def _ready_answer(key, entry, url_for):
-    # The override is read fresh rather than taken from the entry: a copy made
-    # before the model was set by hand is still the right copy whenever the
-    # hand-picked model is the one the rules chose anyway, and the panel must
-    # still show that it is set.
-    #
-    # The url names the copy's making, not only its key: the key stays the same
-    # when a copy is made again (Clear cache, or a worker change such as film
-    # grain), and the browser keeps a fetched copy for a day - it showed the
-    # old grainless picture under a panel describing the new one (2026-09-22).
-    return {"status": "ready", "url": f"{url_for(key)}&v={int(entry.get('created') or 0)}",
-            # .get: an entry written before those keys existed still answers,
-            # with no override rather than a 500 for the picture on screen.
-            "override": (upscale_model_override(entry.get("root"), entry.get("path")) or {}).get("kind"),
-            "factor": entry["factor"], "model": entry["model"],
-            "reason": entry.get("reason"), "width": entry["out"][0],
-            "height": entry["out"][1], "seconds": entry.get("seconds"),
-            "created": entry.get("created"), "limited": entry.get("limited"),
-            "ext": os.path.splitext(entry.get("file") or "")[1],
-            "scale": entry.get("scale") or entry["factor"], "cover": bool(entry.get("cover")),
-            # What the worker did about film grain, when it was asked (artwork).
-            "grain": entry.get("grain"),
-            # A soft cover: the size it was taken as, and why ("Soft covers").
-            "soft": entry.get("soft")}
-
-
-def upscale_version(st):
-    """The source file as it is now: a cached copy of any other version is
-    of another picture."""
-    return f"{st.st_size}:{st.st_mtime_ns}"
-
-
-def cached_upscale_of(root_id, rel_path, want=None, model=None, grain=None, soft=None):
-    """(key, entry) of the best cached copy of this file as it is now, or None.
-
-    A copy is looked up by the exact plan - factor and model - so the same
-    picture opened at another window size, on a phone or on a screen with
-    another pixel density, found nothing and waited out view_seconds while a
-    copy sat in the cache (user, 2026-09-18: "Upscaled media should always be
-    fetched instantly if it is already in cache"). Any copy of the same file
-    version will do, whatever its factor: the smallest that covers `want`
-    (the planned output size), else the largest there is.
-
-    With a `model` - the plan named one - only copies made with that model
-    count. A different model means Settings (or new tags) now want another
-    picture, and serving the old one instantly would mean the new one is
-    never made. Without a plan (not needed at this size, a cover not analysed
-    yet) any copy counts. `grain` the same way: a plan that puts film grain back
-    takes only copies made that way (and one without, only copies made
-    without), or a copy from before grain.py would be served forever. A copy
-    with grain also has to be of the current GRAIN_VERSION; one without the
-    mark is from version 1. `soft` too (the soft_cover_height a plan shrinks
-    the cover to, 0 for none): a copy upscaled from the whole cover is not the
-    one a soft cover's plan wants, however large - or the 2560 x 1440 covers
-    upscaled before their folder was listed would be served forever.
-
-    A copy made since 2026-09-18 carries the version it was made from. An
-    older one is accepted only if its key, recomputed with the file's CURRENT
-    size and mtime and its own factor (or size, if made at a limit) and model,
-    is its key - which rejects a copy of a file replaced since.
-    """
-    full = resolve_media_path(root_id, rel_path)
-    try:
-        st = os.stat(full) if full else None
-    except OSError:
-        st = None
-    if st is None:
-        return None
-    version = upscale_version(st)
-    # Without a plan any copy may be shown - but one made the way the settings
-    # make copies now comes first. Otherwise an old copy without film grain
-    # and the new one with it tie on size, the older wins, and a cover looked
-    # at from the cache kept showing the grainless one (user, 2026-09-22: "at
-    # least for song covers, the upscale is not re-done").
-    cfg = upscale_settings()
-    prefer_grain = bool(cfg.get("restore_grain", True)) if grain is None else None
-    # A cover's copy larger than "Largest song cover" is never shown: it is made
-    # again within it (and the cache sweep drops it, upscale_evict_once).
-    cap = cover_size_cap(cfg)
-    best = None
-    with _upscale_cv:
-        for key, e in _upscale_entries().items():
-            if e.get("root") != root_id or e.get("path") != rel_path:
-                continue
-            if _over_cover_cap(e, cap):
-                continue
-            if model and e.get("model") != model:
-                continue
-            with_grain = bool(e.get("grain_asked"))
-            grain_now = with_grain and int(e.get("grain_version") or 1) == GRAIN_VERSION
-            if grain is not None and (with_grain != bool(grain) or (grain and not grain_now)):
-                continue
-            if soft is not None and int((e.get("soft") or {}).get("height") or 0) != soft:
-                continue
-            if e.get("version"):
-                if e["version"] != version:
-                    continue
-            else:
-                out = e.get("out") or [0, 0]
-                # Keyed by its whole factor, or by its size when made at a limit
-                # (plan_upscale) - which the copy came out at: all 58 copies in
-                # the cache on 2026-09-18 matched one or the other.
-                if not any(hashlib.sha256("\0".join((root_id, rel_path, str(st.st_size), str(st.st_mtime_ns),
-                                                     size_key, str(e.get("model")))).encode("utf-8"))
-                           .hexdigest()[:40] == key
-                           for size_key in (str(e.get("factor")), f"{out[0]}x{out[1]}")):
-                    continue
-            out = e.get("out") or [0, 0]
-            area = out[0] * out[1]
-            covers = bool(want) and out[0] >= want[0] and out[1] >= want[1]
-            current_way = prefer_grain is None or (grain_now if prefer_grain else not with_grain)
-            rank = (covers, current_way, -area if covers else area)
-            if best is None or rank > best[0]:
-                best = (rank, key)
-    if best is None:
-        return None
-    entry = _touch_upscale(best[1])
-    return (best[1], entry) if entry else None
-
-
-def upscale_answer(root_id, rel_path, data, url_for):
-    """(answer, HTTP status) to one ask for an upscale, from the library
-    (media_upscale) or a share page (public_share_upscale), once the caller has
-    checked the file is theirs to see: plan it, answer from the cache, or queue
-    it. url_for(key) is where that page fetches a finished copy."""
-    try:
-        need_w = max(1, int(data.get("need_w") or 0))
-        need_h = max(1, int(data.get("need_h") or 0))
-    except (TypeError, ValueError):
-        return {"error": "need_w and need_h must be numbers"}, 400
-
-    gpu_off = GPU.refusal("upscale")
-    spec, status = plan_upscale(root_id, rel_path, need_w, need_h, analyse=not data.get("check_only") and not gpu_off)
-    if status:
-        # Not planned this time - no need at this size, over a limit, a cover
-        # not analysed yet - but a copy already made is still shown at once.
-        # Off, missing and unsupported mean no copy at all. So is a cover not
-        # measured yet ("Soft covers, found by measuring"): a copy made before
-        # every cover was measured may be one upscaled from the soft full size,
-        # and once shown the page never asks - the cover would never be
-        # measured. The page asks at once for a song; that ask measures, and a
-        # cover found sharp gets its old copy back from the cache.
-        if status.pop("unmeasured", False):
-            return ({"status": "disabled", "reason": gpu_off} if gpu_off else status), 200
-        if status.get("status") not in ("disabled", "missing", "unsupported"):
-            hit = cached_upscale_of(root_id, rel_path)
-            if hit:
-                return _ready_answer(hit[0], hit[1], url_for), 200
-        if gpu_off and status.get("status") in ("none", "working"):
-            return {"status": "disabled", "reason": gpu_off}, 200
-        return status, 200
-    key = spec["key"]
-    entry = _touch_upscale(key)
-    if entry:
-        return _ready_answer(key, entry, url_for), 200
-    hit = cached_upscale_of(root_id, rel_path, want=spec.get("target"), model=spec.get("model"),
-                            grain=spec.get("grain"), soft=(spec.get("soft") or {}).get("height") or 0)
-    if hit:
-        return _ready_answer(hit[0], hit[1], url_for), 200
-    if gpu_off:                      # the copies already made (above) are still shown; no new one is
-        return {"status": "disabled", "reason": gpu_off}, 200
-    with _upscale_cv:
-        job = _upscale_jobs.get(key)
-        if job and job["status"] == "failed" and time.time() - job["at"] < 600:
-            return {"status": "failed", "error": job["error"]}, 200
-        if data.get("check_only"):
-            return {"status": job["status"] if job else "none", "override": spec.get("override"),
-                    "factor": spec["factor"], "model": spec["model"]}, 200
-        if not job or job["status"] == "failed":
-            job = {"status": "queued", "error": None, "at": time.time(), "spec": spec}
-            _upscale_jobs[key] = job
-            _upscale_queue.append(key)
-            while len(_upscale_queue) > UPSCALE_QUEUE_MAX:
-                dropped = _upscale_queue.pop(0)
-                if (_upscale_jobs.get(dropped) or {}).get("status") == "queued":
-                    _upscale_jobs.pop(dropped, None)
-            _upscale_cv.notify()
-        elif job["status"] == "queued" and key in _upscale_queue:
-            _upscale_queue.remove(key)             # asked again: to the front
-            _upscale_queue.append(key)
-    return {"status": job["status"], "factor": spec["factor"], "scale": spec.get("scale"),
-            "override": spec.get("override"),
-            "model": spec["model"], "reason": spec["reason"]}, 200
-
-
-@app.route("/api/media/upscaled", methods=["GET"])
-def media_upscaled_file():
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    key = (request.args.get("key") or "").strip()
-    if not re.fullmatch(r"[0-9a-f]{40}", key):
-        return jsonify({"error": "bad key"}), 400
-    entry = _touch_upscale(key)
-    if not entry:
-        return jsonify({"error": "Not found"}), 404
-    if not root_visible_to(user, entry["root"]):
-        return jsonify({"error": "Forbidden"}), 403
-    path = os.path.join(upscale_cache_dir(), entry["file"])
-    if not os.path.isfile(path):
-        return jsonify({"error": "Not found"}), 404
-    # ?download=1 is the menu's "Download upscaled", named after the original.
-    as_attachment = request.args.get("download") in ("1", "true")
-    name = None
-    if as_attachment:
-        base = os.path.splitext(os.path.basename(entry["path"]))[0] + (".cover" if entry.get("cover") else "")
-        label = f"{float(entry.get('scale') or entry['factor']):.2f}".rstrip("0").rstrip(".")
-        name = f"{base}.upscaled-{label}x{os.path.splitext(entry['file'])[1]}"
-    resp = send_file(path, conditional=True, as_attachment=as_attachment, download_name=name)
-    resp.headers["Cache-Control"] = "private, max-age=86400"
-    return resp
-
-
-@app.route("/api/media/upscale/stats", methods=["GET"])
-def media_upscale_stats():
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    if not is_admin(user):
-        return jsonify({"error": "Forbidden"}), 403
-    with _upscale_cv:
-        entries = list(_upscale_entries().values())
-        jobs = [{"path": j["spec"]["path"], "status": j["status"], "model": j["spec"]["model"],
-                 "factor": j["spec"]["factor"], "error": j.get("error")} for j in _upscale_jobs.values()]
-    models = {}
-    for e in entries:
-        models[e.get("model")] = models.get(e.get("model"), 0) + 1
-    seconds = [e.get("seconds") or 0 for e in entries]
-    return jsonify({
-        "cache_dir": upscale_cache_dir(), "entries": len(entries),
-        "bytes": sum(int(e.get("bytes") or 0) for e in entries), "models": models,
-        "avg_seconds": round(sum(seconds) / len(seconds), 2) if seconds else None,
-        "jobs": jobs, "settings": upscale_settings(),
-        "worker_max_output_mp": round((worker_upscale_limit_px() or 0) / 1e6) or None,
-    })
-
-
-@app.route("/api/media/upscale/clear", methods=["POST"])
-@require_admin
-def media_upscale_clear():
-    """Empties the live-upscale cache (settings page)."""
-    cache = upscale_cache_dir()
-    removed = 0
-    with _upscale_cv:
-        entries = _upscale_entries()
-        for entry in entries.values():
-            try:
-                os.remove(os.path.join(cache, entry.get("file") or ""))
-                removed += 1
-            except OSError:
-                pass
-        entries.clear()
-        _save_upscale_index()
-    return jsonify({"removed": removed})
-
-
-# -------------------------------------------------------------------
-# Frame interpolation in the video player
-#
-# The vision worker generates the in-between frames with Lossless Scaling
-# frame generation (vision/vidinterp/vidinterp-gpu) and streams fragmented
-# MP4. It cannot reach this host, so the video is uploaded to it once, keyed by
-# root, path, size and mtime; every later stream (a seek is a new stream from
-# that position) reuses the upload. The player asks for the screen's refresh
-# rate as the output rate (?o=) and the bandwidth cap from its own setting.
-# Output at exactly the screen's rate, not a whole multiple of the video's: a
-# 25 fps video at 4x = 100 fps on a 120 Hz screen shows every fifth frame twice
-# (judder), at 120 fps (4.8x) every frame equally long. Browsers composite at
-# the screen's full rate, so a variable-refresh screen never comes down to the
-# video's rate - the rate has to be matched here.
-# -------------------------------------------------------------------
-
-def interp_settings():
-    merged = json.loads(json.dumps(DEFAULT_CONFIG["interpolation"]))
-    merged.update(CONFIG.get("interpolation") or {})
-    return merged
-
-
-_interp_worker = {"at": 0.0, "status": None}
-_interp_upload_locks = {}
-_interp_upload_locks_guard = threading.Lock()
-
-
-def _interp_worker_request(path, method="GET", data=None, headers=None):
-    base, token = vision_worker_address()
-    req = urllib.request.Request(base.rstrip("/") + path, data=data, method=method)
-    if token:
-        req.add_header("Authorization", "Bearer " + token)
-    for name, value in (headers or {}).items():
-        req.add_header(name, value)
-    return req
-
-
-def interp_worker_status(key=None):
-    """The worker's /v1/interp/status (cached a minute unless a key is asked
-    about); None when the worker cannot be reached."""
-    if key is None and _interp_worker["status"] is not None and time.time() - _interp_worker["at"] < 60:
-        return _interp_worker["status"]
-    try:
-        with urllib.request.urlopen(_interp_worker_request(
-                "/v1/interp/status" + (f"?key={key}" if key else "")), timeout=5) as r:
-            status = json.load(r)
-    except (OSError, ValueError):
-        status = None
-    if key is None:
-        _interp_worker.update(at=time.time(), status=status)
-    return status
-
-
-def interp_ensure_uploaded(key, file_path):
-    """Uploads the video to the worker unless it already has it. One upload per
-    key at a time: a seek right after opening must not send the file twice."""
-    with _interp_upload_locks_guard:
-        lock = _interp_upload_locks.setdefault(key, threading.Lock())
-    with lock:
-        status = interp_worker_status(key)
-        if status is None:
-            raise RuntimeError("the vision worker could not be reached")
-        if status.get("cached"):
-            return
-        size = os.path.getsize(file_path)
-        with open(file_path, "rb") as fh:
-            req = _interp_worker_request(f"/v1/interp/source/{key}", method="PUT", data=fh,
-                                         headers={"Content-Length": str(size),
-                                                  "Content-Type": "application/octet-stream"})
-            with urllib.request.urlopen(req, timeout=900) as r:
-                r.read()
-
-
-INTERP_MAX_RATIO = 16      # output / video frame rate
-INTERP_MIN_RATIO = 1.1     # below this the original plays: in-between frames would barely move
-INTERP_OUT_FPS = (10.0, 480.0)
-
-
-def interp_output_rate(cfg, fps, args):
-    """The output rate a player asked for: ?o=<frames a second> (the screen's
-    rate), or the older ?m=<multiplier> of a player loaded before exact rates.
-    -> (variant prefix, worker parameter, output fps). The variant is m<k> when
-    the rate is a whole 2-8 times the video's - the name the segment cache had
-    before, so what was made then still plays - else f<rate>. ValueError: a
-    bad parameter; LookupError: no rate is left for this video."""
-    max_out = float(cfg.get("max_output_fps") or 240)
-    if args.get("o"):
-        out = float(args.get("o"))
-        if not math.isfinite(out):
-            raise ValueError("bad o")
-        # The server's frame-rate ceiling wins over what the screen asked for.
-        out = round(min(out, max_out, INTERP_OUT_FPS[1], fps * INTERP_MAX_RATIO if fps else math.inf), 3)
-        if out < INTERP_OUT_FPS[0] or (fps and out < fps * INTERP_MIN_RATIO):
-            raise LookupError("this video is already at the highest frame rate allowed")
-        k = round(out / fps) if fps else 0
-        if fps and 2 <= k <= 8 and abs(out - fps * k) < 1e-6 * out:
-            return f"m{k}", f"mult={k}", out
-        return f"f{out:g}", f"fps={out:g}", out
-    mult = int(args.get("m") or 2)
-    if fps:
-        mult = min(mult, int(max_out // fps))
-    if mult < 2:
-        raise LookupError("this video is already at the highest frame rate allowed")
-    mult = min(mult, 8)
-    return f"m{mult}", f"mult={mult}", (fps * mult if fps else 0)
-
-
-@app.route("/api/media/interp/config", methods=["GET"])
-def media_interp_config():
-    """What the player's settings menu offers, and whether it can work now."""
-    if not get_authenticated_user():
-        return jsonify({"error": "Unauthorized"}), 401
-    cfg = interp_settings()
-    gpu_off = GPU.refusal("interp")
-    status = interp_worker_status() if cfg.get("enabled") and not gpu_off else None
-    if not cfg.get("enabled"):
-        reason = "turned off on the server"
-    elif gpu_off:
-        reason = gpu_off
-    elif status is None:
-        reason = "the vision worker cannot be reached"
-    elif not status.get("available") and status.get("reason"):
-        reason = status["reason"]
-    elif not status.get("available"):
-        reason = "not installed on the vision worker (" + ", ".join(status.get("missing") or []) + ")"
-    else:
-        reason = ""
-    return jsonify({"enabled": bool(cfg.get("enabled")), "available": not reason, "reason": reason,
-                    "bitrates_mbps": cfg.get("bitrates_mbps") or [0],
-                    "default_mbps": cfg.get("default_mbps", 20),
-                    "max_output_fps": cfg.get("max_output_fps") or 240,
-                    "engine": "Lossless Scaling frame generation (LSFG 3.1)"})
-
-
-@app.route("/api/media/interp/stream", methods=["GET"])
-def media_interp_stream():
-    """?root=&path=&t=<start seconds>&o=<output fps>&mbps=<cap, 0 = none>&loop=1
-    (or m=<multiplier> instead of o=).
-    Fragmented MP4 from t on; the player makes a new request to seek. With
-    loop=1 the stream never ends: it wraps to the start, as the player loops."""
-    user = get_authenticated_user()
-    if not user:
-        return "401 Unauthorized", 401
-    cfg = interp_settings()
-    if not cfg.get("enabled"):
-        return jsonify({"error": "frame interpolation is turned off on the server"}), 403
-    if GPU.refusal("interp"):
-        return jsonify({"error": GPU.refusal("interp")}), 403
-    root_id = request.args.get("root", "").strip() or DEFAULT_ROOT_ID
-    if not root_visible_to(user, root_id):
-        return "403 Forbidden", 403
-    rel_path = (request.args.get("path") or "").strip("/").replace("\\", "/")
-    file_path = resolve_media_path(root_id, rel_path)
-    if not file_path or not os.path.isfile(file_path):
-        return "404 Not Found", 404
-    if classify_media_path(file_path) != "video":
-        return jsonify({"error": "not a video"}), 400
-    fps = probe_media_details(file_path).get("fps") or 0
-    try:
-        start = max(0.0, float(request.args.get("t") or 0))
-        mbps = max(0.0, min(1000.0, float(request.args.get("mbps") or 0)))
-        _, rate_param, out_fps = interp_output_rate(cfg, fps, request.args)
-    except ValueError:
-        return jsonify({"error": "bad parameters"}), 400
-    except LookupError as exc:
-        return jsonify({"error": str(exc)}), 400
-
-    stat = os.stat(file_path)
-    key = hashlib.sha256(f"{root_id}\n{rel_path}\n{stat.st_size}\n{int(stat.st_mtime)}".encode()).hexdigest()[:32]
-    try:
-        interp_ensure_uploaded(key, file_path)
-        upstream = urllib.request.urlopen(_interp_worker_request(
-            f"/v1/interp/stream/{key}?start={start:.3f}&{rate_param}&mbps={mbps:g}"
-            f"&max_height={int(cfg.get('max_height') or 2160)}"
-            f"&loop={'1' if request.args.get('loop') == '1' else '0'}"), timeout=60)
-    except urllib.error.HTTPError as exc:
-        body = exc.read()[:1000].decode("utf-8", "replace")
-        try:
-            detail = json.loads(body) or {}
-        except ValueError:
-            detail = {}
-        return jsonify({"error": detail.get("error") or f"the vision worker refused (HTTP {exc.code})",
-                        "busy": bool(detail.get("busy"))}), (503 if exc.code == 503 else 502)
-    except (OSError, RuntimeError) as exc:
-        return jsonify({"error": f"frame interpolation failed: {exc}"}), 502
-
-    def relay():
-        # Closing the upstream when the browser goes away (a seek, the next
-        # file, a closed tab) is what stops the encoder on the worker.
-        try:
-            while True:
-                chunk = upstream.read(1 << 16)
-                if not chunk:
-                    break
-                yield chunk
-        finally:
-            upstream.close()
-
-    return Response(relay(), mimetype="video/mp4",
-                    headers={"Cache-Control": "no-store", "X-Interp-Fps": f"{out_fps:g}",
-                             "X-Accel-Buffering": "no"})
-
-
-# The player's segment requests come every second or two; probing the file's
-# frame rate each time would cost an ffprobe per request. (path, mtime) -> fps.
-_interp_fps_cache = {}
-INTERP_SEG_NAME = re.compile(r"^(init\.mp4|meta\.json|end\.json|seg_\d{5}\.m4s)$")
-
-
-@app.route("/api/media/interp/seg", methods=["GET"])
-def media_interp_segment():
-    """?root=&path=&o=&mbps=&name=<init.mp4|meta.json|end.json|seg_NNNNN.m4s>[&from=<segment>]
-    (o = output fps; or m = multiplier).
-    One file of the vision worker's cache of interpolated segments (Smooth motion
-    in the player, js/interp.js). Segments already made come at once; one being
-    made is waited for by the worker, which answers 503 + Retry-After when it
-    takes longer. The source is uploaded on first use, and again if the worker
-    has evicted it."""
-    user = get_authenticated_user()
-    if not user:
-        return "401 Unauthorized", 401
-    cfg = interp_settings()
-    if not cfg.get("enabled"):
-        return jsonify({"error": "frame interpolation is turned off on the server"}), 403
-    if GPU.refusal("interp"):
-        return jsonify({"error": GPU.refusal("interp")}), 403
-    root_id = request.args.get("root", "").strip() or DEFAULT_ROOT_ID
-    if not root_visible_to(user, root_id):
-        return "403 Forbidden", 403
-    rel_path = (request.args.get("path") or "").strip("/").replace("\\", "/")
-    file_path = resolve_media_path(root_id, rel_path)
-    if not file_path or not os.path.isfile(file_path):
-        return "404 Not Found", 404
-    name = request.args.get("name") or ""
-    if not INTERP_SEG_NAME.match(name):
-        return jsonify({"error": "bad name"}), 400
-    try:
-        mbps = max(0.0, min(1000.0, float(request.args.get("mbps") or 0)))
-        from_seg = max(0, int(request.args.get("from") or 0))
-    except ValueError:
-        return jsonify({"error": "bad parameters"}), 400
-    stat = os.stat(file_path)
-    cache_key = (file_path, stat.st_mtime)
-    if cache_key not in _interp_fps_cache:
-        if classify_media_path(file_path) != "video":
-            return jsonify({"error": "not a video"}), 400
-        _interp_fps_cache[cache_key] = probe_media_details(file_path).get("fps") or 0
-    fps = _interp_fps_cache[cache_key]
-    try:
-        rate_variant, _, _ = interp_output_rate(cfg, fps, request.args)
-    except ValueError:
-        return jsonify({"error": "bad parameters"}), 400
-    except LookupError as exc:
-        return jsonify({"error": str(exc)}), 400
-    key = hashlib.sha256(f"{root_id}\n{rel_path}\n{stat.st_size}\n{int(stat.st_mtime)}".encode()).hexdigest()[:32]
-    variant = f"{rate_variant}_h{int(cfg.get('max_height') or 2160)}_r{mbps:g}"
-    path = f"/v1/interp/seg/{key}/{variant}/{name}" + (f"?from={from_seg}" if name == "meta.json" else "")
-
-    try:
-        if name == "meta.json":
-            interp_ensure_uploaded(key, file_path)
-        try:
-            data, ctype = _interp_seg_fetch_raw(path)
-        except urllib.error.HTTPError as exc:
-            if exc.code != 404 or not exc.upload:
-                raise
-            interp_ensure_uploaded(key, file_path)      # evicted on the worker: send it again
-            data, ctype = _interp_seg_fetch_raw(path)
-    except urllib.error.HTTPError as exc:
-        headers = {"Retry-After": "1"} if exc.code == 503 else {}
-        return jsonify({"error": str(exc.reason), "pending": exc.code == 503}), exc.code, headers
-    except (OSError, RuntimeError) as exc:
-        return jsonify({"error": f"frame interpolation failed: {exc}"}), 502
-    return Response(data, mimetype=ctype.split(";")[0], headers={
-        # Segments never change once made; meta.json can still become end.json-exact.
-        "Cache-Control": "no-store" if name.endswith(".json") else "private, max-age=86400",
-    })
-
-
-def _interp_seg_fetch_raw(path):
-    """One raw request against the worker's segment cache (`path` = the
-    /v1/interp/seg/... URL). -> (bytes, content-type). On an error response,
-    raises urllib.error.HTTPError with .reason replaced by the worker's own
-    JSON error message (when it sent one) and an .upload attribute mirroring
-    its "upload": true (the source was evicted and has to be sent again)."""
-    try:
-        with urllib.request.urlopen(_interp_worker_request(path), timeout=45) as r:
-            return r.read(), r.headers.get("Content-Type") or "application/octet-stream"
-    except urllib.error.HTTPError as exc:
-        try:
-            detail = json.loads(exc.read()[:1000].decode("utf-8", "replace")) or {}
-        except ValueError:
-            detail = {}
-        wrapped = urllib.error.HTTPError(exc.url, exc.code, detail.get("error") or exc.reason,
-                                         exc.headers, None)
-        wrapped.upload = bool(detail.get("upload"))
-        raise wrapped from None
-
-
-def _interp_seg_fetch_wait(path, key, file_path, deadline):
-    """Like _interp_seg_fetch_raw, but for a caller that (unlike the player)
-    cannot itself retry: waits out a "still being made" 503 up to `deadline`
-    (a time.time() value - the worker answers 503 only after its own
-    SEG_WAIT_S, so this rarely loops more than once or twice), and re-uploads
-    the source once if the worker answers 404 "upload": true (evicted).
-    Raises urllib.error.HTTPError on a 503 past the deadline or any other
-    error status."""
-    uploaded = False
-    while True:
-        try:
-            return _interp_seg_fetch_raw(path)
-        except urllib.error.HTTPError as exc:
-            if exc.code == 404 and exc.upload and not uploaded:
-                interp_ensure_uploaded(key, file_path)
-                uploaded = True
-                continue
-            if exc.code == 503 and time.time() < deadline:
-                time.sleep(0.5)
-                continue
-            raise
-
-
-INTERP_DOWNLOAD_SEG_TIMEOUT_S = 120   # per segment, since the last one arrived
-
-
-def content_disposition_header(filename, as_attachment=True):
-    """Content-Disposition for a filename that may hold non-ASCII characters
-    (see send_media_file's own comment above for why this has to be
-    `attachment`, not the <a download> attribute alone, when download=1 is
-    asked for). filename* is RFC 5987 (what Flask's send_file also emits for
-    a non-ASCII download_name); filename is an ASCII fallback for a client
-    that does not understand it."""
-    disposition = "attachment" if as_attachment else "inline"
-    ascii_name = filename.encode("ascii", "replace").decode("ascii").replace('"', "'")
-    return f'{disposition}; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(filename, safe="")}'
-
-
-def interp_open_rendition(key, variant, file_path):
-    """Uploads the source if the worker lacks it and asks for the rendition the way the player
-    does (meta.json?from=0, then init.mp4), waiting out "still being made". -> (the segment count
-    meta.json estimates, init.mp4's bytes). Raises what _interp_seg_fetch_wait raises."""
-    interp_ensure_uploaded(key, file_path)
-    meta_raw, _ = _interp_seg_fetch_wait(
-        f"/v1/interp/seg/{key}/{variant}/meta.json?from=0", key, file_path,
-        time.time() + INTERP_DOWNLOAD_SEG_TIMEOUT_S)
-    total = int(json.loads(meta_raw)["segments"])   # an estimate until end.json exists
-    init_data, _ = _interp_seg_fetch_wait(
-        f"/v1/interp/seg/{key}/{variant}/init.mp4", key, file_path,
-        time.time() + INTERP_DOWNLOAD_SEG_TIMEOUT_S)
-    return total, init_data
-
-
-def interp_segment_stream(key, variant, file_path, rel_path, total, limit=None, strict=False,
-                          should_stop=None):
-    """Yields the bytes of segment 0, 1, ... of a rendition, each generated the way the player
-    would ask for it. `total` is meta.json's estimate, which can be one off EITHER way: ending at
-    it would silently drop the last segment when it runs short, so where it runs out (or a segment
-    is refused) the loop asks end.json.
-    limit: stop after that many segments (a partial rendition made again after a cut).
-    strict: where the download only prints and ends the stream, raise (the redo job then backs off).
-    should_stop(): checked before each segment; ends the stream early."""
-    def exact_total(i):
-        """The real segment count from end.json, which the worker writes once a
-        run reaches the end; None if it does not exist within the timeout.
-        ?from=i: a request that finds nothing sets the worker's cursor, and
-        without it that would be segment 0 - dragging the job back to the start."""
-        deadline = time.time() + INTERP_DOWNLOAD_SEG_TIMEOUT_S
-        while True:
-            try:
-                raw, _ = _interp_seg_fetch_raw(f"/v1/interp/seg/{key}/{variant}/end.json?from={i}")
-                return int(json.loads(raw)["last_segment"]) + 1
-            except urllib.error.HTTPError as exc:
-                if exc.code != 404 or exc.upload or time.time() > deadline:
-                    return None
-            time.sleep(0.5)
-
-    n, exact = total, False
-    i = 0
-    while True:
-        if limit is not None and i >= limit:
-            return
-        if should_stop is not None and should_stop():
-            return
-        if i >= n:
-            if exact:
-                return
-            found = exact_total(i)
-            if found is None:
-                print(f"[interp-download] {rel_path}: no end.json after segment {i}", flush=True)
-                if strict:
-                    raise RuntimeError(f"no end.json after segment {i}")
-                return
-            n, exact = found, True
-            continue
-        seg_path = f"/v1/interp/seg/{key}/{variant}/seg_{i:05d}.m4s"
-        try:
-            data, _ = _interp_seg_fetch_wait(seg_path, key, file_path,
-                                             time.time() + INTERP_DOWNLOAD_SEG_TIMEOUT_S)
-        except urllib.error.HTTPError as exc:
-            if exc.code == 404 and not exact:
-                n = i          # past the estimate's real end: settle it with end.json
-                continue
-            print(f"[interp-download] {rel_path}: stopped at segment {i}/{n} ({exc.reason})",
-                  flush=True)
-            if strict:
-                raise
-            return
-        except (OSError, RuntimeError) as exc:
-            print(f"[interp-download] {rel_path}: stopped at segment {i}/{n} ({exc})", flush=True)
-            if strict:
-                raise
-            return
-        yield data
-        i += 1
-
-
-def interp_cached_total(key, variant):
-    """The segment count of a rendition the vision worker holds in FULL, else
-    None (also when it cannot be asked). end.json alone is not enough: a run
-    that started after a seek writes it on reaching the end of the file, with
-    everything before the seek still missing - so the finished segment files
-    are counted against it. Read only: uploads nothing, wakes no GPU work."""
-    try:
-        with urllib.request.urlopen(_interp_worker_request(f"/v1/interp/variants/{key}"), timeout=5) as r:
-            entry = next((v for v in json.load(r) if v.get("variant") == variant), None)
-        if not entry or not entry.get("complete"):
-            return None
-        raw, _ = _interp_seg_fetch_raw(f"/v1/interp/cached/{key}/{variant}/end.json")
-        total = int(json.loads(raw)["last_segment"]) + 1
-        return total if int(entry.get("segments") or 0) >= total else None
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None
-
-
-_interp_details_cache = {}   # (path, mtime) -> probe_media_details
-
-
-def _interp_rendition_request():
-    """The rendition ?root=&path=&o=&mbps= names (as /api/media/interp/seg does),
-    after the same checks. -> (rendition dict, None) or (None, error response)."""
-    user = get_authenticated_user()
-    if not user:
-        return None, ("401 Unauthorized", 401)
-    cfg = interp_settings()
-    if not cfg.get("enabled"):
-        return None, (jsonify({"error": "frame interpolation is turned off on the server"}), 403)
-    if GPU.refusal("interp"):
-        return None, (jsonify({"error": GPU.refusal("interp")}), 403)
-    root_id = request.args.get("root", "").strip() or DEFAULT_ROOT_ID
-    if not root_visible_to(user, root_id):
-        return None, ("403 Forbidden", 403)
-    rel_path = (request.args.get("path") or "").strip("/").replace("\\", "/")
-    file_path = resolve_media_path(root_id, rel_path)
-    if not file_path or not os.path.isfile(file_path):
-        return None, ("404 Not Found", 404)
-    if classify_media_path(file_path) != "video":
-        return None, (jsonify({"error": "not a video"}), 400)
-    # The player asks again while the rendition is still being made.
-    stat = os.stat(file_path)
-    cache_key = (file_path, stat.st_mtime)
-    details = _interp_details_cache.get(cache_key)
-    if details is None:
-        details = probe_media_details(file_path)
-        if details:
-            _interp_details_cache[cache_key] = details
-    try:
-        mbps = max(0.0, min(1000.0, float(request.args.get("mbps") or 0)))
-        rate_variant, _, out_fps = interp_output_rate(cfg, details.get("fps") or 0, request.args)
-    except ValueError:
-        return None, (jsonify({"error": "bad parameters"}), 400)
-    except LookupError as exc:
-        return None, (jsonify({"error": str(exc)}), 400)
-    stem = os.path.splitext(os.path.basename(rel_path))[0]
-    return {
-        "key": hashlib.sha256(f"{root_id}\n{rel_path}\n{stat.st_size}\n{int(stat.st_mtime)}".encode()).hexdigest()[:32],
-        "variant": f"{rate_variant}_h{int(cfg.get('max_height') or 2160)}_r{mbps:g}",
-        "file_path": file_path, "rel_path": rel_path, "details": details, "fps": out_fps,
-        "name": f"{stem}.smooth-{round(out_fps, 2):g}fps.mp4",
-    }, None
-
-
-@app.route("/api/media/interp/complete", methods=["GET"])
-def media_interp_complete():
-    """?root=&path=&o=&mbps= - whether the whole video already exists as Smooth
-    motion at that rate and cap: then "Download smooth motion" is offered even
-    while Smooth motion is not playing."""
-    rendition, error = _interp_rendition_request()
-    if error:
-        return error
-    complete = interp_cached_total(rendition["key"], rendition["variant"]) is not None
-    return jsonify({"complete": complete, "fps": round(rendition["fps"], 3),
-                    "name": rendition["name"]}), 200, {"Cache-Control": "no-store"}
-
-
-# Source audio codecs ffmpeg copies into MP4 as they are; anything else the
-# segments left out is encoded to AAC.
-INTERP_MP4_COPY_AUDIO = ("aac", "opus", "mp3", "flac", "vorbis", "ac3", "eac3", "dts", "alac", "mp2")
-
-
-def interp_mux_audio(video_chunks, source_path, audio_codec):
-    """Adds the source's first audio track to a stream of fragmented MP4 that has
-    none (the segments carry only what a browser's Media Source takes in MP4).
-    Yields fragmented MP4; raises when ffmpeg or the incoming stream fails."""
-    encode = ["copy"] if audio_codec in INTERP_MP4_COPY_AUDIO else ["aac", "-b:a", "192k"]
-    errors = tempfile.TemporaryFile()
-    proc = subprocess.Popen(
-        ["ffmpeg", "-v", "error", "-i", "pipe:0", "-i", source_path,
-         "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", *encode,
-         "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1"],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors)
-    failed = []
-
-    def feed():
-        try:
-            for chunk in video_chunks:
-                proc.stdin.write(chunk)
-        except BrokenPipeError:
-            pass                              # ffmpeg ended; its exit code says why
-        except Exception as exc:
-            failed.append(exc)
-        finally:
-            try:
-                proc.stdin.close()
-            except OSError:
-                pass
-
-    feeder = threading.Thread(target=feed, daemon=True)
-    feeder.start()
-    try:
-        while True:
-            data = proc.stdout.read(1 << 20)
-            if not data:
-                break
-            yield data
-        feeder.join()
-        if proc.wait() != 0 or failed:
-            errors.seek(0)
-            raise RuntimeError(f"audio mux failed: {failed[0] if failed else errors.read()[-300:]}")
-    finally:
-        if proc.poll() is None:               # the viewer cancelled the download
-            proc.kill()
-            proc.wait()
-        proc.stdout.close()
-        errors.close()
-
-
-@app.route("/api/media/interp/download", methods=["GET"])
-def media_interp_download():
-    """?root=&path=&o=&mbps=[&download=1] (o = output fps; or m = multiplier
-    - same meaning as /api/media/interp/seg's).
-    The whole Smooth motion rendition as one file: init.mp4 followed by every
-    segment of the worker's segment cache, in order - concatenated that way
-    they are one valid fragmented MP4 (contiguous timestamps, see "Frame
-    interpolation in the video player" above). A rendition cached in full is
-    read from the cache alone: nothing is uploaded or generated. Otherwise a
-    segment not made yet is generated the way the player would (meta.json with
-    ?from=0), waiting out a 503 instead of leaving that to the browser
-    (js/interp.js's own fetchSegmentFile can't be reused here - this runs on
-    the server). A source whose audio the segments could not carry gets it
-    muxed back in.
-    (Context menu "Download smooth motion", user request 2026-09-27: "Allow me
-    to download the upscaled videos from the right-click menu" - there is no
-    real video upscaling here, this is what the player calls Smooth motion.)
-    """
-    rendition, error = _interp_rendition_request()
-    if error:
-        return error
-    key, variant, file_path = rendition["key"], rendition["variant"], rendition["file_path"]
-    base = f"/v1/interp/cached/{key}/{variant}/"
-    cached = interp_cached_total(key, variant)
-
-    # Everything that can fail outright (the worker unreachable, no room to even
-    # start) happens before the response starts, so it can still be a JSON error;
-    # once streaming begins only the connection itself can say a segment failed.
-    try:
-        if cached is None:
-            total, init_data = interp_open_rendition(key, variant, file_path)
-        else:
-            init_data, _ = _interp_seg_fetch_raw(base + "init.mp4")
-        meta = json.loads(_interp_seg_fetch_raw(base + "meta.json")[0])
-    except urllib.error.HTTPError as exc:
-        headers = {"Retry-After": "1"} if exc.code == 503 else {}
-        return jsonify({"error": str(exc.reason), "pending": exc.code == 503}), exc.code, headers
-    except (OSError, RuntimeError, ValueError, KeyError) as exc:
-        return jsonify({"error": f"frame interpolation failed: {exc}"}), 502
-
-    def segments():
-        yield init_data
-        # A failure here (evicted meanwhile, worker gone) is left to raise: that
-        # breaks the connection, so the browser reports a failed download
-        # instead of keeping a file that silently ends early.
-        if cached is None:
-            yield from interp_segment_stream(key, variant, file_path, rendition["rel_path"], total,
-                                             strict=True)
-        else:
-            for i in range(cached):
-                yield _interp_seg_fetch_raw(base + f"seg_{i:05d}.m4s")[0]
-
-    body = segments()
-    audio_codec = rendition["details"].get("audio_codec")
-    if audio_codec and not meta.get("audio_codec"):
-        body = interp_mux_audio(body, file_path, audio_codec)
-    as_attachment = request.args.get("download") in ("1", "true")
-    return Response(body, mimetype="video/mp4", headers={
-        "Cache-Control": "no-store", "X-Accel-Buffering": "no",
-        "Content-Disposition": content_disposition_header(rendition["name"], as_attachment),
-    })
-
-
-# -------------------------------------------------------------------
-# 2D -> 3D conversion (stereo3d.py): the queue, the 3D cache and /api/media/3d/*
-# -------------------------------------------------------------------
-# Nothing converts by itself: "Convert to 3D" (admins) and, later, favourites put
-# files in the queue; a dispatcher thread hands them to the vision worker's
-# /v1/stereo/* routes one job at a time and pulls the results into a cache of
-# its own (stereo3d.cache_dir, evicted least recently watched first). The logic
-# lives in stereo3d.py; this is its settings, routes and threads.
-
-STEREO3D_QUEUE_FILE = os.path.join(BASE_DIR, "stereo3d_queue.json")
-_stereo3d = {"svc": None, "admins": (0.0, frozenset())}
-_stereo3d_lock = threading.Lock()
-
-
-def stereo3d_settings():
-    merged = json.loads(json.dumps(DEFAULT_CONFIG["stereo3d"]))
-    merged.update(CONFIG.get("stereo3d") or {})
-    return merged
-
-
-def _stereo3d_admin_names():
-    """Names of the admin accounts, read at most once a minute."""
-    at, names = _stereo3d["admins"]
-    if time.time() - at > 60:
-        names = frozenset(u["username"] for u in load_users() if is_admin(u))
-        _stereo3d["admins"] = (time.time(), names)
-    return names
-
-
-def stereo3d_is_favourite(root_id, rel_path):
-    """True when any admin has the file favourited - the favourites that count for the 3D cache."""
-    admins = _stereo3d_admin_names()
-    root_id = root_id or DEFAULT_ROOT_ID
-    with _favorites_lock:
-        for name, roots in _favorites_data().items():
-            if name in admins and rel_path in (roots.get(root_id) or {}):
-                return True
-    return False
-
-
-_stereo3d_pin = {"entries": None, "at": 0.0, "rules": []}
-
-
-def stereo3d_permanent_rules():
-    """named_folder_rules of stereo3d.permanent_folders, re-read at most once a minute
-    (eviction asks once per cache entry)."""
-    entries = tuple(stereo3d_settings().get("permanent_folders") or ())
-    if entries != _stereo3d_pin["entries"] or time.time() - _stereo3d_pin["at"] > 60:
-        _stereo3d_pin.update(entries=entries, at=time.time(), rules=named_folder_rules(entries))
-    return _stereo3d_pin["rules"]
-
-
-def stereo3d_in_permanent_folder(root_id, rel_path):
-    root_id = root_id or DEFAULT_ROOT_ID
-    rel_path = (rel_path or "").strip("/")
-    for rid, folder in stereo3d_permanent_rules():
-        if (rid is None or rid == root_id) and (rel_path == folder or rel_path.startswith(folder + "/")):
-            return True
-    return False
-
-
-def stereo3d_permanent_files():
-    """(mtime, root, path) of every video and picture in the permanent folders; dot folders
-    (the trash) are skipped."""
-    out, seen = [], set()
-    roots = {r["id"]: r["path"] for r in get_all_roots()}
-    for rid, folder in stereo3d_permanent_rules():
-        for root_id in ([rid] if rid else list(roots)):
-            base = roots.get(root_id)
-            start = resolve_media_path(root_id, folder) if base else None
-            if not start or not os.path.isdir(start):
-                continue
-            for dirpath, dirs, files in os.walk(start):
-                dirs[:] = [d for d in dirs if not d.startswith(".")]
-                for name in files:
-                    if name.startswith(".") or stereo3d.kind_of(name) is None:
-                        continue
-                    full = os.path.join(dirpath, name)
-                    rel = os.path.relpath(full, base).replace(os.sep, "/")
-                    if (root_id, rel) in seen:
-                        continue
-                    seen.add((root_id, rel))
-                    try:
-                        if os.path.getsize(full) > 0:      # not a ban tombstone
-                            out.append((os.path.getmtime(full), root_id, rel))
-                    except OSError:
-                        pass
-    return out
-
-
-def stereo3d_service():
-    with _stereo3d_lock:
-        if _stereo3d["svc"] is None:
-            # Never the app's own disk: /data2 is a thin pool that filled up once.
-            # A permanent folder counts as a favourite (queued in that lane, never pulled out by an
-            # unfavourite) and is pinned: eviction never touches it.
-            _stereo3d["svc"] = stereo3d.Service(
-                STEREO3D_QUEUE_FILE, stereo3d_settings, resolve_media_path, vision_worker_address,
-                lambda r, p: stereo3d_in_permanent_folder(r, p) or stereo3d_is_favourite(r, p),
-                forbidden_dirs=(BASE_DIR, "/data2"), pinned_fn=stereo3d_in_permanent_folder,
-                turn_fn=lambda r, p: turn_of(r, p)[0],
-                gpu_off_fn=lambda: GPU.refusal("stereo"), worker_holds_fn=GPU.supported)
-        return _stereo3d["svc"]
-
-
-# --- Favourites -> 3D --------------------------------------------------------
-# An ADMIN's favourite video or picture is queued in the favourites lane (behind
-# every "Convert to 3D" request, newest first); removing it takes a still-waiting
-# item back out unless another admin keeps it. Audio, folders and everybody else's
-# favourites are ignored. Favourites that already exist are queued by a backfill
-# (stereo3d.favorites_backfill_days, 7 by default, 0 = off) at start-up and when
-# one of its settings changes; it is idempotent, and a file the cache evicted for
-# space stays out until the cache grows (stereo3d.py, Service.backfill).
-
-def stereo3d_favorite_changed(username, root_id, rel_path, on, favourited_at=None):
-    """Called by set_favorite after its lock is released. Never raises: favouriting must
-    work whatever the 3D side is doing."""
-    try:
-        if stereo3d.kind_of(rel_path) is None:
-            return
-        if username not in _stereo3d_admin_names():
-            return
-        svc = stereo3d_service()
-        if on:
-            svc.favourite_added(root_id, rel_path, username, favourited_at)
-        else:
-            svc.favourite_removed(root_id, rel_path)
-    except Exception as exc:
-        print(f"[Warning] 3D favourites hook: {exc}", flush=True)
-
-
-_favorite_listeners.append(stereo3d_favorite_changed)
-
-
-def stereo3d_admin_favourites():
-    """(favourited at, root, path) of every favourite of every admin account."""
-    admins = frozenset(u["username"] for u in load_users() if is_admin(u))
-    with _favorites_lock:
-        return [(ts, root, path) for name, roots in _favorites_data().items() if name in admins
-                for root, paths in roots.items() for path, ts in paths.items()]
-
-
-def _stereo3d_backfill_signature():
-    cfg = stereo3d_settings()
-    return (bool(cfg.get("enabled")), bool(cfg.get("favorites_auto")), cfg.get("favorites_backfill_days"),
-            cfg.get("cache_max_gb"))
-
-
-_stereo3d_backfill_wake = threading.Event()
-
-
-def _stereo3d_backfill_loop():
-    """Runs the backfill once after start-up and again whenever its settings change (the
-    settings page wakes it; otherwise it looks every 30 seconds) - never as a tight loop."""
-    time.sleep(45)
-    last = None
-    pin_last, pin_at = None, 0.0
-    while True:
-        try:
-            pin_sig = (tuple(stereo3d_settings().get("permanent_folders") or ()),
-                       bool(stereo3d_settings().get("enabled")))
-            changed = pin_sig != pin_last
-            if not pin_sig[0] and changed:
-                # The last permanent folder came off the list: no scan runs, so prune the queue here
-                # (user 2026-10-30: the removed Series folder's episodes still sat in the queue).
-                pin_last = pin_sig
-                n = stereo3d_service().drop_unpinned()
-                if n:
-                    print(f"[Info] stereo3d: permanent folders emptied: {n} waiting item(s) left the queue", flush=True)
-            if pin_sig[0] and (changed or time.time() - pin_at > 3600):
-                pin_last, pin_at = pin_sig, time.time()
-                res = stereo3d_service().pin_scan(stereo3d_permanent_files())
-                if res.get("status") == "ok" and (res["queued"] or changed):
-                    print(f"[Info] stereo3d: permanent folders: {res['files']} files, {res['queued']} queued, "
-                          f"{res['cached']} cached, {res['duplicate']} already waiting", flush=True)
-        except Exception as exc:
-            print(f"[Warning] 3D permanent folders: {exc}", flush=True)
-        try:
-            sig = _stereo3d_backfill_signature()
-            if sig != last:
-                res = stereo3d_service().backfill(stereo3d_admin_favourites())
-                last = sig
-                if res.get("status") == "ok":
-                    print(f"[Info] stereo3d: favourites backfill, last {res['days']:g} days: {res['window']} files, "
-                          f"{res['queued']} queued, {res['cached']} cached, {res['duplicate']} already waiting, "
-                          f"{res['evicted']} evicted for space", flush=True)
-        except Exception as exc:
-            print(f"[Warning] 3D favourites backfill: {exc}", flush=True)
-        _stereo3d_backfill_wake.wait(30)
-        _stereo3d_backfill_wake.clear()
-
-
-_stereo3d_stepping = threading.Event()   # set while a dispatcher step (maybe an upload) runs
-
-
-def _stereo3d_loop():
-    """Ten seconds a tick while something is queued or running, a minute otherwise."""
-    while True:
-        delay = 60
-        # Between two steps nothing is in transfer: a job on the worker carries
-        # on there and the next process polls it (the queue file has it).
-        RESTART.hold_while_draining()
-        try:
-            svc = stereo3d_service()
-            _stereo3d_stepping.set()
-            try:
-                svc.step()
-            finally:
-                _stereo3d_stepping.clear()
-            svc.redo_spool(os.path.join(BASE_DIR, "stereo3d_redo_spool.json"))
-            delay = 10 if svc.busy() else 60
-        except Exception as exc:
-            print(f"[Warning] 3D conversion dispatcher: {exc}", flush=True)
-            delay = 30
-        time.sleep(delay)
-
-
-def _stereo3d_maintenance_loop():
-    """Saves the watched clock every five minutes, runs the cache upkeep hourly."""
-    ticks = 0
-    while True:
-        try:
-            svc = stereo3d_service()
-            if ticks % 12 == 0:
-                svc.maintenance()
-            else:
-                svc.flush()
-        except Exception as exc:
-            print(f"[Warning] 3D cache maintenance: {exc}", flush=True)
-        ticks += 1
-        time.sleep(300)
-
-
-def _stereo3d_clean_path(root_id, rel_path):
-    if not isinstance(root_id, str) or not isinstance(rel_path, str):
-        return None, None
-    rel_path = rel_path.strip("/").replace("\\", "/")
-    return (root_id.strip() or DEFAULT_ROOT_ID), (rel_path or None)
-
-
-@app.route("/api/media/3d/list", methods=["GET"])
-def media_3d_list():
-    """Every finished conversion in a library the viewer may see, newest first - what a
-    3D player needs: stream URLs for the side-by-side and the depth map (range requests)."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    mine = user_favorites(user["username"])
-    rows = stereo3d_service().list_entries(
-        lambda root: root_visible_to(user, root),
-        lambda root, path: path in mine.get(root or DEFAULT_ROOT_ID, {}))
-    return jsonify({"enabled": bool(stereo3d_settings().get("enabled")), "items": rows})
-
-
-@app.route("/api/media/3d/status", methods=["GET"])
-def media_3d_status():
-    """?root=&path= : none | queued (position) | converting (phase, progress, eta) | held | failed | done."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    root_id, rel_path = _stereo3d_clean_path(request.args.get("root", ""), request.args.get("path", ""))
-    if not rel_path:
-        return jsonify({"error": "path is required"}), 400
-    if not root_visible_to(user, root_id):
-        return jsonify({"error": "Forbidden"}), 403
-    return jsonify(stereo3d_service().status_for(root_id, rel_path))
-
-
-_STEREO3D_VIEW_RATE_PER_MIN = 30
-_stereo3d_view_hits = {}
-_stereo3d_view_lock = threading.Lock()
-
-
-def _stereo3d_view_retry_after(username, now=None):
-    """Per-user limit of view requests per minute: 0 = allowed (and counted), else seconds to wait."""
-    now = time.time() if now is None else now
-    with _stereo3d_view_lock:
-        hits = [t for t in _stereo3d_view_hits.get(username, ()) if now - t < 60]
-        if len(hits) >= _STEREO3D_VIEW_RATE_PER_MIN:
-            _stereo3d_view_hits[username] = hits
-            return max(1, int(math.ceil(60 - (now - hits[0]))))
-        hits.append(now)
-        _stereo3d_view_hits[username] = hits
-        if len(_stereo3d_view_hits) > 500:
-            for name in [n for n, h in _stereo3d_view_hits.items() if not h or now - h[-1] >= 60]:
-                del _stereo3d_view_hits[name]
-        return 0
-
-
-@app.route("/api/media/3d/view", methods=["POST"])
-def media_3d_view():
-    """Body {root, path, leave?}: the VR app opened (or left) a picture/video. Any signed-in role that can
-    see the root. Opening one without a finished 3D version queues it in the viewing lane (ahead of manual
-    and favourites); leave:true demotes it to the end of the manual lane unless it already started.
-    -> the same answer as /api/media/3d/status."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    cfg = stereo3d_settings()
-    if not cfg.get("enabled", True):
-        return jsonify({"error": "3D conversion is turned off"}), 409
-    if not cfg.get("view_auto", True):
-        return jsonify({"error": "Automatic 3D conversion on view is turned off"}), 403
-    if cfg.get("view_auto_admin_only", False) and not is_admin(user):
-        return jsonify({"error": "Forbidden"}), 403
-    data = request.get_json(silent=True)
-    data = data if isinstance(data, dict) else {}
-    root_id, rel_path = _stereo3d_clean_path(data.get("root") or DEFAULT_ROOT_ID, data.get("path"))
-    if not rel_path:
-        return jsonify({"error": "path is required"}), 400
-    if not root_visible_to(user, root_id):
-        return jsonify({"error": "Forbidden"}), 403
-    if stereo3d.kind_of(rel_path) is None:
-        return jsonify({"error": "only videos and pictures can be made 3D"}), 400
-    if stereo3d.is_native_3d(rel_path):
-        # Already stereo: a 2D -> 3D conversion would only cost GPU hours on both eyes as one picture.
-        status = stereo3d_service().status_for(root_id, rel_path)
-        return jsonify(status if status.get("state") == "done" else {"state": "unsupported"})
-    wait = _stereo3d_view_retry_after(user["username"])
-    if wait:
-        resp = jsonify({"error": "Too many requests", "retry_after_s": wait})
-        resp.status_code = 429
-        resp.headers["Retry-After"] = str(wait)
-        return resp
-    svc = stereo3d_service()
-    if data.get("leave"):
-        svc.leave(root_id, rel_path, user["username"])
-    else:
-        svc.view(root_id, rel_path, user["username"])
-    return jsonify(svc.status_for(root_id, rel_path))
-
-
-@app.route("/api/media/3d/convert", methods=["POST"])
-@require_admin
-def media_3d_convert():
-    """Body {items: [{root, path}, ...]}: queues them in the manual lane, in the order given.
-    A favourite already waiting moves up to the manual lane."""
-    data = request.get_json(silent=True) or {}
-    items = data.get("items")
-    if not isinstance(items, list) or not items or len(items) > 500:
-        return jsonify({"error": "items: 1 to 500 of {root, path}"}), 400
-    clean = []
-    for it in items:
-        root_id, rel_path = (None, None)
-        if isinstance(it, dict):
-            root_id, rel_path = _stereo3d_clean_path(it.get("root") or DEFAULT_ROOT_ID, it.get("path"))
-        if not rel_path:
-            return jsonify({"error": "every item needs a root and a path"}), 400
-        clean.append({"root": root_id, "path": rel_path})
-    user = get_authenticated_user()
-    results = stereo3d_service().request_many(clean, stereo3d.LANE_MANUAL, user["username"])
-    counts = {}
-    for r in results:
-        counts[r["status"]] = counts.get(r["status"], 0) + 1
-    return jsonify({"results": results, "counts": counts})
-
-
-@app.route("/api/media/3d/queue", methods=["DELETE"])
-@require_admin
-def media_3d_queue_delete():
-    """?key=<key> (or body {key}) drops one item, a running job included; ?all=1 empties the queue."""
-    data = request.get_json(silent=True) or {}
-    key = request.args.get("key") or data.get("key")
-    svc = stereo3d_service()
-    if request.args.get("all") in ("1", "true") or data.get("all") is True:
-        return jsonify({"removed": svc.clear_queue()})
-    if not isinstance(key, str) or not key:
-        return jsonify({"error": "key or all=1 is required"}), 400
-    return jsonify({"removed": 1 if svc.cancel(key) else 0})
-
-
-@app.route("/api/media/3d/retry", methods=["POST"])
-@require_admin
-def media_3d_retry():
-    """Body {key} puts one failed item back in the queue, {all: true} every failed one."""
-    data = request.get_json(silent=True) or {}
-    key = data.get("key")
-    if not data.get("all") and not isinstance(key, str):
-        return jsonify({"error": "key or all is required"}), 400
-    return jsonify({"retried": stereo3d_service().retry(None if data.get("all") else key)})
-
-
-@app.route("/api/media/3d/file", methods=["GET"])
-def media_3d_file():
-    """?key=&name=sbs.mp4|depth.mp4|sbs.jpg|depth.png|meta.json - range requests work. A play
-    start (no Range, or from byte 0) is what the cache's watched clock counts."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    name = request.args.get("name", "")
-    if name not in stereo3d.FILE_NAMES:
-        return jsonify({"error": "unknown file"}), 400
-    svc = stereo3d_service()
-    folder, entry = svc.entry_files(request.args.get("key", ""))
-    if not entry or name not in stereo3d.RESULT_NAMES[entry["kind"]]:
-        return jsonify({"error": "Not found"}), 404
-    if not root_visible_to(user, entry.get("root")):
-        return jsonify({"error": "Forbidden"}), 403
-    if name.startswith("sbs."):
-        svc.note_play(request.args["key"], request.headers.get("Range"))
-    mime = {"mp4": "video/mp4", "jpg": "image/jpeg", "png": "image/png", "json": "application/json"}[name.rsplit(".", 1)[1]]
-    resp = send_file(os.path.join(folder, name), mimetype=mime, conditional=True, max_age=0)
-    if request.args.get("download") in ("1", "true"):
-        resp.headers["Content-Disposition"] = content_disposition_header(stereo3d.download_name(entry, name), True)
-    return resp
-
-
-@app.route("/api/settings/3d", methods=["GET"])
-@require_admin
-def settings_3d():
-    """The 3D card on the settings page: queue with progress, the worker's answer, cache size."""
-    return jsonify(stereo3d_service().overview())
-
-
-@app.route("/api/settings/3d/cache", methods=["DELETE"])
-@require_admin
-def settings_3d_cache_clear():
-    return jsonify({"removed": stereo3d_service().clear_cache()})
-
-
-# Optional modules (MODULE_SYSTEM_PLAN.md, module_manager.py): browser-only feature folders installed into
+# Optional modules (MODULE_SYSTEM_PLAN.md, module_manager.py): feature folders installed into
 # web_files/js/modules/<id>/. Online installs come from the signed index of the GitHub repo; module_manager checks the
 # signature and every file's hash before anything is written, and swaps a module in with one rename.
+# A module may carry server code (SERVER_MODULES_PLAN.md): module_manager lets an install, update or removal of such
+# a module wait, and MODULES (module_host.py, made at the end of this file) puts it in place and loads it at the next
+# start. Installing or removing one here therefore only changes what the next restart does; each row's "pending" and
+# "server_state" say what waits and what is running. A module that keeps something on the disk says so before it is
+# removed: "leaves" is what it provides as "<id>.leaves" (a function without arguments that returns a sentence).
+def modules_overview_now():
+    modules = globals().get("MODULES")
+    state = modules.state() if modules is not None else {}
+    try:
+        ov = module_manager.overview(online=True)
+    except module_manager.ModuleError as e:          # the folders of the installed modules cannot be read
+        ov = {"modules": [], "online_error": None, "error": str(e),
+              "repo": module_manager.REPO, "branch": module_manager.BRANCH}
+    for row in ov["modules"]:
+        row["server_state"] = state.get(row["id"])
+        leaves = module_feature(row["id"] + ".leaves")
+        try:
+            row["leaves"] = (leaves() if leaves is not None else "") or ""
+        except Exception as e:                       # never in the way of removing it
+            row["leaves"] = ""
+            print(f"[Warning] module {row['id']}: what it leaves behind: {e}", flush=True)
+    ov["restart_needed"] = sorted(mid for mid, st in state.items() if st["restart"])
+    return worker_features.add(ov, lambda: worker_call("/v1/features"))
+
+
+@app.route("/api/modules/enabled", methods=["GET"])
+def modules_enabled():
+    """"modules": {id: version} of the modules whose server part is running; "off": the ones whose server part is
+    in place but did not load. For every signed-in page: the shared loader (web_files/js/modules.js) shows no entry
+    for a module whose server part is not there to answer."""
+    if not get_authenticated_user():
+        return jsonify({"error": "Unauthorized"}), 401
+    modules = globals().get("MODULES")
+    return jsonify({"modules": modules.enabled() if modules is not None else {},
+                    "off": modules.off() if modules is not None else []})
+
+
 @app.route("/api/modules", methods=["GET"])
 @require_admin
 def modules_overview():
@@ -13104,7 +8008,7 @@ def modules_overview():
             module_manager.online_index(force=True)
         except module_manager.ModuleError:
             pass                                  # overview() reports it
-    return jsonify(module_manager.overview(online=True))
+    return jsonify(modules_overview_now())
 
 
 @app.route("/api/modules/<mid>/install", methods=["POST"])
@@ -13118,7 +8022,21 @@ def modules_install(mid):
         return jsonify({"error": str(e)}), 400
     app.logger.info("module %s %s installed (%s) by %s", mid, m.get("version"), source,
                     (get_authenticated_user() or {}).get("username", "?"))
-    return jsonify({"installed": m.get("version"), "overview": module_manager.overview(online=True)})
+    # "pending": it has server code (or replaces a module that has), so it is put in place at the next start.
+    return jsonify({"installed": m.get("version"), "pending": mid in module_manager.pending(),
+                    "overview": modules_overview_now()})
+
+
+# What a module needs from root is never supplied from here: the overview's "needs" names the commands, and a person
+# types them on the host (module_setup.py). This only lets the next start try a failed setup/user.py or pip again.
+@app.route("/api/modules/<mid>/setup", methods=["POST"])
+@require_admin
+def modules_retry_setup(mid):
+    try:
+        module_manager.retry_setup(mid)
+    except module_manager.ModuleError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"retry": mid, "overview": modules_overview_now()})
 
 
 @app.route("/api/modules/<mid>", methods=["DELETE"])
@@ -13128,7 +8046,78 @@ def modules_remove(mid):
         module_manager.remove(mid)
     except module_manager.ModuleError as e:
         return jsonify({"error": str(e)}), 400
-    return jsonify({"removed": mid, "overview": module_manager.overview(online=True)})
+    return jsonify({"removed": mid, "overview": modules_overview_now()})
+
+
+# What the pages get of the modules (module_host.py): a page of web_files says where modules may add their styles
+# and scripts with <!--modules:head-->, <!--modules:before--> and <!--modules:after-->; the modules that are running
+# name their files for it in module.json ("pages"). Without a module the marks are comments and the page is as it
+# was before the feature existed.
+def module_page_html(name, html, host=None):
+    """host: the one the page was asked on, for the links between the sites (Host.site_links)."""
+    modules = globals().get("MODULES")
+    return modules.page_html(name, html, host=host) if modules is not None else html
+
+
+def module_page_response(path, name):
+    """The page with its module slots filled, or None when it has none (it is then sent as the file it is)."""
+    with open(path, encoding="utf-8") as fh:
+        html = fh.read()
+    if "<!--module" not in html:
+        return None
+    resp = app.response_class(module_page_html(name, html, request.host), mimetype="text/html")
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+def module_root_page(filename):
+    """The file behind /<filename> when it is a page an installed module brings ("root_pages" in its module.json),
+    else None. Every signed-in account may open such a page; a page of web_files with the same name goes first."""
+    modules = globals().get("MODULES")
+    if modules is None or "/" in filename or not filename.endswith(".html"):
+        return None
+    return modules.root_pages().get(filename)
+
+
+def module_site_page(filename):
+    """The page of a running module ("hosts" in its module.json) for "index.html" on a host of its own, or at its short
+    path ("watch"), else None."""
+    modules = globals().get("MODULES")
+    if modules is None:
+        return None
+    return modules.front_page(request.host) if filename == "index.html" else modules.short_page(filename)
+
+
+def module_site_home(host):
+    """The address of a module's site when this host is one an admin gave it (Settings), else ""."""
+    modules = globals().get("MODULES")
+    return modules.site_home(host) if modules is not None else ""
+
+
+def module_share_page(view):
+    """The page a share link of this kind ("music") opens, out of a running module ("share_pages"), else None."""
+    modules = globals().get("MODULES")
+    return modules.share_page(view) if modules is not None and view else None
+
+
+def module_asset_ok(filename):
+    """The styles and pictures of an installed module (web_files/js/modules/<id>/): every signed-in account may
+    load them, like the scripts (guest_script_ok). Not a module's .html: a page is reached at /<name> when the
+    module lists it as a root page (module_root_page), or through a route of the module's own."""
+    return (filename.startswith("js/modules/") and filename.endswith((".css", ".webp")) and "\\" not in filename
+            and os.path.normpath(filename).replace(os.sep, "/") == filename)
+
+
+def module_public_page_html(name, html):
+    """A page for signed-out visitors (a share page) with its module slots filled from the modules' public files."""
+    modules = globals().get("MODULES")
+    return modules.page_html(name, html, public=True) if modules is not None else html
+
+
+def module_public_files():
+    """What a signed-out visitor may load of the running modules: the files they list as "public"."""
+    modules = globals().get("MODULES")
+    return modules.public_files() if modules is not None else frozenset()
 
 
 # -------------------------------------------------------------------
@@ -13149,14 +8138,15 @@ INDEXER_DEFAULTS = {"pipeline": ["tags"], "pass_budget_s": 1800, "batch_size": 8
                     "prioritise_faces": False, "auto_recluster": True, "roots": []}
 _settings_write_lock = threading.Lock()
 
+# What the optional modules add (core.settings) goes into these three, DEFAULT_CONFIG and CONFIG, in place, when a
+# module is loaded: their sections and fields are the page's like any other.
+SETTINGS_READERS = {}       # key -> fn(): a value that is not simply what config.json holds
+SETTINGS_CHECKS = []        # (keys, fn): fn({key: new value}) -> {key: problem}, asked when one of the keys is saved
 SETTINGS_SCHEMA = [
     {"id": "general", "title": "General", "fields": [
         {"key": "max_recent_media_items", "type": "int", "min": 100, "max": 50000,
          "label": "Recent downloads kept",
          "help": "Entries the Recently downloaded strip can page through. Costs memory, not disk reads."},
-        {"key": "max_displayed_tasks_per_pipe", "type": "int", "min": 1, "max": 50,
-         "label": "Tasks listed per pipeline",
-         "help": "How many queued tasks each pipeline card shows on the dashboard."},
         {"key": "trash_purge_days", "type": "int", "min": 0, "max": 3650, "unit": "days",
          "label": "Empty the trash after",
          "help": "Deleted files - by hand, by a review or by auto-trash - stay restorable this long, "
@@ -13170,19 +8160,8 @@ SETTINGS_SCHEMA = [
          "label": "New links expire after",
          "help": "0 = never. Existing links keep their own date - change those in the list below."},
     ]},
+    # The pauses and the YouTube playlist rule come first in here, from modules/downloads.
     {"id": "downloads", "title": "Download behaviour", "fields": [
-        {"key": "pipeline_wait_seconds", "type": "map_int", "keys": list(ALL_CATEGORIES),
-         "min": 0, "max": 3600, "unit": "s", "label": "Pause between items, per site",
-         "help": "Waited after each downloaded item - the main lever against rate limits."},
-        {"key": "youtube_playlist_sleep.min_seconds", "type": "int", "min": 0, "max": 3600, "unit": "s",
-         "label": "YouTube playlist pause - shortest"},
-        {"key": "youtube_playlist_sleep.max_seconds", "type": "int", "min": 0, "max": 7200, "unit": "s",
-         "label": "YouTube playlist pause - longest",
-         "help": "A random pause in this range between the videos of a playlist or channel. Single videos never wait."},
-        {"key": "youtube_playlist_sleep.threshold_count", "type": "int", "min": 0, "max": 10000,
-         "label": "Pauses begin after this many videos"},
-        {"key": "youtube_playlist_sleep.window_minutes", "type": "int", "min": 1, "max": 1440, "unit": "min",
-         "label": "counted over this window"},
         {"key": "twitter_stitch.enabled", "type": "bool",
          "label": "Join Twitter posts cut into pieces", "danger": True,
          "help": "When a post's pictures are one picture cut up - stacked, side by side or a 2x2 grid - "
@@ -13197,13 +8176,6 @@ SETTINGS_SCHEMA = [
                  "restored name is left alone from then on). Look-alikes (resized, re-compressed) are not "
                  "touched. The whole library is covered by a pass started from the admin API "
                  "(POST /api/images/dedup, a dry run unless told otherwise)."},
-        {"key": "song_merge.enabled", "type": "bool",
-         "label": "Keep one copy of a song downloaded twice", "danger": True,
-         "help": "When the library holds a song twice - an upload titled \"Artist - Song\" and the "
-                 "YouTube Music track \"Song\", or one title twice - and both are the same recording "
-                 "(compared by sound, so remixes and edits stay), the file with the higher audio "
-                 "bitrate stays under the title without the artist in it. The other goes to the trash "
-                 "(restorable) and its names in playlists become names of the one that stays."},
     ]},
     {"id": "image_processing", "title": "Image processing", "fields": [
         {"key": "indexer.pipeline", "type": "passes", "options": list(INDEXER_PASSES),
@@ -13217,9 +8189,6 @@ SETTINGS_SCHEMA = [
         {"key": "indexer.prep_workers", "type": "int", "min": 1, "max": 32,
          "label": "Files read in parallel",
          "help": "Reading files and pulling video frames for a batch. More helps a slow disk only up to a point."},
-        {"key": "auto_trash_reasons", "type": "multi", "options": list(media_review.RULES),
-         "label": "Rules that trash without review", "danger": True,
-         "help": "Pending suggestions of these rules go straight to the trash with a ban (restorable from the trash). Every other rule waits in the review queue."},
         {"key": "dimensions_backfill.enabled", "type": "bool",
          "label": "Measure new downloads every night",
          "help": "Dimensions, frame rate and video length for the filters and the gallery. Otherwise new files are measured only when run by hand."},
@@ -13245,19 +8214,6 @@ SETTINGS_SCHEMA = [
          "help": "How long the indexer waits when the worker is busy, outside its processing hours, or has nothing left to do."},
         {"key": "indexer.request_timeout_s", "type": "int", "min": 10, "max": 7200, "unit": "s",
          "label": "Give up on an answer after"},
-    ]},
-    {"id": "interpolation", "title": "Smooth motion", "fields": [
-        {"key": "interpolation.enabled", "type": "bool", "label": "Offer Smooth motion in the video player",
-         "help": "In-between frames made on the vision worker. Each viewer turns it on in the player."},
-        {"key": "interpolation.bitrates_mbps", "type": "ints", "min": 0, "max": 1000, "unit": "Mbit/s",
-         "label": "Bandwidth caps to choose from", "help": "Separated by commas, as the player lists them. 0 = no cap."},
-        {"key": "interpolation.default_mbps", "type": "int", "min": 0, "max": 1000, "unit": "Mbit/s",
-         "label": "Cap a new viewer starts with", "help": "One of the caps above."},
-        {"key": "interpolation.max_output_fps", "type": "int", "min": 30, "max": 480, "unit": "fps",
-         "label": "Highest frame rate", "help": "Whatever the screen reports."},
-        {"key": "interpolation.max_height", "type": "select", "options": [720, 1080, 1440, 2160, 4320],
-         "labels": {"720": "720p", "1080": "1080p", "1440": "1440p", "2160": "2160p (4K)", "4320": "4320p (8K)"},
-         "label": "Largest picture", "help": "Bigger videos are scaled down first. A change makes every video's frames again."},
     ]},
     {"id": "character_blacklist", "title": "Character blacklist", "fields": [
         {"key": "character_blacklist.min_p", "type": "float", "min": 0.05, "max": 1, "step": 0.05,
@@ -13307,181 +8263,6 @@ SETTINGS_SCHEMA = [
         {"key": "video_trim.min_free_gb", "type": "int", "min": 0, "max": 10000, "unit": "GB",
          "label": "Disk space to keep free while cutting"},
     ]},
-    {"id": "song_covers", "title": "Song covers", "fields": [
-        {"key": "song_covers.enabled", "type": "bool",
-         "label": "Remake covers that show the wrong frame",
-         "help": "A song's cover was the biggest picture the download could find - usually a frame ten "
-                 "seconds in, which on many re-upload channels is still the intro and elsewhere a fade to "
-                 "black. This fetches each video again, reads its timeline and takes the cover from a "
-                 "moment chosen for that video. Weeks of work at the rate below; it carries on by itself "
-                 "across restarts and never runs while a download does. This repairs a one-off "
-                 "mistake, so it is meant to be removed once the list below is empty and a scan "
-                 "finds nothing more to fix."},
-        {"key": "song_covers.scope", "type": "select",
-         "options": ["black", "channels", "all"],
-         "labels": {"black": "Only covers that are black",
-                    "channels": "Black covers and the channels below",
-                    "all": "Every song in the library"},
-         "label": "Which songs"},
-        {"key": "song_covers.channels", "type": "lines",
-         "label": "Channels with an intro",
-         "help": "One per line; a folder name in youtube_music/ counts when it starts with this."},
-        {"key": "song_covers.songs_per_hour", "type": "int", "min": 1, "max": 240, "unit": "/h",
-         "label": "Songs per hour",
-         "help": "Each song costs one small download of the whole video (360p) and one of a few seconds "
-                 "at full size - about 8 MB. Low is the point: this shares YouTube with the downloads."},
-        {"key": "song_covers.frame_height", "type": "int", "min": 360, "max": 2160, "unit": "px",
-         "label": "Tallest frame to fetch"},
-        {"key": "song_covers.min_gain", "type": "float", "min": 0, "max": 1, "step": 0.01,
-         "label": "Improvement a new frame needs",
-         "help": "How much better the new frame has to look (contrast and brightness, 0-1) before it "
-                 "replaces the cover. A black cover is replaced whatever this says."},
-        {"key": "song_covers.rescan_days", "type": "int", "min": 1, "max": 90, "unit": "days",
-         "label": "Look for new songs to fix every"},
-        {"key": "song_covers.probe_height", "type": "int", "min": 144, "max": 1080, "unit": "px",
-         "label": "Height of the copy that is looked through"},
-        {"key": "song_covers.step_seconds", "type": "float", "min": 0.5, "max": 60, "step": 0.5, "unit": "s",
-         "label": "Time between two frames looked at"},
-        {"key": "song_covers.max_tries", "type": "int", "min": 1, "max": 20,
-         "label": "Attempts per song", "help": "After that a song is left alone until a scan is asked for."},
-        {"key": "song_covers.min_free_gb", "type": "int", "min": 0, "max": 10000, "unit": "GB",
-         "label": "Stop below this much free disk space"},
-    ]},
-    {"id": "live_upscale", "title": "Live upscaling", "fields": [
-        {"key": "live_upscale.enabled", "type": "bool", "label": "Upscale images you keep looking at"},
-        {"key": "live_upscale.shares", "type": "bool", "label": "Also on shared links",
-         "help": "Visitors of a share link get upscaled pictures and covers too, on the same GPU queue. "
-                 "Needs the setting above."},
-        {"key": "live_upscale.view_seconds", "type": "float", "min": 1, "max": 120, "step": 0.5, "unit": "s",
-         "label": "Looking time before upscaling"},
-        {"key": "live_upscale.zoom_factor", "type": "float", "min": 1, "max": 4, "step": 0.5, "unit": "x",
-         "label": "Zoom that must stay sharp",
-         "help": "Upscaled until this much zoom on the viewer's screen shows no enlarged pixels."},
-        {"key": "live_upscale.max_factor", "type": "int", "min": 2, "unit": "x",
-         "label": "Largest upscale factor",
-         "help": "Any whole number from 2. Each image gets the smallest factor that keeps the zoom sharp, "
-                 "up to this - and never a result larger than Largest result below."},
-        {"key": "live_upscale.max_output_megapixels", "type": "int", "min": 4, "max": 256, "unit": "MP",
-         "label": "Largest result",
-         "help": "Upscaled pictures never pass this, nor the vision worker's own ceiling (shown under Cache "
-                 "below). When the zoom would need more, the largest picture within the lower of the two is made."},
-        {"key": "live_upscale.cache_days", "type": "int", "min": 1, "max": 365, "unit": "days",
-         "label": "Evict when not viewed for"},
-        {"key": "live_upscale.cache_max_gb", "type": "float", "min": 0.5, "max": 2000, "step": 0.5, "unit": "GB",
-         "label": "Cache size limit"},
-        {"key": "live_upscale.quality", "type": "int", "min": 60, "max": 100, "label": "WebP quality"},
-        {"key": "live_upscale.photo_model", "type": "select", "options": list(UPSCALE_PHOTO_MODELS),
-         "labels": UPSCALE_PHOTO_MODELS, "label": "Photo upscaler",
-         "help": "For photos, cosplay and renders; artwork keeps the anime model. From the side-by-side on "
-                 "your photos: RealPLKSR keeps colours closest, Siax CX is sharper and a little brighter, "
-                 "UltraSharp sharper still, Nomos2 otf softer. A change applies to every picture from then "
-                 "on; copies made with the previous model are not shown again and age out of the cache."},
-        {"key": "live_upscale.restore_grain", "type": "bool", "label": "Keep film grain on artwork",
-         "help": "The anime model paints out the film grain artists lay over a drawing. With this on, the "
-                 "vision worker measures the grain on the original - strength, size, colour - and lays a "
-                 "matching grain back over the upscale. Pictures without grain are left as they are. "
-                 "Copies made without it are made again the next time they are viewed."},
-        {"key": "live_upscale.default_model", "type": "select", "options": ["general", "anime"],
-         "labels": {"general": "Photo upscaler", "anime": "Anime model"},
-         "label": "Model when tags and caption decide nothing"},
-        {"key": "live_upscale.tag_min_confidence", "type": "float", "min": 0.05, "max": 0.95, "step": 0.05,
-         "label": "Tag confidence needed"},
-        {"key": "live_upscale.face_min_score", "type": "float", "min": 0.5, "max": 1, "step": 0.05,
-         "label": "Face score meaning a photo",
-         "help": "When no tag or caption decides, a face detected at least this surely gets the photo upscaler - "
-                 "drawn faces score lower. At 0.8: 47% of photos, 2.5% of drawings. 1 = off."},
-        {"key": "live_upscale.photo_tags", "type": "tags",
-         "label": "Tags meaning a photo or render (photo upscaler)", "help": "Checked first."},
-        {"key": "live_upscale.anime_tags", "type": "tags", "label": "Tags meaning artwork (anime model)"},
-        {"key": "live_upscale.cover_max_size", "type": "select", "options": list(COVER_SIZE_CHOICES),
-         "labels": {"3840x2160": "4K (3840 × 2160)", "5120x2880": "5K (5120 × 2880)",
-                    "7680x4320": "8K (7680 × 4320)", "15360x8640": "16K (15360 × 8640)", "none": "No limit"},
-         "label": "Largest song cover",
-         "help": "An upscaled song cover is made and kept no larger than this, whatever the screen asks for: "
-                 "the upscaler still runs its whole factor and the result is shrunk to fit. On the short side "
-                 "too, so a square cover stops at the height. Copies over it are made again at this size "
-                 "the next time the song plays, and the larger ones leave the cache."},
-        {"key": "live_upscale.soft_cover_folders", "type": "lines",
-         "label": "Soft covers: folders whose song covers are upscaled as if smaller",
-         "help": "One folder per line, as the info panel names it (Downloads / youtube_music/MHM), or just the "
-                 "path to count it in every library. For channels whose 4K uploads are stretched from a smaller "
-                 "picture: a cover in one of these folders, their subfolders, or a playlist's link to a song in "
-                 "one is shrunk to the size below and upscaled from there, instead of counting as sharp enough."},
-        {"key": "live_upscale.soft_cover_height", "type": "int", "min": 144, "max": 4320, "unit": "px",
-         "label": "Soft covers count as at most",
-         "help": "On the short side: 1080 takes a 3840 × 2160 cover as 1920 × 1080. Smaller covers are left as "
-                 "they are."},
-        {"key": "live_upscale.soft_cover_auto", "type": "bool",
-         "label": "Soft covers: also find them by measuring",
-         "help": "A song cover is measured once: if its edges are no steeper than the limit below, it is taken "
-                 "as the short side set above, like a cover in a soft-cover folder, and upscaled from there "
-                 "(never below half its own size, counted at 4K at most). The info panel says when this "
-                 "happened. Covers a soft-cover folder already shrinks, and covers too small to shrink to the "
-                 "short side above, are not measured."},
-        {"key": "live_upscale.soft_cover_auto_min_long", "type": "int", "min": 0, "max": 8000, "unit": "px",
-         "label": "Soft covers: measure covers from",
-         "help": "Long side of the cover. 0 = every cover large enough to be shrunk, 3800 = only covers of 4K "
-                 "or more."},
-        {"key": "live_upscale.soft_cover_auto_edge", "type": "float", "min": 0.2, "max": 0.8, "step": 0.01,
-         "label": "Soft covers: measured edge steepness at most",
-         "help": "How much of an edge's contrast its steepest pixel step holds, at the cover's own size (4K at "
-                 "most). 0.40 = no sharper than half that size, 0.47 = two thirds. Sharp 4K covers measure about "
-                 "0.45 to 0.75 (Geoxor's lowest: 0.42), MHM and Spirit covers about 0.30 to 0.50, most 1080p "
-                 "covers above 0.45."},
-        {"key": "live_upscale.cache_dir", "type": "text", "label": "Cache folder",
-         "help": "Empty = on the media disk beside the downloads. Avoid /data2: it is a thin pool."},
-    ]},
-    {"id": "stereo3d", "title": "2D to 3D", "fields": [
-        {"key": "stereo3d.enabled", "type": "bool", "label": "Allow 3D conversion",
-         "help": "Videos and pictures become side-by-side 3D (plus a depth map) on the vision worker, one job at "
-                 "a time, when its GPU is free. Nothing converts on its own: admins start it with Convert to 3D."},
-        {"key": "stereo3d.cache_max_gb", "type": "int", "min": 10, "max": 5000, "unit": "GB",
-         "label": "3D cache size limit",
-         "help": "Over this, the least recently watched conversions go first; favourites of admins last."},
-        {"key": "stereo3d.max_eye_long_side", "type": "select", "options": [1440, 2160, 2560, 3840],
-         "labels": {"1440": "1440 px", "2160": "2160 px (the headset panel)", "2560": "2560 px", "3840": "3840 px"},
-         "label": "Largest video, per eye (long side)",
-         "help": "Videos only: a bigger source is scaled down to this on its longer side. Pictures are never "
-                 "scaled, so they stay zoomable. A change re-converts a video on its next request."},
-        {"key": "stereo3d.divergence", "type": "float", "min": 1, "max": 5, "step": 0.1,
-         "label": "3D strength (divergence)",
-         "help": "How far the eyes' views are pushed apart. A change re-converts a file on its next request."},
-        {"key": "stereo3d.convergence", "type": "float", "min": 0, "max": 1, "step": 0.05,
-         "label": "Screen depth (convergence)",
-         "help": "Which depth sits on the screen plane. A change re-converts a file on its next request."},
-        {"key": "stereo3d.mbps_1080", "type": "int", "min": 5, "max": 300, "unit": "Mbit/s",
-         "label": "Video bitrate cap, 1080p eyes"},
-        {"key": "stereo3d.mbps_1440", "type": "int", "min": 5, "max": 300, "unit": "Mbit/s",
-         "label": "Video bitrate cap, 1440p eyes"},
-        {"key": "stereo3d.mbps_2160", "type": "int", "min": 5, "max": 300, "unit": "Mbit/s",
-         "label": "Video bitrate cap, 2160p eyes",
-         "help": "Between these sizes the cap follows the eye's pixel count."},
-        {"key": "stereo3d.favorites_auto", "type": "bool", "label": "Prepare new favourites",
-         "help": "An admin's favourite video or picture is queued for conversion behind manual requests."},
-        {"key": "stereo3d.favorites_backfill_days", "type": "int", "min": 0, "max": 3650, "unit": "days",
-         "label": "Prepare favourites from the last",
-         "help": "Existing favourites this recent are queued too, newest first. 0 = only new ones."},
-        {"key": "stereo3d.permanent_folders", "type": "lines",
-         "label": "Permanent 3D folders",
-         "help": "One folder per line, as the info panel names it (Downloads / youtube/Some channel), or just "
-                 "the path to count it in every library. Every video and picture in these folders and their "
-                 "subfolders is converted in the background, newest first, behind your own requests, and is "
-                 "never evicted - so the cache size above has to hold them. New files are picked up within "
-                 "the hour."},
-        {"key": "stereo3d.view_auto", "type": "bool", "label": "Convert what is viewed in VR",
-         "help": "Opening a picture or video in the VR app that has no 3D version queues it ahead of manual "
-                 "requests and favourites; the next visit is 3D. The 2D site never does this."},
-        {"key": "stereo3d.view_auto_admin_only", "type": "bool", "label": "Only admins' views convert",
-         "help": "Off = every signed-in user (guests included) who can see the file triggers the conversion."},
-        {"key": "stereo3d.viewing_max_per_user", "type": "int", "min": 1, "max": 20,
-         "label": "Items one user can have queued as viewed",
-         "help": "A newer view beyond this moves that user's oldest to the manual lane (a lost leave)."},
-        {"key": "stereo3d.max_attempts", "type": "int", "min": 1, "max": 10,
-         "label": "Attempts before an item is marked failed"},
-        {"key": "stereo3d.cache_dir", "type": "text", "label": "3D cache folder",
-         "help": "Empty = ~/.cache/atrihord-3d (or $MEDIA_3D_CACHE). The folder must already exist; it is never created "
-                 "and never falls back to another disk."},
-    ]},
 ]
 
 
@@ -13516,14 +8297,6 @@ def _atomic_json_write(path, data, indent=None):
     os.replace(path + ".tmp", path)
 
 
-def auto_trash_reasons():
-    """The rules trusted to trash without review: config.json, known rules only."""
-    configured = CONFIG.get("auto_trash_reasons")
-    if not isinstance(configured, list):
-        return tuple(media_review.AUTO_TRASH_REASONS)
-    return tuple(r for r in media_review.RULES if r in configured)
-
-
 def settings_values():
     indexer = dict(INDEXER_DEFAULTS, **_read_indexer_config())
     if not indexer.get("pipeline"):
@@ -13532,14 +8305,14 @@ def settings_values():
     for section in SETTINGS_SCHEMA:
         for field in section["fields"]:
             key = field["key"]
-            if field["type"] == "secret":
+            if key in SETTINGS_READERS:
+                values[key] = SETTINGS_READERS[key]()
+            elif field["type"] == "secret":
                 values[key] = {"set": bool(indexer.get(key.split(".", 1)[1]))}      # never the secret itself
             elif key == "indexer.roots":
                 values[key] = list(indexer.get("roots") or [])
             elif key.startswith("indexer."):
                 values[key] = indexer.get(key.split(".", 1)[1])
-            elif key == "auto_trash_reasons":
-                values[key] = list(auto_trash_reasons())
             else:
                 value = _dig(CONFIG, key)
                 values[key] = _dig(DEFAULT_CONFIG, key) if value is None else value
@@ -13708,14 +8481,9 @@ def put_settings():
             clean[key] = _coerce_setting(field, value)
         except ValueError as exc:
             errors[key] = str(exc)
-    shortest = clean.get("youtube_playlist_sleep.min_seconds", _dig(CONFIG, "youtube_playlist_sleep.min_seconds"))
-    longest = clean.get("youtube_playlist_sleep.max_seconds", _dig(CONFIG, "youtube_playlist_sleep.max_seconds"))
-    if shortest is not None and longest is not None and shortest > longest:
-        errors["youtube_playlist_sleep.max_seconds"] = "must not be shorter than the shortest pause"
-    if any(k in clean for k in ("interpolation.default_mbps", "interpolation.bitrates_mbps")):
-        caps = clean.get("interpolation.bitrates_mbps", interp_settings().get("bitrates_mbps"))
-        if clean.get("interpolation.default_mbps", interp_settings().get("default_mbps")) not in (caps or []):
-            errors["interpolation.default_mbps"] = "must be one of the caps above"
+    for keys, problems in SETTINGS_CHECKS:
+        if any(key in clean for key in keys):
+            errors.update(problems(dict(clean)) or {})
     known_roots = {r["id"] for r in get_all_roots()} if "indexer.roots" in clean else set()
     strange = [r for r in clean.get("indexer.roots", []) if r not in known_roots]
     if strange:
@@ -13750,8 +8518,7 @@ def put_settings():
     if "indexer.worker" in clean or "indexer.token" in clean:      # another worker, or a way in: ask it afresh
         _gpu_changed()
         GPU.sync()
-    if any(k.startswith("stereo3d.") for k in clean):
-        _stereo3d_backfill_wake.set()       # the favourites backfill follows the window at once
+    modules_emit("settings.changed", dict(clean))
     print(f"[Info] settings changed by {get_authenticated_user()['username']}: {sorted(clean)}", flush=True)
     return jsonify({"values": settings_values()})
 
@@ -13766,7 +8533,7 @@ ENVIRONMENT_SETTINGS = (
     ("MEDIA_ADMIN_GROUPS", "Sign-in groups that are admins", "the built-in group names"),
     ("MEDIA_GUEST_GROUPS", "Sign-in groups that are guests", "the built-in group names"),
     ("MEDIA_SINGLE_USER", "Single user without a sign-in", "off"),
-    ("MEDIA_AUTH_URL", "Sign-in site", "none"),
+    ("MEDIA_AUTH_URL", "Sign-in site (one per domain, with commas)", "none"),
     ("MEDIA_PUBLIC_URL", "Address from outside", "none"),
     ("MEDIA_VISION_WORKER", "Vision worker, when Settings names none", "this machine, port 8410"),
     ("MEDIA_LIBRARY_DIR", "Folder of the downloads library", "inside the app folder"),
@@ -13801,89 +8568,14 @@ def settings_environment():
 @app.route("/api/settings/stats", methods=["GET"])
 @require_admin
 def settings_stats():
-    """What the Download behaviour section shows beside its settings."""
-    weekly = get_weekly_usage()
-    pipes, statuses = {}, {}
-    with task_lock:
-        for cat, q in pipelines.items():
-            stats = pipeline_stats[cat]
-            pipes[cat] = {"queued": q.qsize(), "rate_mbps": round(stats["rate_mbps"], 2),
-                          "session_total_mb": round(stats["session_total_mb"], 1),
-                          "weekly_usage": weekly.get(cat, 0)}
-        for task in active_tasks.values():
-            status = task.get("status") or "?"
-            statuses[status] = statuses.get(status, 0) + 1
-    return jsonify({"volume_1h_bytes": compute_downloaded_bytes_since(3600),
+    """What the Download behaviour section shows beside its settings. The queue, the sites and the YouTube sign-in
+    ("pipelines", "task_statuses", "youtube_cookies") are only there with the downloads module."""
+    of_downloads = module_feature("downloads.stats")
+    return jsonify({**(of_downloads() if of_downloads else {}),
+                    "volume_1h_bytes": compute_downloaded_bytes_since(3600),
                     "volume_24h_bytes": compute_downloaded_bytes_since(24 * 3600),
-                    "pipelines": pipes, "task_statuses": statuses,
-                    "dimensions": dict(_dimensions_run), "youtube_cookies": youtube_cookie_status(),
+                    "dimensions": dict(_dimensions_run),
                     "server_time": time.strftime("%H:%M %Z")})
-
-
-@app.route("/api/downloads/cookies", methods=["GET"])
-@require_admin
-def download_cookie_status():
-    """Cookie-file presence for the Sites tiles and YouTube sign-in warning."""
-    cookie_files = {
-        "youtube": "cookies_youtube.txt", "twitter": "cookies_twitter.txt",
-        "patreon": "cookies_patreon.txt", "deviantart": "cookies_deviantart.txt",
-        "instagram": "cookies_instagram.txt", "bilibili": "cookies_bilibili.txt",
-    }
-    sites = {}
-    for site, filename in cookie_files.items():
-        path = os.path.join(BASE_DIR, filename)
-        sites[site] = {"present": os.path.isfile(path), "filename": filename}
-    sites["youtube"].update(youtube_cookie_status())
-    return jsonify({"youtube": sites["youtube"], "sites": sites})
-
-
-@app.route("/api/downloads/cookies/<site>", methods=["POST"])
-@require_admin
-def replace_download_cookies(site):
-    """Atomically set or replace a downloader cookie file from a .txt upload."""
-    cookie_files = {
-        "youtube": "cookies_youtube.txt", "twitter": "cookies_twitter.txt",
-        "patreon": "cookies_patreon.txt", "deviantart": "cookies_deviantart.txt",
-        "instagram": "cookies_instagram.txt", "bilibili": "cookies_bilibili.txt",
-    }
-    filename = cookie_files.get(site)
-    if not filename:
-        return jsonify({"error": "Cookie upload is not supported for this site"}), 404
-    uploaded = request.files.get("file")
-    if not uploaded or not uploaded.filename or not uploaded.filename.lower().endswith(".txt"):
-        return jsonify({"error": "Choose a cookies.txt file"}), 400
-    content = uploaded.stream.read(16 * 1024 * 1024 + 1)
-    if not content:
-        return jsonify({"error": "The cookie file is empty"}), 400
-    if len(content) > 16 * 1024 * 1024:
-        return jsonify({"error": "Cookie files must be 16 MiB or smaller"}), 413
-    try:
-        content.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return jsonify({"error": "Cookie files must be UTF-8 text"}), 400
-    destination = os.path.join(BASE_DIR, filename)
-    fd, temporary = tempfile.mkstemp(prefix=".cookies-", suffix=".tmp", dir=BASE_DIR)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(temporary, 0o600)
-        os.replace(temporary, destination)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
-    return jsonify({"success": True, "filename": filename})
-
-
-@app.route("/api/downloads/tool-health", methods=["GET"])
-@require_admin
-def download_tool_health():
-    """yt-dlp / gallery-dl runs that keep failing, for the dashboard's warning."""
-    with task_lock:
-        tasks = [{**t, "logs": list(t.get("logs") or [])} for t in active_tasks.values()]
-        last_success = dict(_tool_success)
-    return jsonify({"tools": tool_health(tasks, last_success)})
 
 
 @app.route("/api/settings/users", methods=["GET"])
@@ -15371,66 +10063,6 @@ def public_share_file_info(token):
         info.pop(key, None)
     return jsonify(info)
 
-def share_upscale_enabled():
-    """Live upscaling on share pages: both "Upscale images you keep looking at"
-    and "Also on shared links" in Settings."""
-    cfg = upscale_settings()
-    return bool(cfg.get("enabled")) and bool(cfg.get("shares"))
-
-
-@app.route("/api/public/share/<token>/upscale/config", methods=["GET"])
-def public_share_upscale_config(token):
-    """media_upscale_config for a share page."""
-    if not find_share(token):
-        return jsonify({"error": "Not found"}), 404
-    cfg = upscale_settings()
-    return jsonify({"enabled": share_upscale_enabled(), "view_seconds": cfg.get("view_seconds"),
-                    "zoom_factor": cfg.get("zoom_factor"), "model_labels": UPSCALE_MODEL_LABELS})
-
-
-@app.route("/api/public/share/<token>/upscale", methods=["POST"])
-def public_share_upscale(token):
-    """media_upscale for whoever holds a share link: only a file the share
-    covers, and only while share_upscale_enabled(). The job goes on the
-    library's own queue - one at a time, newest first, UPSCALE_QUEUE_MAX - so a
-    visitor's picture waits its turn like anyone's, and a copy made for either
-    serves both."""
-    share = find_share(token)
-    if not share:
-        return jsonify({"error": "Not found"}), 404
-    data = request.get_json(silent=True) or {}
-    rel_path = (data.get("path") or "").strip("/").replace("\\", "/")
-    root_id = (data.get("root") or "").strip() or share_root_of(share)
-    if not rel_path or not path_allowed_by_share(share, rel_path, root_id):
-        return jsonify({"error": "Forbidden"}), 403
-    if not share_upscale_enabled():
-        return jsonify({"status": "disabled"})
-    answer, code = upscale_answer(root_id, rel_path, data,
-                                  lambda key: f"/api/public/share/{token}/upscaled?key={key}")
-    return jsonify(answer), code
-
-
-@app.route("/api/public/share/<token>/upscaled", methods=["GET"])
-def public_share_upscaled(token):
-    """An upscaled copy, for a share page: only of a file the share covers.
-    A key for anything else is "not found", not "forbidden" - a link holder
-    learns nothing about what else has been upscaled."""
-    share = find_share(token)
-    if not share or not share_upscale_enabled():
-        return jsonify({"error": "Not found"}), 404
-    key = (request.args.get("key") or "").strip()
-    if not re.fullmatch(r"[0-9a-f]{40}", key):
-        return jsonify({"error": "bad key"}), 400
-    entry = _touch_upscale(key)
-    if not entry or not path_allowed_by_share(share, entry["path"], entry["root"]):
-        return jsonify({"error": "Not found"}), 404
-    path = os.path.join(upscale_cache_dir(), entry["file"])
-    if not os.path.isfile(path):
-        return jsonify({"error": "Not found"}), 404
-    resp = send_file(path, conditional=True)
-    resp.headers["Cache-Control"] = "private, max-age=86400"
-    return resp
-
 
 def _share_cached_source(token):
     share = find_share(token)
@@ -15444,92 +10076,6 @@ def _share_cached_source(token):
     if not source or not os.path.isfile(source):
         return None, None, None, (jsonify({"error": "Not found"}), 404)
     return root, path, source, None
-
-
-@app.route("/api/public/share/<token>/3d/list")
-def public_share_3d_list(token):
-    share = find_share(token)
-    if not share:
-        return jsonify({"error": "Not found"}), 404
-    rows = stereo3d_service().list_entries(lambda root: True)
-    rows = [row for row in rows if path_allowed_by_share(share, row["path"], row["root"])]
-    for row in rows:
-        for field in ("sbs_url", "depth_url"):
-            row[field] = row[field].replace("/api/media/3d/file", f"/api/public/share/{token}/3d/file")
-    return jsonify({"enabled": True, "items": rows})
-
-
-@app.route("/api/public/share/<token>/3d/status")
-def public_share_3d_status(token):
-    root, path, source, error = _share_cached_source(token)
-    if error is not None:
-        return error
-    result = stereo3d_service().status_for(root, path)
-    if result.get("state") != "done":
-        return jsonify({"state": "none"})
-    for field in ("sbs_url", "depth_url"):
-        result[field] = result[field].replace("/api/media/3d/file", f"/api/public/share/{token}/3d/file")
-    return jsonify(result)
-
-
-@app.route("/api/public/share/<token>/3d/file")
-def public_share_3d_file(token):
-    share = find_share(token)
-    if not share:
-        return jsonify({"error": "Not found"}), 404
-    svc = stereo3d_service()
-    key = request.args.get("key", "")
-    folder, entry = svc.entry_files(key)
-    name = request.args.get("name", "")
-    if (not entry or not path_allowed_by_share(share, entry["path"], entry["root"])
-            or name not in stereo3d.RESULT_NAMES[entry["kind"]]):
-        return jsonify({"error": "Not found"}), 404
-    if name.startswith("sbs."):
-        svc.note_play(key, request.headers.get("Range"))
-    response = send_file(os.path.join(folder, name), conditional=True, max_age=0)
-    response.headers["Cache-Control"] = "private, no-store"
-    return response
-
-
-@app.route("/api/public/share/<token>/interp/config")
-def public_share_interp_config(token):
-    if not find_share(token):
-        return jsonify({"error": "Not found"}), 404
-    cfg = interp_settings()
-    return jsonify({"enabled": True, "available": True, "cache_only": True,
-                    "bitrates_mbps": cfg.get("bitrates_mbps") or [0],
-                    "default_mbps": cfg.get("default_mbps", 20),
-                    "max_output_fps": cfg.get("max_output_fps") or 240})
-
-
-@app.route("/api/public/share/<token>/interp/seg")
-def public_share_interp_segment(token):
-    root, path, source, error = _share_cached_source(token)
-    if error is not None:
-        return error
-    name = request.args.get("name") or ""
-    if not INTERP_SEG_NAME.fullmatch(name):
-        return jsonify({"error": "bad name"}), 400
-    if classify_media_path(source) != "video":
-        return jsonify({"error": "not a video"}), 400
-    cfg = interp_settings()
-    try:
-        mbps = float(request.args.get("mbps") or 0)
-        if not math.isfinite(mbps) or not 0 <= mbps <= 1000:
-            raise ValueError("bad mbps")
-        rate, _, _ = interp_output_rate(cfg, probe_media_details(source).get("fps") or 0, request.args)
-    except (ValueError, LookupError, OverflowError):
-        return jsonify({"error": "bad parameters"}), 400
-    stat = os.stat(source)
-    key = hashlib.sha256(f"{root}\n{path}\n{stat.st_size}\n{int(stat.st_mtime)}".encode()).hexdigest()[:32]
-    variant = f"{rate}_h{int(cfg.get('max_height') or 2160)}_r{mbps:g}"
-    try:
-        data, ctype = _interp_seg_fetch_raw(f"/v1/interp/cached/{key}/{variant}/{name}")
-    except urllib.error.HTTPError as exc:
-        return jsonify({"error": "Cached rendition unavailable"}), exc.code
-    except (OSError, RuntimeError):
-        return jsonify({"error": "Cached rendition unavailable"}), 502
-    return Response(data, mimetype=ctype.split(";")[0], headers={"Cache-Control": "private, no-store"})
 
 
 @app.route("/api/public/share/<token>/file", methods=["GET"])
@@ -15569,8 +10115,9 @@ def share_preview_meta(share, token):
     kind = share["kind"]
     music = share.get("view") == "music"
 
-    if music:
-        description, og_type = music_share_preview(share, token)
+    preview = module_feature("music.share_preview") if music else None
+    if preview is not None:
+        description, og_type = preview(share, token)
     elif kind == "pool":
         count = len(share.get("items", []))
         description = f"{count} item{'' if count == 1 else 's'}"
@@ -15605,7 +10152,7 @@ def share_preview_meta(share, token):
     # property twice leaves crawlers to pick one arbitrarily.
     tags = {
         "og:site_name": "Music" if music else "Media Library",
-        "og:type": og_type if music else "website",
+        "og:type": og_type if preview is not None else "website",
         "og:title": label,
         "og:description": description,
         "og:url": f"{base}/share/{token}",
@@ -15649,37 +10196,6 @@ def share_preview_meta(share, token):
     return "\n  ".join(lines)
 
 
-# What a link preview says about a music link: the share page's own header in
-# one line (user, 2026-09-23: "A music share should expose a preview to
-# discord") - "Playlist · Owner · 42 songs · 2 hr 13 min", "Song · Artist ·
-# 3:41" - where it had said "Media Library" and "1 item". The picture stays
-# /cover: a cover chosen in Settings > Shares wins there, else the first song's.
-MUSIC_SHARE_KINDS = {"playlist": "Playlist", "album": "Album", "artist": "Artist",
-                     "style": "Style", "song": "Song"}
-MUSIC_OG_TYPES = {"song": "music.song", "album": "music.album", "playlist": "music.playlist"}
-
-
-def music_share_preview(share, token):
-    """(description, og:type) of a music link, from the songs it still holds."""
-    music = share.get("music") or {}
-    kind = music.get("kind") or "songs"
-    subtitle = (music.get("subtitle") or "").strip()
-    songs = _music_share_songs(share, token)
-    total = sum(s["duration"] for s in songs)
-    parts = [MUSIC_SHARE_KINDS.get(kind, "")]
-    if kind == "song":
-        parts.append(subtitle or (songs[0]["artist"] if songs else ""))
-        if total:
-            h, m, s = total // 3600, total // 60 % 60, total % 60
-            parts.append(f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}")
-    else:
-        parts.append(subtitle)
-        parts.append(f"{len(songs):,} song{'' if len(songs) == 1 else 's'}")
-        minutes = round(total / 60)
-        if minutes:
-            parts.append(f"{minutes} min" if minutes < 60 else f"{minutes // 60} hr {minutes % 60} min")
-    return " · ".join(p for p in parts if p), MUSIC_OG_TYPES.get(kind, "website")
-
 # The stylesheet and scripts the public share viewer needs to render. Kept as
 # an allowlist, and served from under /api/public/ rather than the app's own
 # /js and /css: everything a signed-out visitor may fetch then sits below a
@@ -15689,51 +10205,16 @@ def music_share_preview(share, token):
 PUBLIC_SHARE_ASSETS = {
     "css/atrihord.css",
     "js/atrihord-user.js",
-    "js/vr/discovery.js",
-    'js/share-vr.js',
-    'js/stereo3d.js',
-    'js/vendor/three.module.min.js',
-    'js/vr-logic.js',
-    'js/vr/app.js',
-    'js/vr/autoconvert.js',
-    'js/vr/env_common.js',
-    'js/vr/env_station.js',
-    'js/vr/env_station_places.js',
-    'js/vr/scene_station_hub_default.webp',
-    'js/vr/scene_station_bay_default.webp',
-    'js/vr/station_clouds.webp',
-    'js/vr/station_sky.webp',
-    'js/vr/environments.js',
-    'js/vr/host.js',
-    'js/vr/layout.js',
-    'js/vr/loader.js',
-    'js/vr/logic.js',
-    'js/vr/nav.js',
-    'js/vr/scene_cinema_centre_default.webp',
-    'js/vr/scene_stars_field_default.webp',
-    'js/vr/scene_station_cinema_default.webp',
-    'js/vr/scene_station_observation_day.webp',
-    'js/vr/scroll.js',
-    'js/vr/search.js',
-    'js/vr/settings.js',
-    'js/vr/sources.js',
-    'js/vr/stereo-screen.js',
-    'js/vr/ui.js',
-    'js/vr/wall.js',
+    # The VR viewer of the share page comes with the VR module: its files are open through "public" in its
+    # module.json (module_public_files).
     "css/main.css",
-    "css/music.css",
-    "css/party_view.css",
-    # The invite link's page for signed-out visitors (party.html, /party/<token>).
-    "js/party.js",
-    "js/party_view.js",
     "js/tracks-core.js",
     "js/gallery.js",
-    "js/interp.js",
-    "js/music_share.js",
+    "js/modules.js",              # the shared loader of optional modules (the visualizer on the music share page)
     "js/overlay-dismiss.js",
     "js/player.js",
+    "js/player-video.js",
     "js/public_share.js",
-    "js/upscale.js",
 }
 
 # The visualizer module (web_files/js/modules/visualizer/, optional): the music share page offers it too (user,
@@ -15776,219 +10257,14 @@ def public_share_asset(relative_path):
     identity behind it, so it must never become a way to read arbitrary
     files - membership is checked against the exact set, which no amount of
     "../" can satisfy."""
-    if relative_path not in PUBLIC_SHARE_ASSETS and relative_path not in public_module_files("visualizer"):
+    if (relative_path not in PUBLIC_SHARE_ASSETS and relative_path not in public_module_files("visualizer")
+            and relative_path not in module_public_files()):
         return "404 Not Found", 404
     resp = send_from_directory(WEB_FILES_DIR, relative_path)
     # Same revalidate-always policy as the rest of the app's code assets, so a
     # deployed fix reaches a share viewer on their next load.
     resp.headers["Cache-Control"] = "no-cache"
     return resp
-
-# Download of the companion app (a separate project, see README) and the files its self-update reads. By default
-# (MEDIA_BRIDGE_SOURCE=github) this server serves the newest GitHub release of the project: it reads latest.json from
-# https://github.com/<MEDIA_BRIDGE_GITHUB_REPO>/releases/latest/download/ (at most every 10 minutes), downloads the exe
-# when the version changed, checks size and SHA-256 against that manifest and keeps both in web_files/app/spatial-bridge-cache/.
-# Nothing has to be copied by hand after a release. If GitHub cannot be reached the last cached copy is served.
-# MEDIA_BRIDGE_SOURCE=local serves web_files/app/spatial-bridge/ instead (own signed build; files placed by hand), and
-# MEDIA_BRIDGE_DOWNLOAD_URL is the redirect target when the chosen source has no exe; with neither, the music page
-# hides its "Spatial app" link instead of offering a dead one.
-BRIDGE_DOWNLOAD_URL = os.environ.get("MEDIA_BRIDGE_DOWNLOAD_URL", "").strip()
-BRIDGE_SOURCE = os.environ.get("MEDIA_BRIDGE_SOURCE", "github").strip().lower()
-BRIDGE_GITHUB_REPO = os.environ.get("MEDIA_BRIDGE_GITHUB_REPO", "AtriHord/AtriBridge").strip()
-SPATIAL_BRIDGE_DIR = os.path.join(WEB_FILES_DIR, "app", "spatial-bridge")
-SPATIAL_BRIDGE_CACHE_DIR = os.path.join(WEB_FILES_DIR, "app", "spatial-bridge-cache")
-SPATIAL_BRIDGE_FILES = {"latest.json", "atribridge.exe"}
-BRIDGE_EXE_MAX_BYTES = 20 * 1024 * 1024
-_bridge_gh_lock = threading.Lock()
-_bridge_gh_checked = 0.0
-
-
-def _bridge_cache_valid(directory):
-    """The manifest in `directory` and an exe whose size and SHA-256 match it: its version, else None."""
-    try:
-        with open(os.path.join(directory, "latest.json"), encoding="utf-8") as f:
-            m = json.load(f)
-        with open(os.path.join(directory, "atribridge.exe"), "rb") as f:
-            data = f.read(BRIDGE_EXE_MAX_BYTES + 1)
-        if (re.fullmatch(r"\d+\.\d+\.\d+", str(m.get("version", ""))) and len(data) == m.get("size")
-                and hashlib.sha256(data).hexdigest() == str(m.get("sha256", "")).lower()):
-            return str(m["version"])
-    except (OSError, ValueError, AttributeError, TypeError):
-        pass
-    return None
-
-
-def _bridge_files_dir():
-    """The folder the bridge's files are served from: the verified GitHub cache (refreshed from the newest release when
-    the last look is over 10 minutes old), the hand-placed folder with MEDIA_BRIDGE_SOURCE=local, or None."""
-    global _bridge_gh_checked
-    if BRIDGE_SOURCE == "local":
-        return SPATIAL_BRIDGE_DIR if os.path.isfile(os.path.join(SPATIAL_BRIDGE_DIR, "atribridge.exe")) else None
-    with _bridge_gh_lock:
-        have = _bridge_cache_valid(SPATIAL_BRIDGE_CACHE_DIR)
-        if have and time.time() - _bridge_gh_checked < 600:
-            return SPATIAL_BRIDGE_CACHE_DIR
-        base = "https://github.com/%s/releases/latest/download/" % BRIDGE_GITHUB_REPO
-        try:
-            req = urllib.request.Request(base + "latest.json", headers={"User-Agent": "atrihord"})
-            with urllib.request.urlopen(req, timeout=10) as r:
-                raw = r.read(65537)
-            m = json.loads(raw.decode("utf-8"))
-            ver = str(m.get("version", ""))
-            size = int(m.get("size"))
-            sha = str(m.get("sha256", "")).lower()
-            if not (re.fullmatch(r"\d+\.\d+\.\d+", ver) and re.fullmatch(r"[0-9a-f]{64}", sha) and 0 < size <= BRIDGE_EXE_MAX_BYTES):
-                raise ValueError("unusable manifest")
-            if have != ver:
-                req = urllib.request.Request(base + "atribridge.exe", headers={"User-Agent": "atrihord"})
-                with urllib.request.urlopen(req, timeout=60) as r:
-                    exe = r.read(BRIDGE_EXE_MAX_BYTES + 1)
-                if len(exe) != size or hashlib.sha256(exe).hexdigest() != sha:
-                    raise ValueError("the downloaded exe does not match the manifest")
-                os.makedirs(SPATIAL_BRIDGE_CACHE_DIR, exist_ok=True)
-                # the exe first: a manifest never points at a file that is not there
-                for name, blob in (("atribridge.exe", exe), ("latest.json", raw)):
-                    tmp = os.path.join(SPATIAL_BRIDGE_CACHE_DIR, name + ".tmp")
-                    with open(tmp, "wb") as f:
-                        f.write(blob)
-                    os.replace(tmp, os.path.join(SPATIAL_BRIDGE_CACHE_DIR, name))
-                print("spatial bridge: cached release %s from GitHub" % ver, flush=True)
-            _bridge_gh_checked = time.time()
-        except Exception as e:
-            print("spatial bridge: GitHub release not refreshed (%s)" % e, flush=True)
-            _bridge_gh_checked = time.time() - 540          # retry in a minute
-        return SPATIAL_BRIDGE_CACHE_DIR if _bridge_cache_valid(SPATIAL_BRIDGE_CACHE_DIR) else None
-
-
-@app.route("/app/atribridge.exe", methods=["GET", "HEAD"])
-def spatial_bridge_download():
-    """The newest bridge exe as a download for the music page. The saved name carries the version and this server's
-    address (atribridge-1.4.0@music.example.org.exe): the app reads the address from it on its first start and from
-    then on updates from this server and accepts this site's music page. Only for https, the app updates over nothing else."""
-    if not get_authenticated_user():
-        return login_redirect_for(request.url)
-    folder = _bridge_files_dir()
-    if folder:
-        name = "atribridge.exe"
-        base = urllib.parse.urlsplit(external_base_url())
-        at = ""
-        if base.scheme == "https" and re.fullmatch(r"[A-Za-z0-9.-]+(:\d{1,5})?", base.netloc):
-            at = "@" + base.netloc.lower().replace(":", "_")      # no ":" in a Windows file name
-        try:
-            with open(os.path.join(folder, "latest.json"), encoding="utf-8") as f:
-                ver = str(json.load(f).get("version", ""))
-            if re.fullmatch(r"\d+\.\d+\.\d+", ver):
-                name = "atribridge-%s%s.exe" % (ver, at)
-        except (OSError, ValueError):
-            pass
-        return send_from_directory(folder, "atribridge.exe", as_attachment=True, download_name=name)
-    if BRIDGE_DOWNLOAD_URL.startswith("https://"):
-        return redirect(BRIDGE_DOWNLOAD_URL)
-    return "404 Not Found", 404
-
-
-@app.route("/api/public/spatial-bridge/<name>", methods=["GET"])
-def spatial_bridge_update_file(name):
-    """The companion app's self-update: a copy downloaded from this server updates from here. It reads
-    latest.json (version, sha256, signature) and the exe from here. No login: the app cannot sign in, and it accepts
-    nothing that is not signed with the maintainer's key. Exactly two file names are served, from one folder."""
-    if name not in SPATIAL_BRIDGE_FILES:
-        return "404 Not Found", 404
-    folder = _bridge_files_dir()
-    if not folder:
-        return "404 Not Found", 404
-    resp = send_from_directory(folder, name)
-    resp.headers["Cache-Control"] = "no-cache"
-    return resp
-
-
-def _music_share_songs(share, token):
-    """The songs of a music share, named as the music page names them: the
-    catalogue is asked first (it knows that a visualiser channel is not the
-    artist, and what the album is), the file's own tags only where a song has
-    left the catalogue since the link was made."""
-    catalog, _building = music_catalog()
-    by_path = {}
-    if catalog:
-        for s in catalog["songs"]:
-            for r, p in s.get("names", []) or [(s["root"], s["path"])]:
-                by_path.setdefault((r, p), s)
-    gains = ((catalog or {}).get("loudness") or {}).get("gains") or {}
-    tags = music_tag_cache()
-    out = []
-    for item in share.get("items", []):
-        root_id = share_root_of(item)
-        rel = item["path"]
-        full = resolve_media_path(root_id, rel)
-        if not full or not os.path.isfile(full):
-            continue
-        song = by_path.get((root_id, rel))
-        if song:
-            title, artist = song["title"], song["artist"]
-            album, duration, cover = song["album"], song["duration"], song["cover"]
-        else:
-            info = tags.get(full, os.stat(full))
-            stem = os.path.splitext(os.path.basename(rel))[0]
-            title = info.get("title") or stem
-            artist = info.get("artist") or "Unknown artist"
-            album, duration, cover = info.get("album"), info.get("duration") or 0, bool(info.get("cover"))
-        q = "path=%s&root=%s" % (quote(rel, safe=""), quote(root_id, safe=""))
-        out.append({
-            # Shown as the music page shows it (no "Music Visualization", no emoji).
-            "title": music_library.shown_title(title, artist), "artist": artist,
-            "album": music_library.shown_title(album, artist) if album else "",
-            "duration": round(duration or 0), "path": rel, "root": root_id,
-            "url": "/api/public/share/%s/file?%s" % (token, q),
-            "cover_url": ("/api/public/share/%s/music/cover?%s" % (token, q)) if cover else None,
-            # dB to the common loudness, as the music page plays it.
-            "gain": (gains.get(song["root"]) or {}).get(song["path"]) if song else None,
-            # for the visualizer, which picks its scenes by genre
-            "genre": (song.get("genre") or None) if song else None,
-        })
-    return out
-
-
-def music_loudness_public():
-    """The common loudness and an unmeasured file's gain, for a page that
-    plays songs: what goes with each song's "gain"."""
-    catalog, _building = music_catalog()
-    loud = (catalog or {}).get("loudness") or {}
-    return {"target": loud.get("target"), "unknown": loud.get("unknown", 0.0)}
-
-
-@app.route("/api/public/share/<token>/music", methods=["GET"])
-def public_share_music(token):
-    """What the music viewer needs: the songs, in the order they were shared."""
-    share = find_share(token)
-    if not share:
-        stale = find_share_including_expired(token)
-        if stale and share_expired(stale):
-            return jsonify({"error": "expired"}), 410
-        return jsonify({"error": "Not found"}), 404
-    if share.get("view") != "music":
-        return jsonify({"error": "Not a music link"}), 404
-    music = share.get("music") or {}
-    return jsonify({
-        "title": share_label(share), "subtitle": music.get("subtitle") or "",
-        "kind": music.get("kind") or "songs", "created_at": share.get("created_at"),
-        "expires_at": share.get("expires_at"), "songs": _music_share_songs(share, token),
-        "loudness": music_loudness_public(),
-    })
-
-
-@app.route("/api/public/share/<token>/music/cover", methods=["GET"])
-def public_share_music_cover(token):
-    """One song's cover art. Gated by the same rule as every other public
-    file route: the path must be one this share actually holds."""
-    share = find_share(token)
-    if not share or share.get("view") != "music":
-        return jsonify({"error": "Not found"}), 404
-    root_id = (request.args.get("root") or DEFAULT_ROOT_ID).strip()
-    rel = (request.args.get("path") or "").strip("/").replace("\\", "/")
-    if not path_allowed_by_share(share, rel, root_id):
-        return jsonify({"error": "Forbidden"}), 403
-    return _music_cover_response(root_id, rel, request.args.get("s"))
-
 
 @app.route("/share/<token>")
 def public_share_page(token):
@@ -15998,13 +10274,14 @@ def public_share_page(token):
     # purpose: the token itself is the access control for anyone who has
     # the link. The only server-side work is injecting link-preview tags,
     # which crawlers can't obtain any other way (they don't run JS).
-    # A music link opens the music viewer, a file link the file viewer. The
-    # token is read by the page itself either way, so the only decision here
+    # A music link opens the music viewer (a module's page), a file link - and
+    # any link whose module is not there - the file viewer. The token is read by the page itself either way, so the only decision here
     # is which page to send.
     known = find_share(token)
-    name = "music_share.html" if (known or {}).get("view") == "music" else "public_share.html"
+    path = module_share_page((known or {}).get("view")) or os.path.join(WEB_FILES_DIR, "public_share.html")
+    name = os.path.basename(path)
     try:
-        with open(os.path.join(WEB_FILES_DIR, name), "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8") as f:
             page = f.read()
     except OSError:
         return "404 Not Found", 404
@@ -16014,738 +10291,13 @@ def public_share_page(token):
         record_share_view(share["id"])
     if share:
         page = page.replace("</head>", "  " + share_preview_meta(share, token) + "\n</head>", 1)
+    page = module_public_page_html(name, page)
 
     resp = app.response_class(page, mimetype="text/html")
     # Revoking a share must actually stop previews from resurfacing.
     resp.headers["Cache-Control"] = "no-cache"
     return resp
 
-# -------------------------------------------------------------------
-# music.example.org: the music library, YouTube Music style
-# -------------------------------------------------------------------
-# User, 2026-09-22: "a new web page, music.example.org, that is served by the
-# AtriHord server and works mostly like Youtube Music's interface does" -
-# playlists, search over playlists/albums/artists/titles, re-downloading a
-# playlist, channel view. The catalogue itself is music_library.py's; this part
-# feeds it the library's audio files (from the path index, so trash, sidecars
-# and hidden files never get in) and serves it per viewer.
-#
-# music.html answers "/" on a music.* host and /music.html on every host, so
-# the page works before the hostname and its Caddy block exist.
-import gzip as _gzip
-import music_library
-import music_listened
-import music_loudness
-import music_tempo
-import genre_categories
-import song_merge
-import video_offsets
-
-MUSIC_TAGS_FILE = os.path.join(BASE_DIR, "music_tags.json")
-MUSIC_SOURCES_FILE = os.path.join(BASE_DIR, "music_sources.json")
-MUSIC_PLAYLISTS_FILE = os.path.join(BASE_DIR, "music_playlists.json")
-MUSIC_LISTENING_FILE = os.path.join(BASE_DIR, "music_listening.json")
-# Seconds listened per account, song and hour, for charts (music_listened.py).
-MUSIC_LISTENED_FILE = os.path.join(BASE_DIR, "music_listened.sqlite")
-# How loud every song and song video is, so the page plays them all at one
-# loudness (music_loudness.py).
-MUSIC_LOUDNESS_FILE = os.path.join(BASE_DIR, "music_loudness.json")
-# ffmpeg processes measuring at once: each is one core at nice 15, beside downloads.
-MUSIC_LOUDNESS_WORKERS = 2
-# The BPM of every song (music_tempo.py, beat_tempo.py): the
-# analysis children run at nice 15, one core each, and only when librosa is
-# installed in the server's Python (music_tempo.available()).
-MUSIC_TEMPO_FILE = os.path.join(BASE_DIR, "music_tempo.json")
-MUSIC_TEMPO_WORKERS = 2
-# The most songs one report may carry: the pages report every minute, so a
-# report holds the few songs of that minute.
-MUSIC_LISTENED_MAX_ITEMS = 50
-# The longest "where it was played from" the page may send with a play. Long
-# enough for a playlist id or an artist's name, short enough that the store
-# stays a store of plays.
-MUSIC_CTX_MAX = 160
-MUSIC_COVER_DIR = os.path.join(BASE_DIR, "music_cover_cache")
-# Renditions, made once and kept: a row's thumbnail, the bar, the artwork
-# Android's lock screen shows. They are a LADDER, not a limit - a request for
-# more than the largest of them is served the cover inside the file itself
-# (_music_cover_response), which is what the now-playing screen asks for.
-MUSIC_COVER_SIZES = (96, 300, 600)
-# The types a cover may be kept and served as, and the extension each is kept
-# under: a cache hit for the file's own picture is one of these four names.
-MUSIC_COVER_TYPES = (("jpg", "image/jpeg"), ("png", "image/png"),
-                     ("webp", "image/webp"), ("gif", "image/gif"))
-# Above this a cover is sent as a rendition after all. Nothing in the library
-# comes close (the largest of forty sampled: 285 KB); it is here so that one
-# lossless PNG cannot turn every play into a 40 MB download.
-MUSIC_COVER_FULL_MAX = 12 * 1024 * 1024
-# A rebuild after the path index changed waits at least this long after the
-# last one started: a playlist download finishing song by song would otherwise
-# rebuild it after every song.
-MUSIC_REBUILD_MIN_S = 60
-MUSIC_REF_RE = re.compile(r"^(v:[A-Za-z0-9_-]{11}|p:[^:\x00]{1,64}:[^\x00]{1,1000})$")
-USER_PLAYLIST_ID_RE = re.compile(r"^u[0-9a-f]{11}$")
-
-_music_lock = threading.Lock()
-# again: a rebuild was asked for (force) while one was running - start it when that one ends.
-_music = {"catalog": None, "index": None, "building": False, "last_start": 0.0, "error": None,
-          "again": False}
-_music_stores = {}
-
-
-def _music_store(name, factory):
-    with _music_lock:
-        if name not in _music_stores:
-            _music_stores[name] = factory()
-        return _music_stores[name]
-
-
-def music_sources():
-    return _music_store("sources", lambda: music_library.SourceRegistry(MUSIC_SOURCES_FILE))
-
-
-def music_playlists_store():
-    return _music_store("playlists", lambda: music_library.UserPlaylists(MUSIC_PLAYLISTS_FILE))
-
-
-def music_listening_store():
-    return _music_store("listening", lambda: music_library.Listening(MUSIC_LISTENING_FILE))
-
-
-def music_listened_store():
-    return _music_store("listened", lambda: music_listened.Listened(MUSIC_LISTENED_FILE))
-
-
-_music_map = {"checked": 0.0, "mtime": None, "positions": {}}
-
-
-def music_positions():
-    """{(root, path): [x, y, z]}: every analysed song's place on the genre
-    map's 3D layout, which the radios walk (read once per map write). At most
-    every GENRE_MAP_REBUILD_S this also starts a map rebuild when the map is
-    behind the AI index, as the map page does: new songs must join the radios
-    without anyone opening genres.html."""
-    data = genre_map_loaded()
-    now = time.time()
-    if now - _music_map["checked"] >= GENRE_MAP_REBUILD_S:
-        _music_map["checked"] = now
-        try:
-            if genre_map_behind(data, *genre_map_counts(media_ai.connect(BASE_DIR))):
-                start_genre_map_build()
-        except Exception as exc:
-            print(f"[Warning] music: genre map check failed: {exc}", flush=True)
-    if _music_map["mtime"] != _genre_map["mtime"]:
-        _music_map["positions"] = {(t["root"], t["path"]): t["p3"]
-                                   for t in (data or {}).get("tracks", []) if t.get("p3")}
-        _music_map["mtime"] = _genre_map["mtime"]
-    return _music_map["positions"]
-
-
-def music_tag_cache():
-    return _music_store("tags", lambda: music_library.TagCache(MUSIC_TAGS_FILE))
-
-
-def music_loudness_cache():
-    return _music_store("loudness", lambda: music_loudness.LoudnessCache(MUSIC_LOUDNESS_FILE))
-
-
-def music_loudness_measurer():
-    """Measures what the loudness cache is missing, in the background; every
-    few hundred results (and at the end) the catalogue is built again, which
-    is what hands the new gains to the page. The cache is fetched first:
-    _music_store holds _music_lock (not reentrant) while it makes a store, so
-    asking for another store inside the factory would deadlock."""
-    cache = music_loudness_cache()
-    return _music_store("loudness_measurer", lambda: music_loudness.Measurer(
-        cache, workers=MUSIC_LOUDNESS_WORKERS, batch=200,
-        on_batch=lambda: music_catalog(force=True)))
-
-
-def _music_loudness_plan(catalog, names, roots):
-    """The page's gains for every song and song video of `catalog`
-    (music_loudness.plan). What is not measured yet is queued for the
-    measurer and gets the typical gain meanwhile. names: the build's
-    (root, path, full, stat) of every audio file."""
-    stat_of = {(r, rel): (full, st) for r, rel, full, st in names}
-    files = {}
-    for s in catalog["songs"]:
-        key = (s["root"], s["path"])
-        if key in stat_of:
-            files[key] = stat_of[key]
-        for v in s.get("videos") or [s.get("video")]:
-            if not v or (v[0], v[1]) in files or v[0] not in roots:
-                continue
-            full = os.path.join(roots[v[0]]["path"], v[1])
-            try:
-                files[(v[0], v[1])] = (full, os.stat(full))
-            except OSError:
-                pass
-    cache = music_loudness_cache()
-    measured, missing, live = {}, [], set()
-    for key, (full, st) in files.items():
-        live.add(cache.key(st))
-        value = cache.get(st)
-        if value is None:
-            missing.append((full, st))
-        else:
-            measured[key] = value
-    cache.prune(live)
-    cache.save()
-    if missing:
-        music_loudness_measurer().want(missing)
-    out = music_loudness.plan(measured)
-    out["measured"], out["missing"] = len(measured), len(missing)
-    _music_bake_want(catalog, names, measured, out.get("target"))
-    return out
-
-
-# Loudness baked into the song files themselves (music_bake.py): the page then
-# plays every song at ~0 dB and needs no Web Audio boost. Songs only, never
-# videos (user, 2026-12-18). Originals are copied, before the first change,
-# under MUSIC_ORIGINALS_DIR - outside every root, so nothing lists them.
-MUSIC_BAKE_ENABLED = True
-MUSIC_BAKE_FILE = os.path.join(BASE_DIR, "music_bake.sqlite")
-# Next to the server folder (/data2): the server's user can create it there,
-# unlike under the root-owned /mnt/media, and no media root lists it.
-MUSIC_ORIGINALS_DIR = os.environ.get("MEDIA_MUSIC_ORIGINALS_DIR") or os.path.join(
-    os.path.dirname(os.path.abspath(BASE_DIR).rstrip("/")), "atrihord-music-originals")
-
-
-def _music_bake_moved(paths, old_st, new_st, new_value, method):
-    """A song's bytes changed in place (music_bake). Its tags and tempo are the
-    same, so their cache entries move to the new version instead of being
-    worked out again; the loudness is known exactly for a header gain (a
-    re-encode is measured again); renditions of the old bytes go."""
-    moves = [music_tag_cache(), music_tempo_cache()]
-    for cache in moves:
-        with cache.lock:
-            old = cache.data.get(cache.key(old_st))
-            if old is not None:
-                cache.data[cache.key(new_st)] = old
-                cache.dirty = True
-    lcache = music_loudness_cache()
-    if method == "header":
-        lcache.put(new_st, new_value)
-    for full in paths:
-        if full.lower().endswith(".mka"):
-            stem = hashlib.sha256(full.encode("utf-8")).hexdigest()
-            for ext in {e for e, _m, _f in MKA_COPY_TARGETS.values()} | {".ogg"}:
-                try:
-                    os.unlink(os.path.join(MKA_CACHE_DIR, stem + ext))
-                except OSError:
-                    pass
-
-
-def music_baker():
-    import music_bake
-    manifest = _music_store("bake_manifest", lambda: music_bake.Manifest(MUSIC_BAKE_FILE))
-
-    def batch():
-        for c in (music_loudness_cache(), music_tag_cache(), music_tempo_cache()):
-            try:
-                c.save()
-            except OSError:
-                pass
-        music_catalog(force=True)
-
-    return _music_store("baker", lambda: music_bake.Baker(
-        manifest, MUSIC_ORIGINALS_DIR, music_loudness.gain_db,
-        on_done=_music_bake_moved, on_batch=batch, batch=200,
-        hold=RESTART.hold_while_draining, enabled=lambda: MUSIC_BAKE_ENABLED))
-
-
-def _music_bake_want(catalog, names, measured, target):
-    """Queue every measured SONG (not video) for baking at the library target;
-    the baker skips what is already baked at that target."""
-    try:
-        if not MUSIC_BAKE_ENABLED or target is None:
-            return
-        by_inode = {}
-        for _r, _rel, full, st in names:
-            by_inode.setdefault((st.st_dev, st.st_ino), []).append(full)
-        stat_of = {(r, rel): (full, st) for r, rel, full, st in names}
-        items, seen = [], set()
-        for s in catalog["songs"]:
-            key = (s["root"], s["path"])
-            if key not in stat_of or key not in measured:
-                continue
-            full, st = stat_of[key]
-            ino = (st.st_dev, st.st_ino)
-            if ino in seen:
-                continue
-            seen.add(ino)
-            items.append((full, st, measured[key], by_inode.get(ino, [full])))
-        added = music_baker().want(items, target)
-        if added:
-            print(f"[Info] music: {added} song(s) queued to have their loudness baked in "
-                  f"(target {target} LUFS)", flush=True)
-    except Exception as exc:
-        print(f"[Warning] music: bake queue failed: {exc}", flush=True)
-
-
-def music_tempo_cache():
-    return _music_store("tempo", lambda: music_tempo.TempoCache(MUSIC_TEMPO_FILE))
-
-
-def music_tempo_measurer():
-    """The BPM analysis, in the background; like the loudness measurer, every
-    hundred results (and at the end) the catalogue is built again, which hands
-    the new numbers to the page. Cache fetched first (see music_loudness_measurer)."""
-    cache = music_tempo_cache()
-    return _music_store("tempo_measurer", lambda: music_tempo.make_measurer(
-        cache, workers=MUSIC_TEMPO_WORKERS, on_batch=lambda: music_catalog(force=True)))
-
-
-def _music_tempo_plan(catalog, names):
-    """{root: {path: [bpm, confidence, changes, lowest, highest]}} for the
-    songs measured so far; what is not measured yet is queued. Without
-    librosa nothing is queued and nothing is known (the page then shows no
-    BPM chip)."""
-    cache = music_tempo_cache()
-    measured, missing, live = {}, [], set()
-    for root, rel, full, st in names:
-        key = cache.key(st)
-        live.add(key)
-        value = cache.get(st)
-        if value is None:
-            missing.append((full, st))
-        else:
-            measured[(root, rel)] = value
-    cache.prune(live)
-    cache.save()
-    if missing and music_tempo.available():
-        music_tempo_measurer().want(missing)
-    return music_tempo.plan(measured)
-
-
-# The genre categories (genre_categories.py), derived from the genre map and
-# kept in genre_categories.json so ids and names survive a rebuild.
-_music_cats = {"mtime": None, "data": None}
-_music_cats_lock = threading.Lock()
-
-
-def music_categories():
-    """genre_categories.build() of the current genre map, rebuilt once per map
-    write (the clustering takes about a second)."""
-    music_positions()
-    data = genre_map_loaded()
-    with _music_cats_lock:
-        if _music_cats["mtime"] != _genre_map["mtime"] or _music_cats["data"] is None:
-            previous = _music_cats["data"] or genre_categories.load(BASE_DIR)
-            if data and data.get("tracks"):
-                try:
-                    built = genre_categories.build(data, previous)
-                    genre_categories.save(BASE_DIR, built)
-                    _music_cats.update(data=built, mtime=_genre_map["mtime"])
-                except Exception as exc:
-                    print(f"[Warning] music: genre categories failed: {exc}", flush=True)
-                    _music_cats.update(data=previous, mtime=_genre_map["mtime"])
-            else:
-                _music_cats.update(data=previous, mtime=_genre_map["mtime"])
-        return _music_cats["data"]
-
-
-def music_sync_url(url):
-    """The link a sync downloads: a YouTube or YouTube Music playlist or album
-    link, always as music.youtube.com - only a music.youtube.com download is
-    turned into songs (maybe_spawn_youtube_music_extraction). None when it is
-    not a playlist link."""
-    if not music_library.playlist_url_ok(url):
-        return None
-    return "https://music.youtube.com/playlist?list=" + music_library.LIST_ID_RE.search(url).group(1)
-
-
-def record_music_source(url, tracks):
-    """A playlist download says where its folder came from and in which order
-    YouTube Music holds the songs - what the page orders the playlist by and
-    what its Sync button downloads again."""
-    folder = playlist_dir_for(tracks[0]) if tracks else None
-    if not folder:
-        return
-    rel = os.path.relpath(folder, DOWNLOADS_DIR).replace(os.sep, "/")
-    m = music_library.LIST_ID_RE.search(url or "")
-    try:
-        music_sources().put(f"{DEFAULT_ROOT_ID}:{rel}", url=music_sync_url(url) or url,
-                            list_id=m.group(1) if m else None, title=tracks[0].get("album"),
-                            owner=tracks[0].get("folder_owner"),
-                            tracks=[t["id"] for t in tracks if t.get("id")], synced_at=time.time())
-    except OSError as exc:
-        print(f"[Warning] music: the source of {rel} was not recorded: {exc}", flush=True)
-
-
-def _music_genres():
-    """{(root, path): style} - each audio file's strongest style from the AI
-    index (Discogs "Electronic---Phonk" shown as "Phonk")."""
-    best = {}
-    try:
-        conn = media_ai.connect(BASE_DIR)
-        for r in conn.execute("SELECT m.root AS root, m.path AS path, t.tag AS tag, t.p AS p FROM media m"
-                              " JOIN media_tags t ON t.media_id = m.id"
-                              " WHERE t.category = 'genre' AND m.kind = 'audio' AND m.trashed IS NULL"):
-            key = (r["root"], r["path"])
-            if key not in best or (r["p"] or 0) > best[key][1]:
-                best[key] = (r["tag"], r["p"] or 0)
-    except Exception as exc:
-        print(f"[Warning] music: styles not read: {exc}", flush=True)
-        return {}
-    return {k: v[0].split("---")[-1] for k, v in best.items()}
-
-
-def _build_music_catalog(index):
-    roots = {r["id"]: r for r in get_all_roots()}
-    names = []
-    videos = []
-    for row in index:
-        if row[2] or row[0] not in roots:
-            continue
-        if music_library.is_video(row[1]):
-            videos.append((row[0], row[1]))
-            continue
-        if not music_library.is_audio(row[1]):
-            continue
-        root = roots[row[0]]
-        full = os.path.join(root["path"], row[1])
-        try:
-            st = os.stat(full)
-        except OSError:
-            continue
-        names.append((row[0], row[1], full, st))
-    tags = music_tag_cache()
-    # What each copy of a music video measures, so the Video pill can play the
-    # best of several copies of the same cut (music_library._rank_videos).
-    dims = media_dimensions_map()
-
-    def video_dims(root_id, rel):
-        d = dims.get(media_dimensions.key_for(root_id, rel))
-        if not d or len(d) < 2:
-            return None
-        return {"width": d[0], "height": d[1], "fps": media_dimensions.frame_rate_of(d),
-                "duration": media_dimensions.duration_of(d)}
-    catalog = music_library.build(names, tags, DEFAULT_ROOT_ID,
-                                  songs_index=music_store.read_songs_index(DOWNLOADS_DIR),
-                                  registry=music_sources().all(), genres=_music_genres(),
-                                  root_names={rid: r.get("name") or rid for rid, r in roots.items()},
-                                  videos=music_library.video_index(videos), video_dims=video_dims,
-                                  renamed=song_merge.load_renamed(SONG_MERGE_FILE))
-    tags.save()
-    catalog["loudness"] = _music_loudness_plan(catalog, names, roots)
-    catalog["tempo"] = _music_tempo_plan(catalog, names)
-    catalog["video_offsets"] = video_offsets.load(VIDEO_OFFSETS_FILE)
-    return catalog
-
-
-def _music_build_thread(index):
-    try:
-        t0 = time.time()
-        catalog = _build_music_catalog(index)
-        with _music_lock:
-            _music["catalog"], _music["index"], _music["error"] = catalog, index, None
-        maybe_merge_songs(catalog)
-        maybe_measure_video_offsets(catalog)
-        loud = catalog.get("loudness") or {}
-        print(f"[Info] music: catalogue built - {len(catalog['songs'])} songs, "
-              f"{len(catalog['playlists'])} playlists in {time.time() - t0:.1f}s; loudness target "
-              f"{loud.get('target')} LUFS, {loud.get('measured', 0)} files measured, "
-              f"{loud.get('missing', 0)} waiting", flush=True)
-    except Exception as exc:
-        with _music_lock:
-            _music["error"] = str(exc)[:300]
-        print(f"[Warning] music: catalogue build failed: {exc}", flush=True)
-    finally:
-        with _music_lock:
-            _music["building"] = False
-            again, _music["again"] = _music["again"], False
-        if again:
-            music_catalog(force=True)
-
-
-def music_catalog(force=False):
-    """(catalogue or None, building). Built in the background from the path
-    index, and built again when the index has been rebuilt since - a download
-    finished, files moved - at most once a minute. The previous catalogue is
-    served while the next is made; the first build reads every file's tags
-    (~2 minutes for this library) and later ones only what is new."""
-    index = get_media_index()
-    with _music_lock:
-        stale = _music["index"] is not index
-        start = not _music["building"] and (
-            _music["catalog"] is None or force
-            or (stale and time.time() - _music["last_start"] >= MUSIC_REBUILD_MIN_S))
-        if start:
-            _music["building"], _music["last_start"] = True, time.time()
-        elif force and _music["building"]:
-            _music["again"] = True     # what this build has not seen yet (new loudness) needs one more
-        catalog, building = _music["catalog"], _music["building"]
-    if start:
-        threading.Thread(target=_music_build_thread, args=(index,), daemon=True).start()
-    return catalog, building
-
-
-# --- One song, one title (song_merge.py) ---------------------------------------
-# After each catalogue build, the pairs of songs that may be one recording held
-# twice - "Geoxor & Canonblade - Sakura" by Geoxor beside "Sakura" by Geoxor &
-# Canonblade - are listened to, and each that is one recording keeps its better
-# file under the clean title (user, 2026-09-28: "This happens often. When such
-# cases occur, keep the title that does not contain the artist name again.").
-# One round at a time and never while a download runs, since the song store is
-# being written then. A round that merged something builds the catalogue again,
-# which starts the next round, until a round has nothing left to merge.
-SONG_MERGE_FILE = os.path.join(BASE_DIR, "song_merges.json")
-SONG_MERGE_PLAN_FILE = os.path.join(BASE_DIR, "song_merge_plan.json")
-_song_merge_lock = threading.Lock()
-_song_merge = {"running": False, "started": 0.0, "finished": 0.0, "last": None, "error": None}
-
-
-def song_merge_enabled():
-    return bool((CONFIG.get("song_merge") or {}).get("enabled", True))
-
-
-def maybe_merge_songs(catalog):
-    """Starts a round over `catalog` unless one runs, a download does, or the
-    setting is off. True when it started one."""
-    if not catalog or not song_merge_enabled() or downloads_busy():
-        return False
-    with _song_merge_lock:
-        if _song_merge["running"]:
-            return False
-        _song_merge["running"], _song_merge["started"] = True, time.time()
-    threading.Thread(target=_song_merge_round, args=(catalog,), daemon=True, name="song-merge").start()
-    return True
-
-
-def _shared_names():
-    """{(root, path)} of every file a share link names: a merge leaves those
-    names exactly as they are, because a link someone holds cannot follow."""
-    out = set()
-    with shares_lock:
-        shares = _read_shares_unlocked()
-    for share in shares if isinstance(shares, list) else []:
-        if share.get("kind") == "file" and share.get("path"):
-            out.add((share_root_of(share), share["path"]))
-        for item in share.get("items", []) or []:
-            if isinstance(item, dict) and item.get("path"):
-                out.add((share_root_of(item), item["path"]))
-    return out
-
-
-def _song_merged(res, entry):
-    """What the server keeps about files, after one merge: the trashed name
-    leaves the AI index's search, a name that took the kept file's extension
-    keeps its favourites, and the retitled file's cached covers go."""
-    if res.get("trashed"):
-        ai_index_trashed([(res["trashed"][0], res["trashed"][1])], True)
-    moves = res.get("moves") or {}
-    if moves:
-        with _favorites_lock:
-            fans = [(user, {r: set(paths) for r, paths in roots.items()})
-                    for user, roots in _favorites_data().items()]
-        for user, by_root in fans:
-            for (r, old), (_r, new) in moves.items():
-                if old in by_root.get(r, ()):
-                    set_favorite(user, r, new, True)
-                    set_favorite(user, r, old, False)
-    if res.get("retagged") and res.get("before"):
-        try:
-            music_forget_cover(resolve_media_path(*entry["keep"]), res["before"])
-        except OSError:
-            pass
-
-
-SONG_MERGE_PROPOSALS_FILE = os.path.join(BASE_DIR, "song_merge_proposals.json")
-_proposals_lock = threading.Lock()
-
-
-def _proposal_id(entry):
-    raw = "|".join(sorted(["%s:%s" % tuple(entry["keep"]), "%s:%s" % tuple(entry["drop"])]))
-    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
-
-
-def _proposals_read():
-    try:
-        with open(SONG_MERGE_PROPOSALS_FILE, encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
-        data = {}
-    data.setdefault("open", {})
-    data.setdefault("declined", [])
-    return data
-
-
-def _proposals_write(data):
-    tmp = SONG_MERGE_PROPOSALS_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False, indent=1)
-    os.replace(tmp, SONG_MERGE_PROPOSALS_FILE)
-
-
-def _song_merge_propose(pairs):
-    """Stores the pairs the round judged one recording as open proposals; a pair
-    already open or declined is left alone. Returns how many are new."""
-    added = 0
-    with _proposals_lock:
-        data = _proposals_read()
-        for entry in pairs:
-            pid = _proposal_id(entry)
-            if pid in data["open"] or pid in data["declined"]:
-                continue
-            slim = {k: entry.get(k) for k in ("kind", "keep", "drop", "keep_was", "drop_was", "title", "artist",
-                                              "keep_quality", "drop_quality", "ber", "tone", "apart",
-                                              "keep_duration", "drop_duration")}
-            slim["found"] = int(time.time())
-            data["open"][pid] = slim
-            added += 1
-        # a proposal whose files are gone (merged by hand, deleted) is dropped
-        for pid, e in list(data["open"].items()):
-            try:
-                if not (os.path.exists(resolve_media_path(*e["keep"])) and os.path.exists(resolve_media_path(*e["drop"]))):
-                    del data["open"][pid]
-            except Exception:
-                del data["open"][pid]
-        if added:
-            _proposals_write(data)
-    return added
-
-
-@app.route("/api/music/merge-proposals", methods=["GET"])
-@require_admin
-def music_merge_proposals():
-    with _proposals_lock:
-        data = _proposals_read()
-    out = []
-    for pid, e in sorted(data["open"].items(), key=lambda kv: kv[1].get("found", 0)):
-        row = dict(e, id=pid)
-        for side in ("keep", "drop"):
-            r, p = e[side]
-            row[side + "_url"] = f"/api/media/file?root={quote(r, safe='')}&path={quote(p, safe='')}"
-            row[side + "_cover"] = f"/api/music/cover?root={quote(r, safe='')}&path={quote(p, safe='')}&s=600"
-        out.append(row)
-    return jsonify({"proposals": out, "declined": len(data["declined"])})
-
-
-@app.route("/api/music/merge-proposals/decide", methods=["POST"])
-@require_admin
-def music_merge_decide():
-    """{"id", "action": "merge" | "decline", "cover": "keep" | "drop" | null,
-    "title"?, "artist"?}. A merge goes into the plan the next round applies (and a round is started)."""
-    body = request.get_json(silent=True) or {}
-    pid, action = str(body.get("id") or ""), body.get("action")
-    if action not in ("merge", "decline"):
-        return jsonify({"error": "action must be merge or decline"}), 400
-    with _proposals_lock:
-        data = _proposals_read()
-        e = data["open"].get(pid)
-        if not e:
-            return jsonify({"error": "no such open proposal"}), 404
-        if action == "merge":
-            side = body.get("cover")
-            cover = e[side] if side in ("keep", "drop") else None
-            vid = None
-            for side_name in ("keep", "drop"):
-                try:
-                    vid = vid or (music_probe_video_id(e[side_name]))
-                except Exception:
-                    pass
-            entry = {"keep": e["keep"], "drops": [e["drop"]],
-                     "title": str(body.get("title") or e["title"]), "artist": str(body.get("artist") or e["artist"]),
-                     "cover": cover, "video_id": vid}
-            try:
-                with open(SONG_MERGE_PLAN_FILE, encoding="utf-8") as fh:
-                    plan = json.load(fh)
-            except (OSError, ValueError):
-                plan = {"entries": []}
-            plan.setdefault("entries", []).append(entry)
-            tmp = SONG_MERGE_PLAN_FILE + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump(plan, fh, ensure_ascii=False, indent=1)
-            os.replace(tmp, SONG_MERGE_PLAN_FILE)
-        else:
-            data["declined"].append(pid)
-        del data["open"][pid]
-        _proposals_write(data)
-    started = False
-    if action == "merge":
-        started = maybe_merge_songs(music_catalog())
-    return jsonify({"ok": True, "round_started": started})
-
-
-def music_probe_video_id(ref):
-    """The video id a file carries in its tags, or None."""
-    return music_library.probe(resolve_media_path(*ref)).get("video_id") or None
-
-
-def _song_merge_round(catalog):
-    report, error = None, None
-    try:
-        roots = {r["id"]: r["path"] for r in get_all_roots()}
-        if os.path.exists(SONG_MERGE_PLAN_FILE):
-            # The owner's own decisions first (song_merge.run_plan); the file is set aside when
-            # they were applied, so they run once.
-            with open(SONG_MERGE_PLAN_FILE, encoding="utf-8") as fh:
-                plan = json.load(fh)
-            report = song_merge.run_plan(plan, catalog["songs"], roots, DEFAULT_ROOT_ID, DOWNLOADS_DIR,
-                                         SONG_MERGE_FILE, shared=_shared_names(), busy=downloads_busy,
-                                         record_song=music_store.record_song, on_merged=_song_merged,
-                                         log=lambda m: print(f"[Info] song merge: {m}", flush=True))
-            print(f"[Info] song merge plan: {report['merged']} merged, {report['skipped']} skipped, "
-                  f"{report['failed']} not merged (trash batch {report['batch']})", flush=True)
-            if not report.get("stopped"):
-                os.replace(SONG_MERGE_PLAN_FILE, SONG_MERGE_PLAN_FILE + ".done")
-            report = {"candidates": 0, "listened": 0, "same": 0, "different": 0, "undecodable": 0,
-                      "merged": report["merged"], "failed": report["failed"], "held": 0, "stopped": report.get("stopped"),
-                      "batch": report["batch"], "pairs": [], "plan": True}
-        else:
-            # Owner 2026-11-28 ("Only after review"): the listening round never merges on its
-            # own any more. What it finds is a proposal (song_merge_proposals.json); a merge
-            # happens when the owner approves it on /merges.html, which writes the plan above.
-            report = song_merge.run(catalog["songs"], roots, DEFAULT_ROOT_ID, DOWNLOADS_DIR, SONG_MERGE_FILE,
-                                    apply=False, shared=_shared_names(), busy=downloads_busy,
-                                    record_song=music_store.record_song, on_merged=_song_merged,
-                                    log=lambda m: print(f"[Info] song merge: {m}", flush=True))
-            added = _song_merge_propose(report["pairs"])
-            if added:
-                print(f"[Info] song merge: {added} new proposals for review", flush=True)
-        if report["listened"] or report["merged"] or report["failed"]:
-            print(f"[Info] song merge: {report['candidates']} pairs to look at, {report['listened']} "
-                  f"listened to, {report['same']} one recording, {report['merged']} merged, "
-                  f"{report['failed']} not merged" + (f" (trash batch {report['batch']})" if report["batch"] else "")
-                  + (f", stopped: {report['stopped']}" if report["stopped"] else ""), flush=True)
-    except Exception as exc:
-        error = str(exc)[:300]
-        print(f"[Warning] song merge failed: {exc}", flush=True)
-    finally:
-        with _song_merge_lock:
-            _song_merge.update(running=False, finished=time.time(), error=error, last=report)
-    if report and (report["merged"] or report.get("tidied")):
-        invalidate_media_caches()
-        music_catalog(force=True)
-
-
-# --- Where a merged-in video starts (video_offsets.py) -------------------------
-# A song that absorbed a duplicate may offer the duplicate's video too, cut a
-# few seconds differently from the song's audio. One background pass per
-# catalogue measures the videos nobody has yet and builds the catalogue again
-# when it found any, so the Song | Video switch can follow the difference.
-VIDEO_OFFSETS_FILE = os.path.join(BASE_DIR, video_offsets.FILE_NAME)
-_video_offsets_lock = threading.Lock()
-
-
-def maybe_measure_video_offsets(catalog):
-    if not catalog or downloads_busy() or not video_offsets.pending(catalog["songs"], video_offsets.load(VIDEO_OFFSETS_FILE)):
-        return False
-    if not _video_offsets_lock.acquire(blocking=False):
-        return False
-
-    def run():
-        try:
-            roots = {r["id"]: r["path"] for r in get_all_roots()}
-            if video_offsets.update(catalog["songs"], roots, VIDEO_OFFSETS_FILE, busy=downloads_busy,
-                                    log=lambda m: print(f"[Info] {m}", flush=True)):
-                music_catalog(force=True)
-        except Exception as exc:
-            print(f"[Warning] video offsets failed: {exc}", flush=True)
-        finally:
-            _video_offsets_lock.release()
-    threading.Thread(target=run, daemon=True, name="video-offsets").start()
-    return True
 
 
 def _json_maybe_gzip(payload, status=200):
@@ -16758,537 +10310,12 @@ def _json_maybe_gzip(payload, status=200):
     return resp
 
 
-def is_music_host():
-    return (request.host or "").split(":")[0].lower().startswith("music.")
-
-
-@app.route("/api/music/library", methods=["GET"])
-def music_library_api():
-    """Everything the page shows, for this viewer: songs in the roots they may
-    see, playlists, channels, albums, their own playlists, and whether they
-    may sync (download). 202 while the first build is still running."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    catalog, building = music_catalog()
-    if catalog is None:
-        with _music_lock:
-            error = _music["error"]
-        return jsonify({"building": True, "error": error}), 202
-    view = music_library.for_viewer(catalog, {r["id"] for r in roots_for_user(user)},
-                                    music_playlists_store().of(user["username"]), can_sync=is_admin(user),
-                                    positions=music_positions(),
-                                    listening=music_listening_store().summary(user["username"]),
-                                    categories=music_categories())
-    view["building"] = building
-    return _json_maybe_gzip(view)
-
-
-MUSIC_SHARE_MAX = 500          # songs in one link
-
-
-def _music_songs_by_ref(catalog, visible_roots):
-    """{ref: song} for every song the viewer may see - the page's own refs
-    ("v:<video id>" or "p:<root>:<path>"), including a song's other names, so
-    a playlist's hard link finds the song it points at."""
-    out = {}
-    for s in catalog["songs"]:
-        if s["root"] not in visible_roots:
-            continue
-        out.setdefault(music_library.song_ref(s), s)
-        out.setdefault("p:%s:%s" % (s["root"], s["path"]), s)
-        for r, p in s.get("names", []):
-            out.setdefault("p:%s:%s" % (r, p), s)
-    for s in catalog["songs"]:
-        if s["root"] in visible_roots:
-            for ref in s.get("aliases") or ():
-                out.setdefault(ref, s)          # a merged song's dropped id or renamed name
-    return out
-
-
-def _beatsaber_resolve(user, refs):
-    """{ref: {full, title, artist}} for the songs of the music page that this user may see (beatsaber_levels)."""
-    catalog, _building = music_catalog()
-    if catalog is None:
-        return {}
-    by_ref = _music_songs_by_ref(catalog, {r["id"] for r in roots_for_user(user)})
-    out = {}
-    for ref in refs:
-        song = by_ref.get(ref)
-        root = get_root(song["root"]) if song else None
-        if not root:
-            continue
-        base = os.path.realpath(root["path"])
-        full = os.path.realpath(os.path.join(base, song["path"]))
-        if os.path.commonpath([base, full]) != base or not os.path.isfile(full):
-            continue
-        out[ref] = {"full": full, "title": song.get("title") or "", "artist": song.get("artist") or ""}
-    return out
-
-
-# Beat Saber levels made from songs (beatsaber_levels.py, beatsaber_gen.py): one level per
-# song or a pack of up to 30, built in a child process at nice 15 and cached per song file version.
-beatsaber_jobs = beatsaber_levels.register(app, get_authenticated_user, _beatsaber_resolve,
-                                           os.path.join(BASE_DIR, "cache", "beatsaber"))
-
-
-@app.route("/api/music/share", methods=["POST"])
-def music_share_create():
-    """A link to songs, kept in AtriHord's own share store as a POOL share
-    (user, 2026-09-23: "consider piggy-backing AtriHord's system such that the
-    shared can be managed there"): Settings > Shares lists it, gives it an
-    expiry, revokes it, counts its views and takes a cover for it, exactly as
-    for a shared folder. `view`: "music" is the only thing that marks it, and
-    it is what makes /share/<token> serve the music viewer.
-
-    Body: {"refs": [song ref, ...], "label": "...", "kind": "playlist|album|
-    artist|song|songs", "subtitle": "..."}. The ORDER of refs is the order of
-    the link, which a share of a playlist needs."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    data = request.get_json(silent=True) or {}
-    refs = data.get("refs")
-    if not isinstance(refs, list) or not refs:
-        return jsonify({"error": "refs is required"}), 400
-    if len(refs) > MUSIC_SHARE_MAX:
-        return jsonify({"error": "A link holds at most %d songs" % MUSIC_SHARE_MAX}), 400
-    catalog, _building = music_catalog()
-    if catalog is None:
-        return jsonify({"error": "The music library is still being read"}), 503
-    by_ref = _music_songs_by_ref(catalog, {r["id"] for r in roots_for_user(user)})
-
-    items = []
-    seen = set()
-    for ref in refs:
-        song = by_ref.get(ref) if isinstance(ref, str) else None
-        if not song:
-            continue
-        key = (song["root"], song["path"])
-        if key in seen:
-            continue
-        seen.add(key)
-        items.append({"path": song["path"], "kind": "file", "root": song["root"]})
-    if not items:
-        return jsonify({"error": "None of those songs could be found"}), 404
-
-    kind = (data.get("kind") or "songs").strip()[:40]
-    label = (data.get("label") or "").strip()[:200]
-    if not label:
-        label = items[0]["path"].rsplit("/", 1)[-1] if len(items) == 1 else "Shared music"
-    share = {
-        "id": secrets.token_urlsafe(24),
-        "kind": "pool",
-        "view": "music",
-        "music": {"kind": kind, "subtitle": (data.get("subtitle") or "").strip()[:200]},
-        "label": label,
-        "items": items,
-        "created_by": user["username"],
-        "created_at": time.time(),
-        "expires_at": default_share_expiry(),
-        "revoked": False,
-    }
-    with shares_lock:
-        shares = _read_shares_unlocked()
-        shares.append(share)
-        _write_shares_unlocked(shares)
-    out = share_summary(share)
-    out["songs"] = len(items)
-    return jsonify(out)
-
-
-@app.route("/api/music/cover", methods=["GET"])
-def music_cover():
-    """A song's embedded cover at 96, 300 or 600 px, as WebP, made once and
-    kept (by file version, so every name of a song shares it). 404 when the
-    song has none - remembered too, since a Matroska cover costs an ffmpeg run
-    to look for."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    root_id = (request.args.get("root") or DEFAULT_ROOT_ID).strip()
-    if not root_visible_to(user, root_id):
-        return jsonify({"error": "Forbidden"}), 403
-    return _music_cover_response(root_id, request.args.get("path", ""), request.args.get("s"))
-
-
-def _music_cover_response(root_id, rel_path, want_size):
-    """The cover itself, once the caller has decided who may see it: a signed
-    in viewer with that root, or anyone holding a share token that covers this
-    song."""
-    full = resolve_media_path(root_id, rel_path)
-    if not full or not os.path.isfile(full):
-        return jsonify({"error": "Not found"}), 404
-    try:
-        want = int(want_size or 300)
-    except (TypeError, ValueError):
-        want = 300
-    # The smallest rendition that covers what was asked for - and "full", the
-    # file's own picture, for anything the ladder cannot reach. The screen a
-    # song is played on asks for its own size (music.js stageCoverSize), so a
-    # 4K display is sent the cover the file holds instead of a 600 px copy of
-    # it stretched over 8 megapixels (user, 2026-09-23).
-    size = next((s for s in MUSIC_COVER_SIZES if s >= want), "full")
-    st = os.stat(full)
-    key = hashlib.sha1(f"{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}:{size}".encode()).hexdigest()
-    folder = os.path.join(MUSIC_COVER_DIR, key[:2])
-    missing = os.path.join(folder, key + ".none")
-    if os.path.exists(missing):
-        return jsonify({"error": "No cover"}), 404
-    if size == "full":
-        for ext, mime in MUSIC_COVER_TYPES:
-            hit = os.path.join(folder, f"{key}.{ext}")
-            if os.path.isfile(hit):
-                return music_cover_send(hit, mime)
-    else:
-        cached = os.path.join(folder, key + ".webp")
-        if os.path.isfile(cached):
-            return music_cover_send(cached, "image/webp")
-    cover = get_embedded_cover(full)
-    os.makedirs(folder, exist_ok=True)
-    if not cover:
-        open(missing, "w").close()
-        return jsonify({"error": "No cover"}), 404
-    blob = cover[1]
-    if size == "full":
-        mime, ext = music_cover_type(blob[:12])
-        if mime and len(blob) <= MUSIC_COVER_FULL_MAX:
-            out = os.path.join(folder, f"{key}.{ext}")
-            with open(out + ".part", "wb") as fh:
-                fh.write(blob)
-            os.replace(out + ".part", out)
-            return music_cover_send(out, mime)
-        # A type nothing agrees on, or a picture too large to send whole: the
-        # largest rendition instead, kept under the key that was asked for.
-        size = MUSIC_COVER_SIZES[-1]
-    cached = os.path.join(folder, key + ".webp")
-    try:
-        from PIL import Image
-        img = Image.open(io.BytesIO(blob))
-        img.draft("RGB", (size, size))
-        img = img.convert("RGB")
-        img.thumbnail((size, size), Image.LANCZOS)
-        tmp = cached + ".part"
-        img.save(tmp, "WEBP", quality=82, method=4)
-        os.replace(tmp, cached)
-    except Exception as exc:
-        print(f"[Warning] music: cover of {full} not made: {exc}", flush=True)
-        return jsonify({"error": "Unreadable cover"}), 404
-    return music_cover_send(cached, "image/webp")
-
-
-def _music_refs(value):
-    """The song references in a request body that look like references."""
-    if not isinstance(value, list):
-        return None
-    return [v for v in value if isinstance(v, str) and MUSIC_REF_RE.match(v)]
-
-
-@app.route("/api/music/playlists", methods=["POST"])
-def music_playlist_create():
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    data = request.get_json(silent=True) or {}
-    try:
-        pid, pl = music_playlists_store().create(user["username"], str(data.get("name") or ""))
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-    songs = _music_refs(data.get("songs")) or []
-    if songs:
-        pl = music_playlists_store().update(user["username"], pid, add=songs)
-    return jsonify({"id": pid, "playlist": pl})
-
-
-@app.route("/api/music/playlists/<pid>", methods=["PATCH", "DELETE"])
-def music_playlist_edit(pid):
-    """Rename, reorder (songs = the whole new order), add or remove songs; or
-    delete. Only the viewer's own playlists - there is no other kind here."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    if not USER_PLAYLIST_ID_RE.match(pid or ""):
-        return jsonify({"error": "Not found"}), 404
-    store = music_playlists_store()
-    if request.method == "DELETE":
-        return (jsonify({"success": True}) if store.delete(user["username"], pid)
-                else (jsonify({"error": "Not found"}), 404))
-    data = request.get_json(silent=True) or {}
-    name = data.get("name")
-    if name is not None and not isinstance(name, str):
-        return jsonify({"error": "name must be text"}), 400
-    songs = _music_refs(data.get("songs")) if "songs" in data else None
-    if "songs" in data and songs is None:
-        return jsonify({"error": "songs must be a list"}), 400
-    pl = store.update(user["username"], pid, name=name, songs=songs,
-                      add=_music_refs(data.get("add")), remove=_music_refs(data.get("remove")))
-    if pl is None:
-        return jsonify({"error": "Not found"}), 404
-    return jsonify({"id": pid, "playlist": pl})
-
-
-def _music_radio(value):
-    """The radio a request names, checked: {id, kind, key, title}, None when
-    it names none, False when what it sent is not one. The id is always
-    "<kind>:<key>" - the page's own id must agree."""
-    if value is None:
-        return None
-    if not isinstance(value, dict):
-        return False
-    kind, key, title = value.get("kind"), value.get("key"), value.get("title")
-    if kind not in music_library.RADIO_KINDS or not isinstance(key, str) or not isinstance(title, str):
-        return False
-    if not 0 < len(key) <= 1000 or "\x00" in key or len(title) > 200:
-        return False
-    if kind == "song" and not MUSIC_REF_RE.match(key):
-        return False
-    rid = f"{kind}:{key}"
-    if value.get("id") not in (None, rid):
-        return False
-    return {"id": rid, "kind": kind, "key": key, "title": title.strip()}
-
-
-@app.route("/api/music/played", methods=["POST"])
-def music_played():
-    """A song started: kept per account for the radios and the history. What
-    was picked by hand ("user") seeds "Radios for you"; a radio ("radio", with
-    the radio) remembers what it played, so it never plays a song twice; "ctx"
-    names where the song was played from (music_library.Listening), which is
-    what lets the history say "from Night drive"."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    data = request.get_json(silent=True) or {}
-    ref, src = data.get("ref"), data.get("src")
-    if not isinstance(ref, str) or not MUSIC_REF_RE.match(ref):
-        return jsonify({"error": "ref must be a song reference"}), 400
-    if src not in music_library.PLAY_SOURCES:
-        return jsonify({"error": "src must be one of " + ", ".join(music_library.PLAY_SOURCES)}), 400
-    radio = _music_radio(data.get("radio"))
-    if radio is False or (radio is None) != (src != "radio"):
-        return jsonify({"error": "a radio play names its radio, and only a radio play does"}), 400
-    ctx = data.get("ctx")
-    if ctx is not None and (not isinstance(ctx, str) or len(ctx) > MUSIC_CTX_MAX):
-        return jsonify({"error": f"ctx must be a string of at most {MUSIC_CTX_MAX} characters"}), 400
-    music_listening_store().record(user["username"], ref, src, radio, ctx=ctx or None)
-    return jsonify({"success": True})
-
-
-# ---- time listened, for charts (music_listened.py) ------------
-_music_file_songs = {"catalog": None, "map": {}}
-
-
-def _music_song_for_file(catalog, root, path):
-    """The song a played FILE is: its audio under any of its names (a
-    playlist's hard link as well as its home under the artist), or one of its
-    music videos - "the video associated with an audio track counts as the
-    song" (user, 2026-09-24). None for anything else. Mapped once per
-    catalogue."""
-    with _music_lock:
-        if _music_file_songs["catalog"] is not catalog:
-            files = {}
-            for s in catalog["songs"]:
-                files.setdefault((s["root"], s["path"]), s)
-                for r, p in s.get("names") or []:
-                    files.setdefault((r, p), s)
-            # Videos after every audio name: a file that is somehow both keeps
-            # the song it is the audio of.
-            for s in catalog["songs"]:
-                for v in s.get("videos") or [s.get("video")]:
-                    if v:
-                        files.setdefault((v[0], v[1]), s)
-            _music_file_songs.update(catalog=catalog, map=files)
-        return _music_file_songs["map"].get((root, path))
-
-
-@app.route("/api/music/listened", methods=["POST"])
-def music_listened_add():
-    """Seconds that played, from the music page (by song ref) or AtriHord's
-    preview (by file: a song, or its music video, counts as the song).
-
-    Body: {"items": [{"ref": "v:...", "s": 42.5} | {"root": "...", "path": "...",
-    "s": 42.5}, ...]}. Answers {"counted": [bool per item]}: false is a file
-    that is not a song, or a ref no longer in the library - the preview stops
-    reporting that file. 503 while the first catalogue is being built, when a
-    file cannot be told from a song yet (the page keeps the time and sends it
-    again)."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    data = request.get_json(silent=True) or {}
-    items = data.get("items")
-    if not isinstance(items, list) or not items or len(items) > MUSIC_LISTENED_MAX_ITEMS:
-        return jsonify({"error": f"items must be a list of 1 to {MUSIC_LISTENED_MAX_ITEMS} entries"}), 400
-    catalog, _building = music_catalog()
-    visible = {r["id"] for r in roots_for_user(user)}
-    by_ref = _music_songs_by_ref(catalog, visible) if catalog else None
-    counted, rows = [], []
-    for item in items:
-        seconds = item.get("s") if isinstance(item, dict) else None
-        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds < float("inf"):
-            return jsonify({"error": "every item needs s, the seconds listened"}), 400
-        ref, root, path = item.get("ref"), item.get("root"), item.get("path")
-        song = None
-        if isinstance(ref, str):
-            if not MUSIC_REF_RE.match(ref):
-                return jsonify({"error": "ref must be a song reference"}), 400
-            if by_ref is not None:
-                song = by_ref.get(ref)
-                ref = music_library.song_ref(song) if song else None
-        elif isinstance(root, str) and isinstance(path, str):
-            if catalog is None:
-                return jsonify({"error": "The music library is still being read"}), 503
-            root = root or DEFAULT_ROOT_ID           # AtriHord's entries may leave the built-in root blank
-            song = _music_song_for_file(catalog, root, path) if root in visible else None
-            ref = music_library.song_ref(song) if song and song["root"] in visible else None
-        else:
-            return jsonify({"error": "every item needs a ref, or a root and a path"}), 400
-        counted.append(ref is not None)
-        if ref is not None:
-            rows.append((ref, seconds, song))
-    if rows:
-        music_listened_store().add(user["username"], rows)
-    return jsonify({"counted": counted})
-
-
-@app.route("/api/music/listened", methods=["GET"])
-def music_listened_summary():
-    """The viewer's own listening: the total, songs by time listened and the
-    time per UTC day. ?days=N for the last N days (default: everything)."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    try:
-        days = float(request.args.get("days") or 0)
-    except ValueError:
-        days = 0
-    try:
-        limit = min(500, max(1, int(request.args.get("limit") or 50)))
-    except ValueError:
-        limit = 50
-    since = time.time() - days * 86400 if days > 0 else None
-    return jsonify(music_listened_store().summary(user["username"], since, limit))
-
-
-# ---------------------------------------------------------------------------
-# Song covers: the job that remakes a cover from a better frame (song_covers.py,
-# It reads the songs, fetches videos again and writes pictures
-# back, so it is admin-only from the outside; the worker itself runs from the
-# server's own thread.
-# ---------------------------------------------------------------------------
-
-def song_covers_settings():
-    merged = json.loads(json.dumps(song_covers.DEFAULTS))
-    merged.update(CONFIG.get("song_covers") or {})
-    return merged
-
-
 def downloads_busy():
     """True while a download is running or waiting: the cover job stands back
-    for it, both for the line and for YouTube's patience."""
-    with task_lock:
-        return any(t.get("status") in ("Running", "Queued") for t in active_tasks.values())
-
-
-def music_cover_type(blob):
-    """(mimetype, extension) read from the picture's own bytes, or (None, None)
-    for something this route will not serve whole.
-
-    Read from the bytes rather than taken from get_embedded_cover, which
-    reports what the CONTAINER claims: a .mka cover comes back declared
-    "image/png" whatever it is, because get_mka_cover copies the attachment's
-    own bitstream into a file it happens to have named cover.png."""
-    if blob[:3] == b"\xff\xd8\xff":
-        return "image/jpeg", "jpg"
-    if blob[:8] == b"\x89PNG\r\n\x1a\n":
-        return "image/png", "png"
-    if blob[:4] == b"RIFF" and blob[8:12] == b"WEBP":
-        return "image/webp", "webp"
-    if blob[:4] == b"GIF8":
-        return "image/gif", "gif"
-    return None, None
-
-
-def music_cover_send(path, mime):
-    resp = send_file(path, mimetype=mime)
-    resp.headers["Cache-Control"] = "private, max-age=604800"
-    return resp
-
-
-def music_forget_cover(full, old_stat):
-    """Throws away what music_cover() made of a song's old picture.
-
-    The job puts the song's timestamp back after writing (so the library keeps
-    dating it by when it was downloaded), which leaves the cache key it was
-    stored under reachable - the picture inside the file is simply not that
-    one any more."""
-    for st in (old_stat, os.stat(full)):
-        for size in MUSIC_COVER_SIZES + ("full",):
-            key = hashlib.sha1(f"{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}:{size}".encode()).hexdigest()
-            folder = os.path.join(MUSIC_COVER_DIR, key[:2])
-            for name in [key + ".webp", key + ".none"] + [f"{key}.{e}" for e, _m in MUSIC_COVER_TYPES]:
-                try:
-                    os.remove(os.path.join(folder, name))
-                except OSError:
-                    pass
-
-
-_song_covers = song_covers.SongCovers(
-    BASE_DIR, os.path.join(DOWNLOADS_DIR, "youtube_music"),
-    song_covers_settings, downloads_busy,
-    log=lambda text: print(text, flush=True), forget_cover=music_forget_cover)
-
-
-@app.route("/api/music/covers", methods=["GET"])
-def music_covers_status():
-    """What the job has done and what is left of it."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    if not is_admin(user):
-        return jsonify({"error": "Forbidden"}), 403
-    return jsonify(_song_covers.status())
-
-
-@app.route("/api/music/covers/scan", methods=["POST"])
-@require_admin
-def music_covers_scan():
-    """Reads every song's cover again and fills the queue. Downloads nothing,
-    so it is safe to press at any time; `force` also reconsiders the songs it
-    has already been through."""
-    data = request.get_json(silent=True) or {}
-    force = bool(data.get("force"))
-    result = {}
-
-    def work():
-        result.update(_song_covers.scan(force=force))
-
-    thread = threading.Thread(target=work, daemon=True)
-    thread.start()
-    thread.join(timeout=25)
-    if thread.is_alive():
-        return jsonify({"started": True, "running": True})
-    return jsonify({"started": True, "running": False, **result})
-
-
-@app.route("/api/music/covers/song", methods=["POST"])
-@require_admin
-def music_covers_song():
-    """Puts one song at the front of the queue - the page's "improve this
-    cover" (body {root, path}, the song's own path in the library)."""
-    data = request.get_json(silent=True) or {}
-    root_id = (data.get("root") or DEFAULT_ROOT_ID).strip()
-    full = resolve_media_path(root_id, data.get("path", ""))
-    store = os.path.join(DOWNLOADS_DIR, "youtube_music")
-    if not full or not os.path.isfile(full):
-        return jsonify({"error": "Not found"}), 404
-    real = os.path.realpath(full)
-    if not real.startswith(os.path.realpath(store) + os.sep):
-        return jsonify({"error": "Only songs in the music store have a video to take a frame from"}), 400
-    rel = os.path.relpath(real, os.path.realpath(store)).replace(os.sep, "/")
-    if not _song_covers.enqueue(rel):
-        return jsonify({"error": "Not found"}), 404
-    return jsonify({"queued": True, "path": rel, "status": _song_covers.status()})
+    for it, both for the line and for YouTube's patience. Never without the
+    downloads module."""
+    busy = module_feature("downloads.busy")
+    return bool(busy and busy())
 
 
 # ---------------------------------------------------------------------------
@@ -17311,97 +10338,22 @@ def video_trim_roots():
 # interpolation and 3D work." A cut (or an undo) writes into the same inode, so size and mtime
 # change and the 3D cache key and the vision worker's Smooth motion key no longer find the file.
 # on_cut hands both caches the OLD version: whatever existed for it is made again for the new one
-# (3D: stereo3d.Service.redo_after_cut, lane "redo"; Smooth motion: interp_redo.py). A file that
-# had neither (a download that is cut right away) gets nothing.
-INTERP_REDO_FILE = os.path.join(BASE_DIR, "interp_redo.json")
-
-
-def interp_key_for(root_id, rel_path, size, mtime):
-    return hashlib.sha256(f"{root_id}\n{rel_path}\n{size}\n{int(mtime)}".encode()).hexdigest()[:32]
-
-
-def _interp_redo_variants(old_key):
-    """What the vision worker's segment cache holds for one source key:
-    [{variant, segments, complete}]. interp_redo.Backoff when it cannot say."""
-    try:
-        with urllib.request.urlopen(_interp_worker_request(f"/v1/interp/variants/{old_key}"), timeout=10) as r:
-            data = json.load(r)
-    except urllib.error.HTTPError as exc:
-        raise interp_redo.Backoff(f"the vision worker answered {exc.code}") from None
-    except (OSError, ValueError) as exc:
-        raise interp_redo.Backoff(f"the vision worker could not be reached: {exc}") from None
-    if not isinstance(data, list):
-        raise interp_redo.Backoff("the vision worker sent no variant list")
-    return [v for v in data if isinstance(v, dict) and v.get("variant")]
-
-
-def _interp_redo_run(root_id, rel_path, spec, should_stop):
-    """Makes one variant for the file as it is now: a complete one in full, a partial one the same
-    number of leading segments. -> "done" | "skip" | "gone" | "stopped"; interp_redo.Backoff when
-    the worker is away or busy (the GPU is shared with 3D, upscaling and the indexer)."""
-    cfg = interp_settings()
-    parsed = interp_redo.parse_variant(spec.get("variant"))
-    if not cfg.get("enabled") or parsed is None:
-        return "skip"
-    if parsed["max_height"] != int(cfg.get("max_height") or 2160):
-        return "skip"                       # made for a setting that is gone
-    file_path = resolve_media_path(root_id, rel_path)
-    if not file_path or not os.path.isfile(file_path):
-        return "gone"
-    if not spec.get("complete") and int(spec.get("segments") or 0) <= 0:
-        return "skip"
-    if GPU.refusal("interp"):
-        raise interp_redo.Backoff(GPU.refusal("interp"))
-    status = interp_worker_status()
-    if status is None or not status.get("available"):
-        raise interp_redo.Backoff("the vision worker cannot be reached or has no interpolation")
-    fps = probe_media_details(file_path).get("fps") or 0
-    try:
-        prefix, _, _ = interp_output_rate(cfg, fps, parsed["args"])
-    except (ValueError, LookupError):
-        return "skip"
-    if prefix != parsed["prefix"]:
-        return "skip"                       # the rate ceiling changed: another rendition now
-    stat = os.stat(file_path)
-    key = interp_key_for(root_id, rel_path, stat.st_size, stat.st_mtime)
-    variant = f"{prefix}_h{parsed['max_height']}_r{parsed['mbps']:g}"
-    limit = None if spec.get("complete") else int(spec["segments"])
-    try:
-        total, _init = interp_open_rendition(key, variant, file_path)
-        for _ in interp_segment_stream(key, variant, file_path, rel_path, total, limit=limit,
-                                       strict=True, should_stop=should_stop):
-            pass                            # generating is the point; the bytes are not wanted
-    except urllib.error.HTTPError as exc:
-        raise interp_redo.Backoff(f"the vision worker answered {exc.code} ({exc.reason})") from None
-    except (OSError, RuntimeError, ValueError, KeyError) as exc:
-        raise interp_redo.Backoff(f"{type(exc).__name__}: {exc}") from None
-    return "stopped" if should_stop() else "done"
-
-
-_interp_redo = interp_redo.InterpRedo(
-    INTERP_REDO_FILE, lambda: downloads_busy(), _interp_redo_variants, _interp_redo_run,
-    log=lambda text: print(text, flush=True))
-
+# (3D: the module stereo3d, Service.redo_after_cut, lane "redo"; Smooth motion: the module interp,
+# server/redo.py). A file that had neither (a download that is cut right away) gets nothing.
 
 def video_trim_on_cut(root_id, rel_path, old, new):
     """video_trim.py committed a cut (or an undo) of (root_id, rel_path); `old` is the version
     before. Runs on the trim thread; each half is on its own so one failing leaves the other."""
     try:
-        res = stereo3d_service().redo_after_cut(root_id, rel_path, old)
+        redo = module_feature("stereo3d.redo_after_cut")
+        res = redo(root_id, rel_path, old) if redo is not None else {}
         if res.get("status") == "requeued":
             print(f"[trim] 3D re-queued for {root_id}/{rel_path} ({res.get('lane')})", flush=True)
     except Exception as exc:
         print(f"[trim] 3D redo for {root_id}/{rel_path}: {type(exc).__name__}: {exc}", flush=True)
     try:
-        if not interp_settings().get("enabled"):
-            return
-        old_key = interp_key_for(root_id, rel_path, old["size"], old["mtime"])
-        try:
-            variants = _interp_redo_variants(old_key)
-        except interp_redo.Backoff:
-            variants = None                 # ask again from the job
-        job = _interp_redo.schedule(root_id, rel_path, old_key, variants)
-        if job:
+        redo = module_feature("interp.redo_after_cut")
+        if redo is not None and redo(root_id, rel_path, old):
             print(f"[trim] Smooth motion redo queued for {root_id}/{rel_path}", flush=True)
     except Exception as exc:
         print(f"[trim] Smooth motion redo for {root_id}/{rel_path}: {type(exc).__name__}: {exc}", flush=True)
@@ -17409,10 +10361,16 @@ def video_trim_on_cut(root_id, rel_path, old, new):
 
 def video_trim_redo_status():
     try:
-        s3d = stereo3d_service().redo_counts()
+        counts = module_feature("stereo3d.redo_counts")
+        s3d = counts() if counts is not None else None
     except Exception:
         s3d = None
-    return {"stereo3d": s3d, "interp": _interp_redo.status()}
+    try:
+        status = module_feature("interp.redo_status")
+        smooth = status() if status is not None else None
+    except Exception:
+        smooth = None
+    return {"stereo3d": s3d, "interp": smooth}
 
 
 # The audio files the music library has linked to a music video (same upload: the video id, or the same name beside it).
@@ -17423,17 +10381,18 @@ _trim_twin_cache = {"catalog": None, "map": {}}
 
 
 def video_trim_audio_twins(root_id, rel_path):
-    with _music_lock:
-        catalog = _music.get("catalog")
+    now, build = module_feature("music.catalog_now"), module_feature("music.catalog")
+    if now is None or build is None:        # no music module: nothing says which song belongs to a video
+        return []
+    catalog = now()
     if not catalog:                         # not built yet (nobody has opened the music page): start it and wait for it
         try:
-            music_catalog()
+            build()
         except Exception:
             pass
         for _ in range(60):
             time.sleep(2)
-            with _music_lock:
-                catalog = _music.get("catalog")
+            catalog = now()
             if catalog:
                 break
     if not catalog:
@@ -17528,903 +10487,14 @@ def video_trim_run():
     return jsonify({"started": True})
 
 
-# --- Deleting a song, every copy of it ------------------------------------------
-# User, 2026-10-14: "Add a delete button on music-dl. It should identify all
-# copies of the song (hardlinks) and delete all of them", behind a dialog that
-# asks again. A song is one file hard-linked into every playlist that holds it, so deleting one name frees nothing and leaves the song in the
-# other playlists. The catalogue groups the names by inode already; each is
-# stat'ed again here, so the dialog lists what is on disk now, not what the last
-# build saw. The delete itself goes through the trash like /api/media/delete
-# (trash_resolved): every name lands in one batch and can be restored until the
-# 30-day purge.
-
-def _music_song_copies(root_id, rel):
-    """(copies, nlink) for the song that has the name (root_id, rel). copies:
-    [{root, root_name, path, full}] - every name the catalogue knows that is
-    still this same file on disk; nlink: the file's link count, so the caller
-    can tell links the library does not know about (outside the music folders,
-    or made since the last build). Raises LookupError."""
-    catalog, _building = music_catalog()
-    if catalog is None:
-        raise LookupError("The music library is still being built")
-    song = None
-    for s in catalog["songs"]:
-        names = [(s["root"], s["path"])] + [tuple(n) for n in s.get("names", [])]
-        if (root_id, rel) in names:
-            song = s
-            break
-    if song is None:
-        raise LookupError("No such song")
-    full = resolve_media_path(root_id, rel)
-    try:
-        st0 = os.stat(full) if full else None
-    except OSError:
-        st0 = None
-    if st0 is None:
-        raise LookupError("The song's file is gone")
-    roots = {r["id"]: r for r in get_all_roots()}
-    copies, seen = [], set()
-    for r, p in [(song["root"], song["path"])] + [tuple(n) for n in song.get("names", [])]:
-        if (r, p) in seen:
-            continue
-        seen.add((r, p))
-        f = resolve_media_path(r, p)
-        try:
-            st = os.stat(f) if f else None
-        except OSError:
-            st = None
-        if st is None or (st.st_dev, st.st_ino) != (st0.st_dev, st0.st_ino):
-            continue                  # renamed or replaced since the build: not this file any more
-        copies.append({"root": r, "root_name": (roots.get(r) or {}).get("name") or r, "path": p, "full": f})
-    return copies, st0.st_nlink
-
-
-def _music_copies_answer(copies, nlink):
-    return {"copies": [{k: c[k] for k in ("root", "root_name", "path")} for c in copies],
-            "nlink": nlink, "unlisted": max(0, nlink - len(copies))}
-
-
-@app.route("/api/music/song/copies", methods=["POST"])
-@require_admin
-def music_song_copies():
-    """Body {root, path}: every name of that song's file, for the delete
-    dialog. Admin-only, like every delete."""
-    data = request.get_json(silent=True) or {}
-    root_id = (data.get("root") or DEFAULT_ROOT_ID).strip()
-    rel = (data.get("path") or "").strip("/").replace("\\", "/")
-    try:
-        copies, nlink = _music_song_copies(root_id, rel)
-    except LookupError as e:
-        return jsonify({"error": str(e)}), 404
-    return jsonify(_music_copies_answer(copies, nlink))
-
-
-@app.route("/api/music/song/delete", methods=["POST"])
-@require_admin
-def music_song_delete():
-    """Body {root, path, copies: ["root:path", ...], allow_redownload}: moves
-    every name of the song's file to the trash. `copies` is the list the dialog
-    showed; if the file has other names by now the delete is refused (409) with
-    the new list, so nothing is deleted that the user did not see. With
-    allow_redownload the yt-dlp archive forgets the video and a playlist sync
-    fetches it again; without, it stays recorded and does not come back."""
-    data = request.get_json(silent=True) or {}
-    user = get_authenticated_user()
-    root_id = (data.get("root") or DEFAULT_ROOT_ID).strip()
-    rel = (data.get("path") or "").strip("/").replace("\\", "/")
-    shown = data.get("copies")
-    if not isinstance(shown, list) or not shown:
-        return jsonify({"error": "copies is required"}), 400
-    try:
-        copies, nlink = _music_song_copies(root_id, rel)
-    except LookupError as e:
-        return jsonify({"error": str(e)}), 404
-    if sorted(str(c) for c in shown) != sorted("%s:%s" % (c["root"], c["path"]) for c in copies):
-        return jsonify(dict(_music_copies_answer(copies, nlink),
-                            error="The copies of this song changed since the dialog opened")), 409
-    for c in copies:
-        if not root_visible_to(user, c["root"]) or c["path"].split("/")[0] == TRASH_DIR_NAME:
-            return jsonify({"error": "Forbidden: %s" % c["path"]}), 403
-    mode = DELETE_RELEASE if data.get("allow_redownload") else DELETE_BAN
-    batch, deleted, notes, failed = trash_resolved(
-        [(c["root"], c["path"], c["full"]) for c in copies], mode, user)
-    # Gone from the page at once: the catalogue is only rebuilt once the path
-    # index has been walked again (a minute or more), and until then the song
-    # would still be listed. A rebuild replaces the catalogue, and this with it,
-    # so a restore from the trash shows the song again after the next build.
-    with _music_lock:
-        catalog = _music["catalog"]
-        if catalog is not None:
-            gone = set(catalog.get("deleted") or ())
-            gone.update((d["root"], d["path"]) for d in deleted)
-            catalog["deleted"] = gone
-    threading.Thread(target=lambda: music_catalog(force=True), daemon=True).start()
-    return jsonify({"batch": batch, "mode": mode, "deleted": [{"root": d["root"], "path": d["path"]} for d in deleted],
-                    "failed": failed, "records": sorted(set(notes)), "unlisted": max(0, nlink - len(copies))})
-
-
-@app.route("/api/music/history", methods=["GET"])
-def music_history():
-    """The viewer's plays, newest first, in pages: what the history view
-    lists. The library hands out only the newest few hundred plays (all the
-    radios need), so everything older is read here - ?before=<time> asks for
-    the page after the one the view already has."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    try:
-        limit = min(500, max(1, int(request.args.get("limit") or 200)))
-    except ValueError:
-        limit = 200
-    try:
-        before = float(request.args.get("before") or 0) or None
-    except ValueError:
-        before = None
-    return jsonify(music_listening_store().history(user["username"], before, limit))
-
-
-@app.route("/api/music/radio", methods=["GET"])
-def music_radio_state():
-    """One of the viewer's radios (?id=<kind>:<key>) with everything it
-    played, to go on from where it stopped."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    radio = music_listening_store().radio(user["username"], request.args.get("id") or "")
-    if radio is None:
-        return jsonify({"error": "Not found"}), 404
-    return jsonify(radio)
-
-
-# The loudness a viewer may pick for the music page (LUFS). Below -30 every
-# song is a whisper; above -5 nearly every file stops at its clipping ceiling.
-MUSIC_TARGET_LUFS_MIN = -30.0
-MUSIC_TARGET_LUFS_MAX = 0.0
-
-
-@app.route("/api/music/settings", methods=["PUT"])
-def music_settings():
-    """The viewer's player settings that follow them between devices, each
-    optional: autoplay - go on with similar songs when what was started runs
-    out; target_lufs - the loudness every file plays at (null: the library's
-    own, music_loudness.choose_target)."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    data = request.get_json(silent=True) or {}
-    if "autoplay" not in data and "target_lufs" not in data:
-        return jsonify({"error": "nothing to set"}), 400
-    if "autoplay" in data and not isinstance(data["autoplay"], bool):
-        return jsonify({"error": "autoplay must be true or false"}), 400
-    target = data.get("target_lufs")
-    if target is not None and (isinstance(target, bool) or not isinstance(target, (int, float))
-                               or not MUSIC_TARGET_LUFS_MIN <= target <= MUSIC_TARGET_LUFS_MAX):
-        return jsonify({"error": f"target_lufs must be null or a number from {MUSIC_TARGET_LUFS_MIN:g} "
-                                 f"to {MUSIC_TARGET_LUFS_MAX:g}"}), 400
-    store = music_listening_store()
-    out = {}
-    if "autoplay" in data:
-        store.set_autoplay(user["username"], data["autoplay"])
-        out["autoplay"] = data["autoplay"]
-    if "target_lufs" in data:
-        store.set_target_lufs(user["username"], target)
-        out["target_lufs"] = target
-    return jsonify(out)
-
-
-@app.route("/api/music/sync", methods=["POST"])
-@require_admin
-def music_sync():
-    """Downloads a playlist again: yt-dlp's archive skips every song already
-    fetched, so only new entries download, and the songs it already stores
-    are linked in afterwards (link_stored_songs) - holes filled. A playlist
-    downloaded before its source was recorded needs its link once ("url");
-    it is kept from then on."""
-    data = request.get_json(silent=True) or {}
-    catalog, _building = music_catalog()
-    if catalog is None:
-        return jsonify({"error": "the library is still being read - try again in a minute"}), 409
-    pl = next((p for p in catalog["playlists"] if p["id"] == data.get("playlist")), None)
-    if not pl or pl["source"] != "youtube":
-        return jsonify({"error": "no such downloaded playlist"}), 404
-    key = f"{pl['root']}:{pl['folder']}"
-    given = (data.get("url") or "").strip()
-    url = music_sync_url(given) if given else (music_sources().get(key) or {}).get("url")
-    if given and not url:
-        return jsonify({"error": "that is not a YouTube Music playlist or album link"}), 400
-    if not url:
-        return jsonify({"need_url": True,
-                        "error": "this playlist was downloaded before its link was kept - paste it once"}), 400
-    if given:
-        music_sources().put(key, url=url, claimed_at=time.time())
-    try:
-        task_id, _category = queue_download(url)
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-    return jsonify({"task_id": task_id, "url": url})
-
-
-@app.route("/api/music/task/<task_id>", methods=["GET"])
-@require_admin
-def music_task(task_id):
-    """How a sync is getting on, for the playlist page."""
-    with task_lock:
-        task = active_tasks.get(task_id)
-        snap = {k: task.get(k) for k in ("id", "status", "progress", "created_at", "started_at",
-                                         "completed_at", "skipped")} if task else None
-    return jsonify(snap) if snap else (jsonify({"error": "Not found"}), 404)
-
-
-# ===================================================================
-# WATCH SITE (watch.example.org) - movies and series. Logic: watch_library.py.
-# One section, kept apart from the tracks worker's (media_tracks.py) section.
-# ===================================================================
-# Owner, 2026-11-29: a movies- and series-focused sub-site with its own URL,
-# between the AtriHord main page and Jellyfin. watch.html answers "/" on a
-# watch.* host and /watch.html on every host (as music.* does), so the page
-# works before the hostname and its Caddy block exist.
-#
-# The catalogue is built from the folders chosen in Settings > Watch
-# (watch_config.json), walked directly rather than taken from the path index:
-# the index hides the .nfo files and posters detection reads. Manual
-# corrections (watch_overrides.json) are applied on every build; where each
-# account is in each item lives in watch_progress.json.
-import watch_library
-
-WATCH_CONFIG_FILE = os.path.join(BASE_DIR, "watch_config.json")
-WATCH_OVERRIDES_FILE = os.path.join(BASE_DIR, "watch_overrides.json")
-WATCH_PROGRESS_FILE = os.path.join(BASE_DIR, "watch_progress.json")
-WATCH_REBUILD_MIN_S = 60          # at most one walk a minute ...
-WATCH_MAX_AGE_S = 600             # ... and one every 10 minutes while the site is used
-_watch_lock = threading.Lock()
-_watch = {"catalog": None, "building": False, "last_start": 0.0, "error": None,
-          "index": None, "dirty": False, "again": False}
-_watch_stores = {
-    "config": watch_library.WatchConfig(WATCH_CONFIG_FILE),
-    "overrides": watch_library.Overrides(WATCH_OVERRIDES_FILE),
-    "progress": watch_library.Progress(WATCH_PROGRESS_FILE),
-}
-
-
-def is_watch_host():
-    return (request.host or "").split(":")[0].lower().startswith("watch.")
-
-
-def _build_watch_catalog():
-    roots = {r["id"]: r for r in get_all_roots()}
-    folders = [f for f in _watch_stores["config"].folders() if f["root"] in roots]
-    scans = {(f["root"], f["path"]): watch_library.scan(f["root"], roots[f["root"]]["path"], f["path"])
-             for f in folders}
-    catalog = watch_library.build(folders, scans, _watch_stores["overrides"].all(),
-                                  root_paths={rid: r["path"] for rid, r in roots.items()})
-    catalog["root_names"] = {rid: r.get("name") or rid for rid, r in roots.items()}
-    return catalog
-
-
-def _watch_build_thread():
-    try:
-        t0 = time.time()
-        catalog = _build_watch_catalog()
-        with _watch_lock:
-            _watch["catalog"], _watch["error"] = catalog, None
-        print(f"[Info] watch: catalogue built - {len(catalog['shows'])} shows, "
-              f"{len(catalog['movies'])} movies, {len(catalog['items'])} files in {time.time() - t0:.1f}s",
-              flush=True)
-    except Exception as exc:
-        with _watch_lock:
-            _watch["error"] = str(exc)[:300]
-        print(f"[Warning] watch: catalogue build failed: {exc}", flush=True)
-    finally:
-        with _watch_lock:
-            _watch["building"] = False
-            again, _watch["again"] = _watch["again"], False
-        if again:
-            watch_catalog(force=True)
-
-
-def watch_catalog(force=False):
-    """(catalogue or None, building). Built in the background; built again
-    when a setting or correction changed (force), when the path index was
-    rebuilt (a download finished, files moved) or when it is WATCH_MAX_AGE_S
-    old - at most once every WATCH_REBUILD_MIN_S. The previous one is served
-    while the next is made."""
-    index = get_media_index()
-    with _watch_lock:
-        now = time.time()
-        stale = (_watch["index"] is not index) or now - _watch["last_start"] >= WATCH_MAX_AGE_S
-        start = not _watch["building"] and (
-            _watch["catalog"] is None or force
-            or (stale and now - _watch["last_start"] >= WATCH_REBUILD_MIN_S))
-        if start:
-            _watch["building"], _watch["last_start"], _watch["index"] = True, now, index
-        elif force and _watch["building"]:
-            _watch["again"] = True     # changed while a build runs: one more after it
-        catalog, building = _watch["catalog"], _watch["building"]
-    if start:
-        threading.Thread(target=_watch_build_thread, daemon=True, name="watch-catalog").start()
-    return catalog, building
-
-
-@app.route("/api/watch/library", methods=["GET"])
-def watch_library_api():
-    """Everything the watch page shows, for this viewer: shows, movies and
-    files in the roots they may see, their progress and what to continue.
-    202 while the first build runs."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    catalog, building = watch_catalog()
-    if catalog is None:
-        with _watch_lock:
-            error = _watch["error"]
-        return jsonify({"building": True, "error": error}), 202
-    view = watch_library.for_viewer(catalog, {r["id"] for r in roots_for_user(user)},
-                                    _watch_stores["progress"].of(user["username"]))
-    view = _watch_meta_overlay(view)      # WATCH METADATA section: artwork, ratings, cast
-    _watch_skip_queue(catalog)            # WATCH SKIP section: intros and outros
-    view["building"] = building
-    view["can_edit"] = is_admin(user)
-    view["configured"] = bool(catalog["folders"])
-    view["root_names"] = {k: v for k, v in catalog.get("root_names", {}).items()
-                          if any(r["id"] == k for r in roots_for_user(user))}
-    return _json_maybe_gzip(view)
-
-
-@app.route("/api/watch/progress", methods=["POST"])
-def watch_progress_api():
-    """Where the viewer is in an item: {id, pos, dur, done?}."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    data = request.get_json(silent=True) or {}
-    catalog, _ = watch_catalog()
-    iid = str(data.get("id") or "")
-    it = (catalog or {}).get("items", {}).get(iid)
-    if not it or not root_visible_to(user, it["root"]):
-        return jsonify({"error": "Not found"}), 404
-    try:
-        rec = _watch_stores["progress"].set(user["username"], iid, data.get("pos"), data.get("dur"),
-                                            data.get("done") if "done" in data else None)
-    except (TypeError, ValueError) as exc:
-        return jsonify({"error": str(exc)}), 400
-    return jsonify(rec)
-
-
-@app.route("/api/watch/config", methods=["GET"])
-@require_admin
-def watch_config_get():
-    """The chosen folders and the libraries they can be chosen from."""
-    with _watch_lock:
-        cat = _watch["catalog"]
-    counts = {}
-    for it in (cat or {}).get("items", {}).values():
-        for f in cat["folders"]:
-            if it["root"] == f["root"] and (not f["path"] or it["path"].startswith(f["path"] + "/")):
-                counts[f"{f['root']}:{f['path']}"] = counts.get(f"{f['root']}:{f['path']}", 0) + 1
-                break
-    return jsonify({
-        "folders": [dict(f, files=counts.get(f"{f['root']}:{f['path']}", 0))
-                    for f in _watch_stores["config"].folders()],
-        "roots": [{"id": r["id"], "name": r.get("name") or r["id"]} for r in get_all_roots()],
-        "hints": list(watch_library.HINTS),
-        "built": (cat or {}).get("built"),
-    })
-
-
-@app.route("/api/watch/config", methods=["PUT"])
-@require_admin
-def watch_config_put():
-    data = request.get_json(silent=True) or {}
-
-    def valid(root_id, path):
-        full = resolve_media_path(root_id, path)
-        return bool(full) and os.path.isdir(full)
-    try:
-        folders = _watch_stores["config"].set_folders(data.get("folders"), valid)
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-    watch_catalog(force=True)
-    return jsonify({"folders": folders})
-
-
-@app.route("/api/watch/browse", methods=["GET"])
-@require_admin
-def watch_browse():
-    """The subfolders of one folder of a library, for the folder picker."""
-    root_id = request.args.get("root", "").strip() or DEFAULT_ROOT_ID
-    rel = (request.args.get("path") or "").strip("/")
-    full = resolve_media_path(root_id, rel)
-    if not full or not os.path.isdir(full):
-        return jsonify({"error": "Not found"}), 404
-    try:
-        names = sorted((e.name for e in os.scandir(full)
-                        if e.is_dir(follow_symlinks=False) and not e.name.startswith(".")), key=str.lower)
-    except OSError as exc:
-        return jsonify({"error": str(exc)}), 500
-    return jsonify({"root": root_id, "path": rel, "folders": names[:2000]})
-
-
-@app.route("/api/watch/overrides", methods=["GET"])
-@require_admin
-def watch_overrides_get():
-    return jsonify({"overrides": _watch_stores["overrides"].all()})
-
-
-@app.route("/api/watch/override", methods=["POST"])
-@require_admin
-def watch_override_set():
-    """A manual correction: {root, path, fields: {kind, show, title, season,
-    episode}} - a field set to null is cleared. The catalogue is rebuilt."""
-    data = request.get_json(silent=True) or {}
-    root_id = str(data.get("root") or "")
-    rel = str(data.get("path") or "").strip("/")
-    full = resolve_media_path(root_id, rel)
-    if not full or not os.path.exists(full):
-        return jsonify({"error": "Not found"}), 404
-    try:
-        rec = _watch_stores["overrides"].set(root_id, rel, data.get("fields") or {},
-                                             by=get_authenticated_user()["username"])
-    except (TypeError, ValueError) as exc:
-        return jsonify({"error": str(exc)}), 400
-    watch_catalog(force=True)
-    return jsonify({"override": rec})
-
-
-@app.route("/api/watch/rescan", methods=["POST"])
-@require_admin
-def watch_rescan():
-    watch_catalog(force=True)
-    return jsonify({"ok": True})
-# ===================================================================
-# END WATCH SITE
-# ===================================================================
-# WATCH SKIP (intro and outro of episodes, for the watch player's skip
-# button; detection in watch_skip.py, one season at a time in the background)
-# ===================================================================
-import watch_skip  # noqa: E402
-
-_watch_skip = watch_skip.SkipStore(BASE_DIR, log=lambda m: print(f"[Info] {m}", flush=True))
-_watch_skip_seen = {"built": None}
-
-
-def _watch_skip_queue(catalog):
-    """Hand every season of a newly built catalogue to the detector (it skips what it has done)."""
-    if not catalog or catalog.get("built") == _watch_skip_seen["built"]:
-        return
-    _watch_skip_seen["built"] = catalog.get("built")
-    roots = {r["id"]: r["path"] for r in get_all_roots()}
-    _watch_skip.queue(watch_skip.seasons_of(catalog, roots))
-
-
-def _watch_skip_item(user):
-    catalog, _ = watch_catalog()
-    iid = str(request.values.get("id") or (request.get_json(silent=True) or {}).get("id") or "")
-    it = (catalog or {}).get("items", {}).get(iid)
-    if not it or not root_visible_to(user, it["root"]):
-        return None, None
-    _watch_skip_queue(catalog)
-    return it, f"{it['root']}:{it['path']}"
-
-
-@app.route("/api/watch/skip", methods=["GET"])
-def watch_skip_get():
-    """{intro: [start, end] | null, outro, source: audio|chapters|manual, state: ready|pending|none,
-    detected, manual} of one item (?id=)."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    it, key = _watch_skip_item(user)
-    if not it:
-        return jsonify({"error": "Not found"}), 404
-    return jsonify(_watch_skip.get(key))
-
-
-@app.route("/api/watch/skip", methods=["POST"])
-@require_admin
-def watch_skip_set():
-    """An admin's correction: {id, intro?: [start, end] | null | "auto", outro?: ...}."""
-    user = get_authenticated_user()
-    it, key = _watch_skip_item(user)
-    if not it:
-        return jsonify({"error": "Not found"}), 404
-    data = request.get_json(silent=True) or {}
-    try:
-        out = _watch_skip.correct(key, {k: data[k] for k in ("intro", "outro") if k in data},
-                                  by=user["username"], duration=data.get("duration"))
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-    return jsonify(out)
-# ===================================================================
-# END WATCH SKIP
-
-
-# WATCH METADATA (watch.example.org) - artwork and metadata. Logic: watch_metadata.py.
-# ===================================================================
-# Owner, 2026-11-29: TMDb is the main source (owner's own key and read-only
-# token, entered in Settings > Watch, kept in watch_tmdb.json next to the app,
-# mode 600, never sent back to a browser), IMDb's free ratings dataset gives
-# the IMDb rating. No Jellyfin. Records and cached images are keyed by show id /
-# movie item id (watch_metadata.json, watch_cache/art/<id>/), merged over the
-# catalogue per request (watch_library_api calls _watch_meta_overlay).
-import watch_metadata
-
-WATCH_TMDB_FILE = os.environ.get("WATCH_TMDB_FILE") or os.path.join(BASE_DIR, "watch_tmdb.json")
-WATCH_META_FILE = os.path.join(BASE_DIR, "watch_metadata.json")
-WATCH_CACHE_DIR = os.path.join(BASE_DIR, "watch_cache")
-WATCH_META_LOOP_S = 600           # look for new titles every 10 minutes
-_meta_store = watch_metadata.MetaStore(WATCH_META_FILE)
-_meta_cache = watch_metadata.ImageCache(WATCH_CACHE_DIR)
-_meta_imdb = watch_metadata.ImdbRatings(WATCH_CACHE_DIR)
-_meta_lock = threading.Lock()
-_meta_job = {"running": False, "started": None, "done": None, "progress": None, "stats": None, "error": None}
-_META_CRED_FIELDS = ("api_key", "access_token", "language")
-
-
-def _meta_creds():
-    try:
-        with open(WATCH_TMDB_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def _meta_client():
-    c = _meta_creds()
-    return watch_metadata.TmdbClient(api_key=c.get("api_key", ""), access_token=c.get("access_token", ""),
-                                     language=c.get("language") or "en-US")
-
-
-def _meta_catalog():
-    with _watch_lock:
-        return _watch["catalog"]
-
-
-def _meta_run_job(only=None, force=False):
-    """The background pass: match and fetch what is new or stale, then IMDb."""
-    client = _meta_client()
-    catalog = _meta_catalog()
-    if not client.configured or catalog is None:
-        return False
-    with _meta_lock:
-        if _meta_job["running"]:
-            return False
-        _meta_job.update(running=True, started=time.time(), error=None, progress=None)
-
-    def work():
-        try:
-            def prog(i, n, title):
-                _meta_job["progress"] = {"done": i, "total": n, "title": title}
-            stats = watch_metadata.run(catalog, _meta_store, client, _meta_cache, imdb=_meta_imdb,
-                                       only=only, force=force, progress=prog)
-            _meta_job["stats"], _meta_job["error"] = stats, stats.get("error")
-            if stats["fetched"]:
-                print(f"[Info] watch metadata: {stats['fetched']} fetched, {stats['unmatched']} unmatched", flush=True)
-        except Exception as exc:
-            _meta_job["error"] = str(exc)[:300]
-            print(f"[Warning] watch metadata failed: {exc}", flush=True)
-        finally:
-            _meta_job.update(running=False, done=time.time(), progress=None)
-    threading.Thread(target=work, daemon=True, name="watch-metadata").start()
-    return True
-
-
-def _meta_loop():
-    time.sleep(90)
-    while True:
-        try:
-            if _meta_client().configured and _meta_catalog() is not None:
-                _meta_run_job()
-                _meta_upscale_job()
-        except Exception as exc:
-            print(f"[Warning] watch metadata loop: {exc}", flush=True)
-        time.sleep(WATCH_META_LOOP_S)
-
-
-threading.Thread(target=_meta_loop, daemon=True, name="watch-metadata-loop").start()
-
-
-# 4K upscaling of the artwork (owner, 2026-11-29): every cached poster / backdrop / still
-# whose longer side is under 3840 px goes once through the vision worker's Real-ESRGAN
-# (_run_upscale, the pipeline the media library uses; anime model for animation, the
-# photo model of Settings otherwise), one image at a time, anime first so the worker
-# does not swap models, and only while no interactive upscale is waiting. The master
-# stays; its upscaled copy (stem.up.ext) is what the art route serves.
-_meta_up = {"running": False, "total": 0, "done": 0, "failed": 0, "waiting": False, "current": None, "error": None}
-_meta_up_lock = threading.Lock()
-
-
-def _meta_upscale_enabled():
-    return bool(_meta_creds().get("upscale", True))
-
-
-def _meta_upscale_busy():
-    if GPU.refusal("upscale"):       # "waiting": tried again by the hourly round, nothing is marked failed
-        return True
-    with _upscale_cv:
-        return bool(_upscale_queue) or any(j.get("status") in ("queued", "working") for j in _upscale_jobs.values())
-
-
-def _meta_upscale_fn(src, kind, size, target):
-    cfg = upscale_settings()
-    model = "anime" if kind == "anime" else photo_upscale_model(cfg)
-    max_scale = max(2, int(cfg.get("max_factor") or 4))
-    limit = float(cfg.get("max_output_megapixels") or 64) * 1e6
-    worker_px = worker_upscale_limit_px()
-    if worker_px:
-        limit = min(limit, float(worker_px))
-    spec = {"root": "watch", "path": os.path.basename(src), "full": src, "src": list(size),
-            "factor": max(2, min(max_scale, math.ceil(target[0] / size[0] - 1e-9))), "model": model,
-            "reason": "watch artwork", "key": "watchart-" + hashlib.sha1(src.encode()).hexdigest()[:16],
-            "target": list(target), "max_px": int(limit), "max_scale": max_scale,
-            "scale": round(target[0] / size[0], 2)}
-    entry = _run_upscale(spec)
-    return os.path.join(upscale_cache_dir(), entry["file"])
-
-
-def _meta_upscale_job():
-    if not _meta_upscale_enabled():
-        return False
-    with _meta_up_lock:
-        if _meta_up["running"]:
-            return False
-        _meta_up.update(running=True, error=None)
-
-    def work():
-        try:
-            while _meta_upscale_enabled():
-                watch_metadata.run_upscales(_meta_store, _meta_cache, _meta_upscale_fn, _meta_upscale_busy,
-                                            _meta_up, stop=lambda: not _meta_upscale_enabled())
-                todo, _ = watch_metadata.pending_upscales(_meta_store, _meta_cache)
-                if _meta_up.get("waiting") or not todo:
-                    break
-                time.sleep(30)            # a pause between batches of 40
-        except Exception as exc:
-            _meta_up["error"] = str(exc)[:300]
-            print(f"[Warning] watch artwork upscale failed: {exc}", flush=True)
-        finally:
-            _meta_up.update(running=False, current=None)
-    threading.Thread(target=work, daemon=True, name="watch-art-upscale").start()
-    return True
-
-
-def _watch_meta_overlay(view):
-    view = watch_metadata.overlay(view, _meta_store)
-    view = dict(view)
-    view["meta"] = {"configured": _meta_client().configured}
-    return view
-
-
-@app.route("/api/watch/meta/settings", methods=["GET"])
-@require_admin
-def watch_meta_settings_get():
-    c = _meta_creds()
-    cat = _meta_catalog()
-    up_todo, up_done = watch_metadata.pending_upscales(_meta_store, _meta_cache)
-    return jsonify({
-        "configured": bool(c.get("api_key") or c.get("access_token")),
-        "api_key": watch_metadata.mask(c.get("api_key")),
-        "access_token": watch_metadata.mask(c.get("access_token")),
-        "language": c.get("language") or "en-US",
-        "summary": watch_metadata.summary(_meta_store, cat),
-        "imdb_updated": _meta_imdb.updated(),
-        "job": {k: _meta_job[k] for k in ("running", "started", "done", "progress", "stats", "error")},
-        "upscale": dict({k: _meta_up.get(k) for k in ("running", "waiting", "current", "failed", "error")},
-                        gpu_off=GPU.refusal("upscale"),
-                        enabled=_meta_upscale_enabled(), target=watch_metadata.UPSCALE_TARGET,
-                        pending=len(up_todo), done=up_done),
-    })
-
-
-@app.route("/api/watch/meta/settings", methods=["PUT"])
-@require_admin
-def watch_meta_settings_put():
-    """{api_key?, access_token?, language?}: a missing field stays as it is, ""
-    removes it. The values are checked against TMDb; they are never returned."""
-    data = request.get_json(silent=True) or {}
-    c = _meta_creds()
-    if "upscale" in data:
-        c["upscale"] = bool(data["upscale"])
-    for k in _META_CRED_FIELDS:
-        if k not in data:
-            continue
-        v = str(data[k] or "").strip()
-        if v and not re.fullmatch(r"[A-Za-z0-9._\-]{2,1200}" if k != "language" else r"[a-z]{2}-[A-Z]{2}", v):
-            return jsonify({"error": f"{k} has characters it should not have"}), 400
-        if v:
-            c[k] = v
-        else:
-            c.pop(k, None)
-    tmp = WATCH_TMDB_FILE + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(c, f)
-    os.replace(tmp, WATCH_TMDB_FILE)
-    try:
-        os.chmod(WATCH_TMDB_FILE, 0o600)
-    except OSError:
-        pass
-    client = _meta_client()
-    valid, message = None, None
-    if client.configured:
-        try:
-            valid = client.get("/configuration") is not None
-        except watch_metadata.TmdbError as exc:
-            valid, message = False, str(exc)
-        if valid:
-            _meta_run_job()
-    if c.get("upscale", True):
-        _meta_upscale_job()
-    return jsonify({"configured": client.configured, "valid": valid, "message": message})
-
-
-@app.route("/api/watch/meta/upscale", methods=["POST"])
-@require_admin
-def watch_meta_upscale():
-    """Start the 4K upscaling of the artwork now (it also runs by itself)."""
-    return jsonify({"started": _meta_upscale_job(), "running": _meta_up["running"]})
-
-
-@app.route("/api/watch/meta/refresh", methods=["POST"])
-@require_admin
-def watch_meta_refresh():
-    """Look for new titles now ({force: true} fetches everything again)."""
-    data = request.get_json(silent=True) or {}
-    if not _meta_client().configured:
-        return jsonify({"error": "Enter the TMDb key or token first"}), 400
-    started = _meta_run_job(force=bool(data.get("force")))
-    return jsonify({"started": started, "running": _meta_job["running"]})
-
-
-def _meta_owner_kind(owner):
-    cat = _meta_catalog() or {}
-    if owner in cat.get("shows", {}):
-        return "tv", cat["shows"][owner]
-    it = cat.get("items", {}).get(owner)
-    if it and it.get("kind") == "movie":
-        return "movie", it
-    return None, None
-
-
-@app.route("/api/watch/meta/search", methods=["GET"])
-@require_admin
-def watch_meta_search():
-    """TMDb results for the Fix dialog: ?type=tv|movie&q=&year="""
-    kind = "movie" if request.args.get("type") == "movie" else "tv"
-    q = (request.args.get("q") or "").strip()
-    year = (request.args.get("year") or "").strip()
-    if not q:
-        return jsonify({"results": []})
-    client = _meta_client()
-    if not client.configured:
-        return jsonify({"error": "Enter the TMDb key or token in Settings > Watch first"}), 400
-    try:
-        found = watch_metadata.search(client, kind, q, int(year) if year.isdigit() else None)
-    except watch_metadata.TmdbError as exc:
-        return jsonify({"error": str(exc)}), 502
-    out = []
-    for r in found[:12]:
-        out.append({
-            "id": r.get("id"), "type": kind, "title": r.get("name") or r.get("title"),
-            "original_title": r.get("original_name") or r.get("original_title"),
-            "year": watch_metadata._year_of(r), "overview": (r.get("overview") or "")[:260],
-            "poster": ("/api/watch/meta/preview?path=" + quote(r["poster_path"], safe="")) if r.get("poster_path") else None})
-    return jsonify({"results": out})
-
-
-@app.route("/api/watch/meta/preview", methods=["GET"])
-@require_admin
-def watch_meta_preview():
-    """A small TMDb poster for the match picker, fetched by the server (the
-    browser never talks to TMDb) and kept in the cache."""
-    p = request.args.get("path") or ""
-    if not watch_metadata.TMDB_PATH_RE.match(p):
-        return jsonify({"error": "Bad path"}), 400
-    d = os.path.join(WATCH_CACHE_DIR, "preview")
-    name = hashlib.sha1(p.encode()).hexdigest()[:16] + ("." + p.rsplit(".", 1)[1].lower())
-    if not os.path.isfile(os.path.join(d, name)):
-        data = _meta_client().image(watch_metadata.SIZES["preview"], p)
-        if not data:
-            return jsonify({"error": "Not found"}), 404
-        os.makedirs(d, exist_ok=True)
-        with open(os.path.join(d, name), "wb") as f:
-            f.write(data)
-    resp = send_from_directory(d, name)
-    resp.headers["Cache-Control"] = "private, max-age=2592000"
-    return resp
-
-
-@app.route("/api/watch/meta/match", methods=["POST"])
-@require_admin
-def watch_meta_match():
-    """Fix dialog: {id, input} sets the match of a show or movie to a TMDb or
-    IMDb id ("tt0903747", "tv/1396", "603", a TMDb URL) or {id, tmdb_id, type}
-    to a search result; {id, clear: true} goes back to automatic matching. The
-    match is kept through rescans (it is keyed by the show / movie id)."""
-    data = request.get_json(silent=True) or {}
-    owner = str(data.get("id") or "")
-    kind, obj = _meta_owner_kind(owner)
-    if not kind:
-        return jsonify({"error": "Not a show or movie"}), 404
-    user = get_authenticated_user()["username"]
-    client = _meta_client()
-    if not client.configured:
-        return jsonify({"error": "Enter the TMDb key or token in Settings > Watch first"}), 400
-    if data.get("clear"):
-        _meta_store.set_manual(owner, None)
-        _meta_store.drop(owner)
-        _meta_cache.clear(owner)
-        _meta_run_job_sync({owner})
-        return jsonify({"ok": True, "matched": bool(_meta_store.record(owner))})
-    if data.get("tmdb_id"):
-        spec = {"type": data.get("type") or kind, "tmdb_id": data["tmdb_id"]}
-    else:
-        spec = watch_metadata.parse_match_input(str(data.get("input") or ""))
-    if not spec:
-        return jsonify({"error": "Enter an IMDb id (tt1234567), a TMDb id or a themoviedb.org address"}), 400
-    try:
-        if "imdb" in spec:
-            found = watch_metadata.find_by_external(client, spec["imdb"])
-            if not found:
-                return jsonify({"error": f"TMDb does not know {spec['imdb']}"}), 404
-            spec = {"type": found[0], "tmdb_id": found[1]}
-        t = spec.get("type") or kind
-        if t != kind:
-            return jsonify({"error": f"That is a {'series' if t == 'tv' else 'movie'}, this is a {'series' if kind == 'tv' else 'movie'}"}), 400
-        tmdb_id = int(spec["tmdb_id"])
-        if client.get(f"/{kind}/{tmdb_id}") is None:
-            return jsonify({"error": f"TMDb has no {kind} {tmdb_id}"}), 404
-    except (ValueError, TypeError):
-        return jsonify({"error": "Not a TMDb id"}), 400
-    except watch_metadata.TmdbError as exc:
-        return jsonify({"error": str(exc)}), 502
-    _meta_store.set_manual(owner, {"type": kind, "tmdb_id": tmdb_id}, by=user)
-    stats = _meta_run_job_sync({owner})
-    rec = _meta_store.record(owner)
-    return jsonify({"ok": bool(rec), "tmdb": rec and {"id": rec["tmdb_id"], "title": rec["title"], "year": rec["year"]},
-                    "error": stats.get("error")})
-
-
-def _meta_run_job_sync(only):
-    """One title now, in the request (about ten API calls plus its images)."""
-    cat = _meta_catalog()
-    if cat is None:
-        return {}
-    return watch_metadata.run(cat, _meta_store, _meta_client(), _meta_cache, imdb=None, only=only)
-
-
-@app.route("/api/watch/art/<owner>/<name>", methods=["GET"])
-def watch_art(owner, name):
-    """A cached image of a show or movie (content-named, so cached for good).
-    Visible to whoever may see the show's or movie's library."""
-    user = get_authenticated_user()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-    cat = _meta_catalog() or {}
-    obj = cat.get("shows", {}).get(owner) or cat.get("items", {}).get(owner)
-    if not obj or not root_visible_to(user, obj["root"]):
-        return jsonify({"error": "Not found"}), 404
-    if not _meta_cache.path(owner, name):
-        return jsonify({"error": "Not found"}), 404
-    width = request.args.get("w", type=int)
-    # ?w= asks for a display size (a poster card does not need the 4K master);
-    # without it the best file is sent: the upscaled copy when there is one.
-    path = (_meta_cache.variant(owner, name, width) if width else None) or _meta_cache.best(owner, name)
-    resp = send_from_directory(os.path.dirname(path), os.path.basename(path))
-    resp.headers["Cache-Control"] = "private, max-age=3600"      # an upscaled copy may replace it
-    return resp
-# ===================================================================
-# END WATCH METADATA
-# ===================================================================
 
 
 # Guest accounts (role: "guest") may only reach the media browser - not the
 # download dashboard, its JS, or any of the /api/* management endpoints.
-GUEST_ALLOWED_FILES = {"media.html", "js/media.js", "js/gallery.js", "js/player.js",
-                       "js/overlay-dismiss.js", "js/user-profile.js", "js/upscale.js",
-                       "js/interp.js", "genres.html", "js/genres.js", "music.html", "js/music.js",
-                       "js/listen_time.js", "vr.html",
-                       "watch.html"}   # the watch site (WATCH SITE section)
+GUEST_ALLOWED_FILES = {"media.html", "js/media.js", "js/gallery.js", "js/player.js", "js/player-video.js",
+                       "js/overlay-dismiss.js", "js/user-profile.js"}
+# The standalone VR page (/vr.html) is open to every signed-in account too: it comes with the VR module, as a root
+# page (module_root_page).
 
 
 def guest_script_ok(filename):
@@ -18441,17 +10511,16 @@ def guest_script_ok(filename):
 @app.route("/<path:filename>")
 def serve_static(filename):
     user = get_authenticated_user()
-    # music.example.org is this same app: its front page is the music page.
-    if filename == "index.html" and is_music_host():
-        filename = "music.html"
-    # watch.example.org likewise: its front page is the watch page (WATCH SITE section).
-    elif filename == "index.html" and is_watch_host():
-        filename = "watch.html"
+    # A module's page may be the front page of a host (music.example.org) and has a short path on every host (/music).
+    if module_site_page(filename):
+        if filename.endswith("/"):               # /music/ -> /music; the query stays (?party=...)
+            return redirect("/" + filename[:-1] + ("?" + request.query_string.decode("latin-1") if request.query_string else ""))
+        filename = module_site_page(filename)
 
     # The scripts for the public /share/<token> viewer page, which is meant to
     # work with no login at all, so its own scripts can't be gated behind one.
     anon_allowed_files = ("js/public_share.js", "js/gallery.js", "js/player.js",
-                          "js/overlay-dismiss.js", "js/upscale.js")
+                          "js/overlay-dismiss.js")
     if not user and filename not in anon_allowed_files and not filename.startswith("css/"):
         # There is no local login page any more -- identity is Authelia's, and
         # serving a deleted file here turned every unauthenticated request into
@@ -18466,6 +10535,8 @@ def serve_static(filename):
         guest_allowed = (
             filename in GUEST_ALLOWED_FILES
             or guest_script_ok(filename)
+            or module_asset_ok(filename)
+            or module_root_page(filename) is not None
             or filename.startswith("css/")
             or filename.startswith("downloads/")
             or filename.startswith("app/")
@@ -18479,11 +10550,18 @@ def serve_static(filename):
         return "403 Forbidden: Directory traversal attempt blocked.", 403
 
     if not os.path.exists(requested_path) or os.path.isdir(requested_path):
+        page = module_root_page(filename)
+        if page and os.path.isfile(page):
+            return module_page_response(page, filename) or send_from_directory(os.path.dirname(page), os.path.basename(page))
         return "404 Not Found", 404
 
     relative_path = os.path.relpath(requested_path, WEB_FILES_DIR)
     if relative_path == "media.html":
         return media_page_response(requested_path)
+    if relative_path.endswith(".html"):
+        page = module_page_response(requested_path, relative_path.replace(os.sep, "/"))
+        if page is not None:
+            return page
     return send_from_directory(WEB_FILES_DIR, relative_path)
 
 
@@ -18498,6 +10576,7 @@ def media_page_response(path):
     blob = json.dumps(static_filter_options(), ensure_ascii=False).replace("</", "<\\/")
     html = html.replace(FILTER_OPTIONS_PLACEHOLDER,
                         f'<script id="filterOptionsStatic" type="application/json">{blob}</script>', 1)
+    html = module_page_html("media.html", html, request.host)
     resp = app.response_class(html, mimetype="text/html")
     resp.headers["Cache-Control"] = "no-cache"
     return resp
@@ -18515,7 +10594,9 @@ def warm_media_caches():
         content_levels_map()
         # The music page's catalogue: started here, built in its own thread
         # (the first time it reads every song's tags; later from the cache).
-        music_catalog()
+        music = module_feature("music.catalog")
+        if music is not None:
+            music()
         discovery_service().get("characters", discovery_characters_build)
         discovery_service().get("people", discovery_people_build)
         image_search_service().start_index()
@@ -18529,43 +10610,6 @@ def warm_media_caches():
     except Exception as exc:
         print(f"[Warning] empty-file registry not checked: {exc}", flush=True)
 
-
-def start_pipeline_workers():
-    """Started last, after every function in this module exists. A worker
-    picks up a recovered task the moment it starts, and anything that task
-    calls must already be defined: started halfway down the file, the YouTube
-    worker ran into split_dual_link (defined further down) and died with a
-    NameError on the first task after a restart (2026-09-25)."""
-    for cat in ALL_CATEGORIES:
-        threading.Thread(target=worker_loop, args=(cat,), daemon=True,
-                         name=f"pipe-{cat}").start()
-
-
-start_pipeline_workers()
-TOOL_UPDATER.start()
-threading.Thread(target=warm_media_caches, daemon=True).start()
-threading.Thread(target=GPU.loop, daemon=True, name="gpu-setting").start()
-threading.Thread(target=_upscale_worker_loop, daemon=True).start()
-threading.Thread(target=_upscale_maintenance_loop, daemon=True).start()
-threading.Thread(target=_stereo3d_loop, daemon=True, name="stereo3d").start()
-threading.Thread(target=_stereo3d_maintenance_loop, daemon=True, name="stereo3d-upkeep").start()
-threading.Thread(target=_stereo3d_backfill_loop, daemon=True, name="stereo3d-backfill").start()
-threading.Thread(target=_dimensions_schedule_loop, daemon=True).start()
-# The filter panel's first request should not be the one that waits for its options.
-threading.Thread(target=cached_filter_options, daemon=True, name="filter-options-warm").start()
-threading.Thread(target=_trash_purge_loop, daemon=True, name="trash-purge").start()
-threading.Thread(target=_charbl_sweep_loop, daemon=True, name="character-blacklist-loop").start()
-threading.Thread(target=_share_stats_flush_loop, daemon=True).start()
-# Weeks of work, a few songs an hour: started here so that a restart - or a
-# crash, the unit being Restart=always - simply carries on from the state file.
-threading.Thread(target=media_dates.scan_loop, daemon=True, name="media-dates",
-                 args=(BASE_DIR, get_all_roots, _is_hidden_or_partial, _entry_media_type,
-                       poster_companion_names)).start()
-threading.Thread(target=media_places.scan_loop, daemon=True, name="media-places",
-                 args=(BASE_DIR, get_all_roots)).start()
-_song_covers.start()
-_video_trim.start()
-_interp_redo.start()
 
 @app.before_request
 def reject_cross_site_writes():
@@ -18728,386 +10772,118 @@ def media_tracks_prefs():
 # ===== end of media tracks =============================================================================
 
 
-# ===== WATCH TOGETHER: rooms joined by invite link (party.py, client web_files/js/party.js) ===========
-#   POST /api/party                   signed in: {unit, client, item?, queue?, pos?, playing?} -> a new room
-#   GET  /api/party                   signed in: the rooms the caller hosts
-#   POST /api/party/<token>/join      {client, key?} -> {member_id, key, room}; signed out = view only
-#   GET  /api/party/<token>?m=<key>   the room as it is now (also the polling fallback)
-#   GET  /api/party/<token>/events?m= server-sent events: state, members, ping, bye
-#   POST /api/party/<token>/command   {key, cmd, args, expected_version}
-#   POST /api/party/<token>/heartbeat {key, state, offset_s, client, gate, ready}  (see party.py: starting together)
-#   POST /api/party/<token>/leave     {key}
-#   GET  /api/party/<token>/file?entry=   the current or a queued item, to anyone holding the invite link
-#   GET  /api/party/<token>/cover?entry=&s=       its picture: a song's cover (96/300/600/screen), else a thumbnail
-#   GET  /api/party/<token>/tracks?entry=         a video's audio and subtitle tracks, then
-#   GET  /api/party/<token>/tracks/sub?entry=&id=  and tracks/audio?entry=&n=&t= - as /api/media/tracks*
-#   GET  /party/<token>                   the invite link: signed in -> the unit's page with ?party=<token>,
-#                                         signed out -> party.html (view only), ended -> party_gone.html (404).
-#                                         ?signin=1 sends a signed-out visitor to the sign-in and back.
-# /party/<token> and /api/party/<token>/* are open without a session at the proxy (atri-sso bypass); the
-# invite token is the access control. /api/party itself (start, list) is not.
-# An item sent by a client is {root, path, title?}; only a signed-in member who can see the root can add it.
-import atexit  # noqa: E402
-import party  # noqa: E402
-
-PARTY_FILE = os.path.join(BASE_DIR, "party_rooms.json")
-PARTY = party.Rooms()
-PARTY_KEEPALIVE_S = 15.0        # a ping this often: proxies keep the stream open, a dead client is noticed
-PARTY_SAVE_EVERY_S = 30.0       # rooms are rewritten at least this often, so "saved_at" stays recent
-# The same as add_security_headers puts on library files: a room file must never run script here.
-PARTY_FILE_CSP = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'"
-PARTY_UNIT_PAGES = {"watch": "/watch.html", "music": "/music.html", "gallery": "/media.html"}
-# Each other-language audio stream is an ffmpeg for as long as it plays, and these are open to link holders.
-PARTY_AUDIO_STREAMS = 12
-_party_audio_slots = threading.BoundedSemaphore(PARTY_AUDIO_STREAMS)
-_party_save_lock = threading.Lock()
-
-
-def _party_save():
-    with _party_save_lock:
-        try:
-            data = PARTY.export()
-            tmp = PARTY_FILE + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump(data, fh)
-            try:
-                os.chmod(tmp, 0o600)        # holds invite tokens and member keys
-            except OSError:
-                pass
-            os.replace(tmp, PARTY_FILE)
-        except (OSError, ValueError, TypeError) as exc:
-            print(f"[Warning] watch together rooms not saved: {exc}", flush=True)
-
-
-def _party_load():
-    try:
-        with open(PARTY_FILE, encoding="utf-8") as fh:
-            data = json.load(fh)
-    except FileNotFoundError:
-        return
-    except (OSError, ValueError) as exc:
-        print(f"[Warning] watch together rooms not loaded: {exc}", flush=True)
-        return
-    count = PARTY.restore(data)
-    if count:
-        print(f"[Info] watch together: {count} room(s) restored", flush=True)
-
-
-def _party_loop():
-    saved = time.time()
-    while not PARTY.closing:
-        time.sleep(1.0)
-        try:
-            PARTY.tick()
-            if PARTY.dirty or (PARTY.count() and time.time() - saved >= PARTY_SAVE_EVERY_S):
-                saved = time.time()
-                _party_save()
-        except Exception as exc:  # noqa: BLE001 - the upkeep thread must not die
-            print(f"[Warning] watch together upkeep: {exc}", flush=True)
-
-
-def _party_shutdown():
-    PARTY.close()               # ends the event streams; clients reconnect to the next process
-    _party_save()
-
-
-def party_start():
-    _party_load()
-    threading.Thread(target=_party_loop, daemon=True, name="party").start()
-    RESTART.on_exit("watch together rooms", _party_shutdown)
-    atexit.register(_party_save)        # a plain SIGTERM ends through sys.exit
-
-
-def _party_who():
-    """(user record or None, name or None)."""
-    user = get_authenticated_user()
-    return user, (user["username"] if user else None)
-
-
-def _party_can_see(user):
-    return (lambda root: root_visible_to(user, root)) if user else None
-
-
-def _party_link(token):
-    return f"{PUBLIC_URL or external_base_url()}/party/{token}"
-
-
-def _party_body():
-    data = request.get_json(silent=True)
-    return data if isinstance(data, dict) else {}
-
-
-def _party_json(payload, status=200):
-    resp = jsonify(dict(payload, server_time=time.time()))
-    resp.headers["Cache-Control"] = "no-store"
-    return resp, status
-
-
-def _party_errors(view_fn):
-    @wraps(view_fn)
-    def wrapper(*args, **kwargs):
-        try:
-            return view_fn(*args, **kwargs)
-        except party.PartyError as exc:
-            return _party_json({"error": exc.code, "message": exc.message}, exc.status)
-    return wrapper
-
-
-def _party_item(user, item):
-    """A client's {root, path, title?} as a checked entry, or PartyError."""
-    if not isinstance(item, dict) or not isinstance(item.get("path"), str):
-        raise party.PartyError("bad_item", "An item needs a path.")
-    root_id = str(item.get("root") or "").strip() or DEFAULT_ROOT_ID
-    if not root_visible_to(user, root_id):
-        raise party.PartyError("forbidden", "You cannot see this folder.", 403)
-    rel = item["path"].replace("\\", "/").strip("/")
-    parts = rel.split("/")
-    file_path = resolve_media_path(root_id, rel)
-    if (not file_path or any(p in ("", "..") or p.startswith(".") for p in parts)
-            or _is_hidden_or_partial(parts[-1]) or not os.path.isfile(file_path)):
-        raise party.PartyError("no_file", "No such file.", 404)
-    kind = classify_media_path(file_path)
-    if kind not in ("image", "video", "audio"):
-        raise party.PartyError("bad_kind", "This kind of file cannot be played.")
-    duration = probe_media_details(file_path).get("duration") if kind != "image" else None
-    title = item.get("title") if isinstance(item.get("title"), str) else ""
-    # A sideways video is shown turned: players that never see the path need to be told.
-    return {"root": root_id, "path": rel, "kind": kind, "duration": duration,
-            "rotate": turn_of(root_id, rel)[0] if kind != "audio" else 0,
-            "title": title.strip() or os.path.splitext(parts[-1])[0]}
-
-
-def _party_items(user, items):
-    if not isinstance(items, list) or len(items) > party.MAX_ITEMS_PER_COMMAND:
-        raise party.PartyError("bad_request", "At most %d items at a time" % party.MAX_ITEMS_PER_COMMAND)
-    return [_party_item(user, it) for it in items]
-
-
-@app.route("/api/party", methods=["GET", "POST"])
-@_party_errors
-def party_rooms():
-    user, name = _party_who()
-    if not user:
-        return _party_json({"error": "Unauthorized"}, 401)
-    if request.method == "GET":
-        return _party_json({"rooms": [dict(r, link=_party_link(r["token"])) for r in PARTY.hosted_by(name)]})
-    data = _party_body()
-    item = _party_item(user, data["item"]) if data.get("item") else None
-    queue_items = _party_items(user, data.get("queue") or [])
-    token, member_id, key = PARTY.create(name, data.get("unit"), client=data.get("client"), gate=data.get("gate"), item=item,
-                                         queue=queue_items, playing=bool(data.get("playing")),
-                                         pos=data.get("pos") or 0.0)
-    return _party_json({"token": token, "member_id": member_id, "key": key, "link": _party_link(token),
-                        "room": PARTY.snapshot(token, _party_can_see(user), key)}, 201)
-
-
-@app.route("/api/party/<token>", methods=["GET"])
-@_party_errors
-def party_snapshot(token):
-    user, name = _party_who()
-    key = request.args.get("m") or None
-    if key:
-        PARTY.touch(token, key, name)
-    return _party_json({"room": PARTY.snapshot(token, _party_can_see(user), key), "link": _party_link(token)})
-
-
-@app.route("/api/party/<token>/join", methods=["POST"])
-@_party_errors
-def party_join(token):
-    user, name = _party_who()
-    data = _party_body()
-    member_id, key = PARTY.join(token, name, client=data.get("client"), key=data.get("key"), gate=data.get("gate"))
-    return _party_json({"token": token, "member_id": member_id, "key": key, "link": _party_link(token),
-                        "signed_in": bool(user), "room": PARTY.snapshot(token, _party_can_see(user), key)})
-
-
-@app.route("/api/party/<token>/leave", methods=["POST"])
-@_party_errors
-def party_leave(token):
-    _, name = _party_who()
-    PARTY.leave(token, _party_body().get("key"), name)
-    return _party_json({"left": True})
-
-
-@app.route("/api/party/<token>/heartbeat", methods=["POST"])
-@_party_errors
-def party_heartbeat(token):
-    _, name = _party_who()
-    data = _party_body()
-    return _party_json(PARTY.heartbeat(token, data.get("key"), name, state=data.get("state"),
-                                       offset_s=data.get("offset_s"), client=data.get("client"),
-                                       gate=data.get("gate"), ready=data.get("ready")))
-
-
-@app.route("/api/party/<token>/command", methods=["POST"])
-@_party_errors
-def party_command(token):
-    user, name = _party_who()
-    data = _party_body()
-    key, cmd = data.get("key"), data.get("cmd")
-    args = dict(data["args"]) if isinstance(data.get("args"), dict) else {}
-    # The permission first: nobody gets files looked at (or probed) who may not add them.
-    PARTY.authorize(token, key, name, cmd)
-    if cmd == "play_now" and args.get("item"):
-        args["item"] = _party_item(user, args["item"])
-    elif cmd == "enqueue":
-        args["items"] = _party_items(user, args.get("items"))
-    try:
-        alive = PARTY.command(token, key, name, cmd, args, data.get("expected_version"))
-    except party.PartyError as exc:
-        if exc.code != "conflict":
-            raise
-        return _party_json({"error": exc.code, "message": exc.message,
-                            "room": PARTY.snapshot(token, _party_can_see(user), key)}, 409)
-    if not alive:
-        return _party_json({"ended": True})
-    return _party_json({"room": PARTY.snapshot(token, _party_can_see(user), key)})
-
-
-def _party_event(event, payload):
-    return f"event: {event}\ndata: {json.dumps(dict(payload, server_time=time.time()))}\n\n"
-
-
-def _party_stream(token, key, name, can_see):
-    """The event stream of one client. A GET, so a pending safe restart does not wait for it."""
-    try:
-        PARTY.stream_open(token, key, name)
-    except party.PartyError as exc:
-        yield _party_event("bye", {"reason": exc.code})
-        return
-    try:
-        yield "retry: 2000\n\n"
-        seq, version = None, None
-        while True:
-            what = PARTY.wait(token, key, seq, PARTY_KEEPALIVE_S)
-            if what == "closing":
-                return                      # no "bye": the client reconnects
-            if what in ("gone", "removed"):
-                yield _party_event("bye", {"reason": what})
-                return
-            if what == "idle":
-                yield _party_event("ping", {})
-                PARTY.stream_alive(token, key)
-                continue
-            try:
-                room = PARTY.snapshot(token, can_see, key)
-            except party.PartyError:
-                continue                    # ended just now: wait() says so
-            seq = room["seq"]
-            if room["version"] != version:
-                version = room["version"]
-                yield _party_event("state", {"room": room})
-            else:
-                yield _party_event("members", {k: room[k] for k in (
-                    "seq", "epoch", "version", "host", "members", "host_absent_since", "expires_at")})
-    finally:
-        PARTY.stream_close(token, key)
-
-
-@app.route("/api/party/<token>/events", methods=["GET"])
-@_party_errors
-def party_events(token):
-    user, name = _party_who()
-    key = request.args.get("m") or ""
-    PARTY.touch(token, key, name)           # a proper status for a wrong token or key
-    return Response(_party_stream(token, key, name, _party_can_see(user)), mimetype="text/event-stream",
-                    headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
-
-
-def _party_entry_file(token):
-    """(entry, file path) of ?entry=, which has to be on or queued in the live room."""
-    entry = PARTY.playable_entry(token, request.args.get("entry", ""))
-    file_path = resolve_media_path(entry["root"], entry["path"])
-    if not file_path or not os.path.isfile(file_path):
-        raise party.PartyError("no_file", "No such file.", 404)
-    return entry, file_path
-
-
-@app.route("/api/party/<token>/file", methods=["GET"])
-@_party_errors
-def party_file(token):
-    """Like a public share link: the invite token is the access control, and only what is on or queued in
-    the live room is served."""
-    _, file_path = _party_entry_file(token)
-    resp = app.make_response(send_media_file(file_path))
-    resp.headers["Content-Security-Policy"] = PARTY_FILE_CSP
-    resp.headers["Cache-Control"] = "private, no-cache"     # an ended room stops serving at once
-    return resp
-
-
-@app.route("/api/party/<token>/cover", methods=["GET"])
-@_party_errors
-def party_cover(token):
-    entry, file_path = _party_entry_file(token)
-    if classify_media_path(file_path) == "audio":
-        return _music_cover_response(entry["root"], entry["path"], request.args.get("s"))
-    cover = get_file_thumbnail(file_path, turn_of(entry["root"], entry["path"])[0])
-    if not cover:
-        return _party_json({"error": "no_cover"}, 404)
-    resp = app.response_class(cover[1], mimetype=cover[0])
-    resp.headers["Cache-Control"] = "private, max-age=3600"
-    return resp
-
-
-def _party_video(token):
-    _, file_path = _party_entry_file(token)
-    if classify_media_path(file_path) != "video":
-        raise party.PartyError("bad_kind", "Not a video.")
-    return file_path
-
-
-@app.route("/api/party/<token>/tracks", methods=["GET"])
-@_party_errors
-def party_tracks(token):
-    return _tracks_list_response(_party_video(token))
-
-
-@app.route("/api/party/<token>/tracks/sub", methods=["GET"])
-@_party_errors
-def party_tracks_sub(token):
-    return _tracks_sub_response(_party_video(token))
-
-
-@app.route("/api/party/<token>/tracks/audio", methods=["GET"])
-@_party_errors
-def party_tracks_audio(token):
-    file_path = _party_video(token)
-    if not _party_audio_slots.acquire(blocking=False):
-        return _party_json({"error": "busy", "message": "Too many audio streams at once."}, 429)
-    try:
-        resp = app.make_response(_tracks_audio_response(file_path))
-    except Exception:
-        _party_audio_slots.release()
-        raise
-    resp.call_on_close(_party_audio_slots.release)
-    return resp
-
-
-def _party_page(name, status=200):
-    resp = send_from_directory(WEB_FILES_DIR, name)
-    resp.status_code = status
-    resp.headers["Cache-Control"] = "no-store"
-    resp.headers["Referrer-Policy"] = "no-referrer"      # the address is the invite
-    return resp
-
-
-@app.route("/party/<token>", methods=["GET"])
-def party_invite(token):
-    user = get_authenticated_user()
-    try:
-        unit = PARTY.unit_of(token)
-    except party.PartyError:
-        return _party_page("party_gone.html", 404)
-    if user:
-        return redirect(f"{PARTY_UNIT_PAGES[unit]}?party={quote(token, safe='')}")
-    if request.args.get("signin"):
-        return login_redirect_for(_party_link(token))
-    return _party_page("party.html")
-
-
-# party_start() is called from the __main__ block at the end of the file: it reads and writes
-# party_rooms.json, which only the real server may do.
-# ===== end of watch together ===========================================================================
+# ===== server parts of the optional modules (module_host.py, SERVER_MODULES_PLAN.md) ====================
+# Last, so that everything a module may ask for exists. What a module may use of this file is exactly this
+# list: a feature that moves into a module adds the names it needs here. (A rule for module code, not a sandbox.)
+# load_all() first puts in place what module_manager had waiting: installs, updates and removals of modules with
+# server code happen here, at start, and nowhere else.
+MODULES = module_host.Host(app, BASE_DIR, restart=RESTART, settings=module_host.Settings(
+    SETTINGS_SCHEMA, DEFAULT_CONFIG, CONFIG, SETTINGS_READERS, SETTINGS_CHECKS), exports={
+    "app": app,
+    "BASE_DIR": BASE_DIR,
+    "WEB_FILES_DIR": WEB_FILES_DIR,
+    "SHUTTING_DOWN": SHUTTING_DOWN,
+    "get_authenticated_user": get_authenticated_user,
+    "is_admin": is_admin,
+    "require_admin": require_admin,
+    "login_redirect_for": login_redirect_for,
+    "resolve_media_path": resolve_media_path,
+    "send_media_file": send_media_file,
+    # watch together (modules/party)
+    "DEFAULT_ROOT_ID": DEFAULT_ROOT_ID,
+    "PUBLIC_URL": PUBLIC_URL,
+    "external_base_url": external_base_url,
+    "root_visible_to": root_visible_to,
+    "classify_media_path": classify_media_path,
+    "probe_media_details": probe_media_details,
+    "_is_hidden_or_partial": _is_hidden_or_partial,
+    "turn_of": turn_of,
+    "get_file_thumbnail": get_file_thumbnail,
+    "_tracks_list_response": _tracks_list_response,
+    "_tracks_sub_response": _tracks_sub_response,
+    "_tracks_audio_response": _tracks_audio_response,
+    # 2D -> 3D conversion (modules/stereo3d)
+    "CONFIG": CONFIG,
+    "GPU": GPU,
+    "_favorites_data": _favorites_data,
+    "_favorites_lock": _favorites_lock,
+    "_share_cached_source": _share_cached_source,
+    "content_disposition_header": content_disposition_header,
+    "find_share": find_share,
+    "get_all_roots": get_all_roots,
+    "load_users": load_users,
+    "named_folder_rules": named_folder_rules,
+    "path_allowed_by_share": path_allowed_by_share,
+    "user_favorites": user_favorites,
+    "vision_worker_address": vision_worker_address,
+    # Smooth motion (modules/interp)
+    "downloads_busy": downloads_busy,
+    # the watch site (modules/watch)
+    "AUTH_URLS": AUTH_URLS,                 # module_host: a site's own address must not be one of these
+    "_json_maybe_gzip": _json_maybe_gzip,
+    "get_media_index": get_media_index,
+    "roots_for_user": roots_for_user,
+    # live upscaling (modules/upscale)
+    "DOWNLOADS_DIR": DOWNLOADS_DIR,
+    "cache_location": cache_location,
+    "classify_media_type": classify_media_type,
+    "media_dimensions_map": media_dimensions_map,
+    "share_root_of": share_root_of,
+    "worker_call": worker_call,
+    "get_embedded_cover": get_embedded_cover,
+    # the review queue (modules/review)
+    "DELETE_BAN": DELETE_BAN,
+    "DELETE_RELEASE": DELETE_RELEASE,
+    "build_entries_for": build_entries_for,
+    "trash_resolved": trash_resolved,
+    # downloads (modules/downloads)
+    "ALL_CATEGORIES": ALL_CATEGORIES,
+    "get_sso_user": get_sso_user,
+    "library_intake": library_intake,
+    "sanitize_folder_name": sanitize_folder_name,
+    # the music site (modules/music)
+    "ai_index_trashed": ai_index_trashed,
+    "default_share_expiry": default_share_expiry,
+    "find_share_including_expired": find_share_including_expired,
+    "get_root": get_root,
+    "invalidate_media_caches": invalidate_media_caches,
+    "MKA_CACHE_DIR": MKA_CACHE_DIR,
+    "MKA_COPY_TARGETS": MKA_COPY_TARGETS,
+    "_read_shares_unlocked": _read_shares_unlocked,
+    "set_favorite": set_favorite,
+    "share_expired": share_expired,
+    "share_label": share_label,
+    "share_summary": share_summary,
+    "shares_lock": shares_lock,
+    "TRASH_DIR_NAME": TRASH_DIR_NAME,
+    "_write_shares_unlocked": _write_shares_unlocked,
+})
+MODULES.load_all()
+
+
+# ===== background threads ===============================================================================
+# Started here and not where each feature is defined: after every function of this file exists and after the
+# optional modules are loaded, because this work calls into both (a cut asks the 3D module to convert again).
+# A module's own threads start in its on_start hook.
+
+
+threading.Thread(target=stats_sampler_loop, daemon=True).start()
+threading.Thread(target=warm_media_caches, daemon=True).start()
+threading.Thread(target=GPU.loop, daemon=True, name="gpu-setting").start()
+threading.Thread(target=_dimensions_schedule_loop, daemon=True).start()
+# The filter panel's first request should not be the one that waits for its options.
+threading.Thread(target=cached_filter_options, daemon=True, name="filter-options-warm").start()
+threading.Thread(target=_trash_purge_loop, daemon=True, name="trash-purge").start()
+threading.Thread(target=_charbl_sweep_loop, daemon=True, name="character-blacklist-loop").start()
+threading.Thread(target=_share_stats_flush_loop, daemon=True).start()
+# Weeks of work, a few songs an hour: started here so that a restart - or a
+# crash, the unit being Restart=always - simply carries on from the state file.
+threading.Thread(target=media_dates.scan_loop, daemon=True, name="media-dates",
+                 args=(BASE_DIR, get_all_roots, _is_hidden_or_partial, _entry_media_type,
+                       poster_companion_names)).start()
+threading.Thread(target=media_places.scan_loop, daemon=True, name="media-places",
+                 args=(BASE_DIR, get_all_roots)).start()
+_video_trim.start()
 
 
 RESTART.announce_up()       # the status file names this pid: safe_restart.py's "it is back"
@@ -19117,5 +10893,6 @@ if __name__ == "__main__":
     _bind = os.environ.get("MEDIA_BIND", "127.0.0.1")
     if SINGLE_USER and _bind not in ("127.0.0.1", "::1", "localhost"):
         sys.exit("MEDIA_SINGLE_USER switches the login off, so MEDIA_BIND must stay on 127.0.0.1 (it is %r)." % _bind)
-    party_start()               # watch together: rooms back from disk, upkeep thread
+    MODULES.start()             # the modules' on_start hooks: only the real server runs them (watch together's
+                                # rooms come back from disk here)
     app.run(host=_bind, port=int(os.environ.get("MEDIA_PORT", "8000")), debug=False)

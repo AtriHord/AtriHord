@@ -2,7 +2,7 @@
 Visualization" / "... Visualizer", emoji and a transcode's file name tail
 (music_library.shown_title);
 the catalogue, the files and AtriHord keep the full title. Pure functions plus
-the staged server.py's share songs, read from its AST. Nothing real is read.
+the share songs of the module next to the staged server.py, read from its AST. Nothing real is read.
 
   venv/bin/python music_titles_check.py <staged server.py>
 """
@@ -15,9 +15,10 @@ SERVER = os.path.abspath(sys.argv[1])
 STAGE = os.path.dirname(SERVER)
 sys.path.insert(0, BASE)
 sys.path.insert(0, STAGE)
-import music_library as ml  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 
-assert os.path.dirname(os.path.abspath(ml.__file__)) == STAGE, ml.__file__
+ml = module_part.files_of(SERVER, "music")("music_library")
 ok = True
 
 
@@ -106,10 +107,11 @@ check("row path untouched (files keep their names)", row["path"] == song["path"]
 check("empty album stays empty", dict(zip(f, ml.for_viewer(dict(catalog, songs=[dict(song, album=None)],
                                                                   albums=[]), {"downloads"})["songs"][0]))["album"] == "")
 
-# server.py: a music share's songs are named the same way.
-tree = ast.parse(open(SERVER, encoding="utf-8").read())
+PART = os.path.join(module_part.source(SERVER, "music"), "server", "__init__.py")
+# The module's routes: a music share's songs are named the same way.
+tree = ast.parse(open(PART, encoding="utf-8").read())
 fn = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_music_share_songs"), None)
-check("server.py has _music_share_songs", fn is not None)
+check("the module has _music_share_songs", fn is not None)
 keys = {}
 for node in ast.walk(fn) if fn else ():
     if isinstance(node, ast.Dict):
