@@ -24,7 +24,7 @@ const SECTIONS = [
   { id: 'image-processing', title: 'Image processing', group: 'AI and GPU', about: 'Indexer passes, measuring' },
   { id: 'character-blacklist', title: 'Character blacklist', group: 'AI and GPU', about: 'Characters kept out' },
   { id: 'modules', title: 'Modules', group: 'Server', about: 'Optional features' },
-  { id: 'environment', title: 'Server start', group: 'Server', about: 'Addresses and folders set outside' },
+  { id: 'environment', title: 'Configuration', group: 'Server', about: 'Addresses and folders set outside' },
 ];
 
 // The sections of optional modules. A module's script, which the server puts before this one, leaves them in

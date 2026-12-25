@@ -8576,7 +8576,7 @@ def put_settings():
 
 
 # What is read from the environment once, at start (deploy/atrihord.env.example): (name, label,
-# what holds when it is not set). Shown in Settings > Server start, never written: a wrong bind
+# what holds when it is not set). Shown in Settings > Configuration, never written: a wrong bind
 # address or sign-in group would lock everybody out with no page left to put it right.
 ENVIRONMENT_SETTINGS = (
     ("MEDIA_BIND", "Address the server listens on", "127.0.0.1"),

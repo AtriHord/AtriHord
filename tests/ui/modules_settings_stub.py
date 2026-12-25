@@ -95,7 +95,7 @@ class H(SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/api/me":                       # the page opens Settings for an admin only
             return self._json(200, {"username": "alice", "role": "admin", "version": VERSION, "commit": COMMIT})
-        if self.path == "/api/settings/environment":     # Server start: the shape of server.py's answer, made up
+        if self.path == "/api/settings/environment":     # Configuration: the shape of server.py's answer, made up
             return self._json(200, {"items": [
                 {"name": "MEDIA_BIND", "label": "Address it listens on", "value": "127.0.0.1", "unset": "127.0.0.1"},
                 {"name": "MEDIA_PORT", "label": "Port", "value": None, "unset": "8000"},
