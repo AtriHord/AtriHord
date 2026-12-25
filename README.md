@@ -203,6 +203,11 @@ Environment (see `deploy/atrihord.env.example`): `MEDIA_BIND`, `MEDIA_PORT`, `ME
 commit when the folder is a git checkout), and so do Settings → Server → Update, the installer's title and the
 server's first log line. `GET /api/me` returns both as `version` and `commit`.
 
+Every push to `main` becomes a version: a GitHub Action (`.github/workflows/release.yml`, `tools/release.py`) raises the
+last number, commits it, and commits the file list that servers update from. For a bigger step raise the first or
+middle number of `VERSION` in your own commit; the Action keeps it. Either way it adds commits to `main`: pull before
+your next push.
+
 ## Updating
 
 Settings → Server → Update shows whether a newer version is out and installs it: when running downloads are done, or
@@ -225,7 +230,14 @@ command to type on the host. The same by hand, in AtriHord's folder:
     venv/bin/python safe_restart.py
 
 A server that systemd does not run (a private trial) stops for the restart: start it again by hand. `MEDIA_CORE_URL`
-names a mirror to update from. Publishing a version: `tools/publish_core.py`.
+names a mirror to update from.
+
+The Action never signs: the key stays with the maintainer, who signs what is on `main` by hand. The Action leaves a
+signed list alone until the next push of something else, which is a new version and unsigned again:
+
+    git pull
+    python3 tools/publish_core.py --key <secret key file>
+    git add core.json core.json.sig && git commit -m "Sign $(cat VERSION)" && git push
 
 ## Layout
 

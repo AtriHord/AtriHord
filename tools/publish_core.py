@@ -5,6 +5,9 @@
     python3 tools/publish_core.py --unsigned                  # without the key: every install from it shows a warning
     python3 tools/publish_core.py --check                     # is the list of HEAD one that servers can install from?
 
+On GitHub every push to main is released without a signature (tools/release.py). To sign what is there: pull, run this
+with --key, commit core.json and core.json.sig, push. The next push of something else is released unsigned again.
+
 A release is two commits: the one that raises VERSION, then this tool and a commit of core.json (and core.json.sig).
 The list describes the commit it is made on, HEAD, by its id: servers download the files from there. So both commits
 have to reach the branch as they are. A rebase or a squash gives the first one another id; run this again then.
@@ -64,6 +67,23 @@ def check():
     print("core.json: %s, %d files of commit %s" % (old["version"], len(files), old["commit"][:7]))
 
 
+def write(new, seed=None):
+    """core.json for what build() returned, and its signature when there is a key (seed)."""
+    old = published()
+    if old and old["version"] == new["version"] and old["files"] != new["files"]:
+        raise cu.UpdateError("%s is published already, with other files: raise VERSION first" % new["version"])
+    raw = (json.dumps(new, indent=1, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
+    cu.parse_list(raw)                           # what a server will do with it
+    sig_path = os.path.join(cu.BASE_DIR, cu.SIG_NAME)
+    with open(os.path.join(cu.BASE_DIR, cu.LIST_NAME), "wb") as fh:
+        fh.write(raw)
+    if seed:
+        with open(sig_path, "w", encoding="ascii", newline="\n") as fh:
+            fh.write(base64.b64encode(atri_ed25519.sign(seed, raw)).decode("ascii") + "\n")
+    elif os.path.exists(sig_path):               # it would be the signature of another list
+        os.remove(sig_path)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     g = ap.add_mutually_exclusive_group(required=True)
@@ -74,31 +94,18 @@ def main():
     try:
         if a.check:
             return check()
+        seed = None
+        if a.key:
+            import publish_modules
+            seed = publish_modules.read_key(a.key)
+            if atri_ed25519.public_key(seed).hex() != mm.PUBKEY_HEX:
+                print("warning: this key's public half is not module_manager.PUBKEY_HEX; servers will treat the list as not signed")
         new = build()
-        old = published()
-        if old and old["version"] == new["version"] and old["files"] != new["files"]:
-            raise SystemExit("%s is published already, with other files: raise VERSION first" % new["version"])
-        raw = (json.dumps(new, indent=1, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
-        cu.parse_list(raw)                       # what a server will do with it
+        write(new, seed)
     except cu.UpdateError as e:
         raise SystemExit(str(e))
-    sig_path = os.path.join(cu.BASE_DIR, cu.SIG_NAME)
-    sig = None
-    if a.key:
-        import publish_modules
-        seed = publish_modules.read_key(a.key)
-        if atri_ed25519.public_key(seed).hex() != mm.PUBKEY_HEX:
-            print("warning: this key's public half is not module_manager.PUBKEY_HEX; servers will treat the list as not signed")
-        sig = base64.b64encode(atri_ed25519.sign(seed, raw)).decode("ascii")
-    with open(os.path.join(cu.BASE_DIR, cu.LIST_NAME), "wb") as fh:
-        fh.write(raw)
-    if sig:
-        with open(sig_path, "w", encoding="ascii", newline="\n") as fh:
-            fh.write(sig + "\n")
-    elif os.path.exists(sig_path):               # it would be the signature of another list
-        os.remove(sig_path)
     print("wrote core.json%s: %s, %d files of commit %s. Commit it, and push both commits as they are."
-          % (" and core.json.sig" if sig else ", NOT SIGNED (every install from it shows a warning)", new["version"],
+          % (" and core.json.sig" if seed else ", NOT SIGNED (every install from it shows a warning)", new["version"],
              len(new["files"]), new["commit"][:7]))
 
 
