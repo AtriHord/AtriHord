@@ -12,7 +12,7 @@ No module code runs here. A module with server code waits for a restart, like on
 /stub/restart to play that restart (what waits is put in place) and look at the page again.
 
 /stub/sign?none (the list has no signature), ?wrong (one that is not the key's) or ?ok plays an online list that is
-not signed: the page warns, and every install from it asks first.
+not signed: the page warns, and every install from it asks first. ?norelease: the channel is "release", without one yet.
 
 Settings -> Update shows made-up answers of /api/core/update: /stub/update?<state> picks one of UPDATES below, and
 the buttons play the way through them (fetching, waiting for the restart, gone, back as the new version).
@@ -51,6 +51,15 @@ with open(os.path.join(ROOT, "server.py"), encoding="utf-8") as f:
 _space = {"os": os, "re": re}
 exec(compile(ast.Module(body=[_reader], type_ignores=[]), "server.py", "exec"), _space)
 VERSION, COMMIT = _space["read_version"](ROOT)
+
+
+def source(force=False, real=mm.online_source):
+    if SIGN["is"] == "norelease":
+        raise mm.NoRelease()
+    return real(force)
+
+
+mm.online_source = source
 
 
 def overview():
@@ -93,6 +102,7 @@ UPDATES = {
     "git": dict(NEWER, kind="git", change=dict(CHANGE, problem="this git checkout has changes that are not committed (server.py): "
                                                                "update it with git")),
     "byhand": dict(NEWER, supervised=False),
+    "itself": dict(NEWER, supervised=False, starts_itself=True),
     "fetching": dict(NEWER, progress={"state": "fetching", "step": "Downloading", "done": 12, "total": 42}),
     "failed": dict(NEWER, progress={"state": "failed", "error": "server.py is not the file the list names"}),
     "waits": dict(NEWER, waiting=WAITS),
@@ -118,7 +128,7 @@ def update_answer():
         return None
     base = {"version": VERSION, "running": VERSION, "commit": COMMIT, "kind": "files", "latest": VERSION, "update": False,
             "unpublished": None, "unsigned": None, "warning": core_update.UNSIGNED_WARNING, "error": None, "change": None,
-            "progress": {"state": "idle"}, "waiting": None, "previous": None, "last": None, "supervised": True,
+            "progress": {"state": "idle"}, "waiting": None, "previous": None, "last": None, "supervised": True, "starts_itself": False,
             "restart": {"state": "idle"}, "channel": UPDATE["channel"], "no_release": False, "ahead": False}
     return dict(base, **UPDATES[UPDATE["is"]])
 

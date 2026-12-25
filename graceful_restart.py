@@ -89,16 +89,18 @@ class RestartCoordinator:
                 self._open.wait(5)
 
     # ---- asking
-    def request(self, by="", reason="", timeout_s=None, force=False):
+    def request(self, by="", reason="", timeout_s=None, force=False, again=False):
         """Starts a drain, or adjusts the one running: a second request can make
-        the deadline shorter (never longer) or force it. Returns the status."""
+        the deadline shorter (never longer) or force it. again: nobody else will
+        start the server, so it is to do that itself; server.py asks
+        starts_again() when it ends. Returns the status."""
         now = self._clock()
         timeout_s = _clean_timeout(DEFAULT_TIMEOUT_S if timeout_s is None else timeout_s)
         with self._lock:
             if self._state == "idle":
                 self._req = {"by": str(by or "")[:120], "reason": str(reason or "")[:300],
                              "requested_at": now, "deadline": now + timeout_s,
-                             "timeout_s": timeout_s, "force": bool(force)}
+                             "timeout_s": timeout_s, "force": bool(force), "again": bool(again)}
                 self._state = "draining"
                 self._waiting = []
                 self._thread = threading.Thread(target=self._run, daemon=True, name="safe-restart")
@@ -109,6 +111,7 @@ class RestartCoordinator:
             else:
                 self._req["deadline"] = min(self._req["deadline"], now + timeout_s)
                 self._req["force"] = self._req["force"] or bool(force)
+                self._req["again"] = self._req["again"] or bool(again)
         self._changed.set()
         return self.status()
 
@@ -124,6 +127,11 @@ class RestartCoordinator:
         self._changed.set()
         self._write_status()
         return True
+
+    def starts_again(self):
+        """The process ends because of a request that asked for `again` (and was not called off)."""
+        with self._lock:
+            return self._state == "exiting" and bool(self._req["again"])
 
     def handle_signal_request(self):
         """SIGUSR1: the arguments come from restart_request.json (optional) and
@@ -191,7 +199,7 @@ class RestartCoordinator:
             self._changed.clear()
         self._log(f"[Info] Restart: {self._req['outcome']}"
                   + (f", cut off: {[w['what'] for w in waiting]}" if waiting else "")
-                  + " - exiting for systemd to start the server again")
+                  + (" - starting the server again" if self._req["again"] else " - exiting for systemd to start the server again"))
         for name, fn in self._on_exit:
             try:
                 fn()

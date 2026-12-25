@@ -218,7 +218,9 @@ touched. Installed modules are updated on their own, under Modules.
 
 The page offers one of two channels. **Release**, the default, has finished versions only. **Latest** has every change as
 soon as it is pushed to `main`, and may be unfinished. Only a version above the running one is ever offered: after going
-from Latest back to Release that is the first release that passes it.
+from Latest back to Release that is the first release that passes it. Online modules follow the channel: on Release they
+are those of the last release, so none is newer than the AtriHord you can have. While there is no release yet, modules
+install from the `modules/` folder only.
 
 A version is named by `core.json`, a list with a hash of every file, signed by the maintainer. When the list is not
 properly signed, a warning says so and nothing is installed without your yes: the files are then only known to be what
@@ -234,8 +236,9 @@ command to type on the host. The same by hand, in AtriHord's folder:
     python3 core_update.py back        # the previous version, with the next restart
     venv/bin/python safe_restart.py
 
-A server that systemd does not run (a private trial) stops for the restart: start it again by hand. `MEDIA_CORE_URL`
-names a mirror to update from.
+A server that systemd does not run (a private trial) starts itself again after an update from Settings, and with the
+old version if the new one does not come up. Every other restart, `safe_restart.py` too, only stops it: start it again
+by hand. `MEDIA_CORE_URL` names a mirror to update from.
 
 ### Making a release
 
