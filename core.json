@@ -1,0 +1,2397 @@
+{
+ "commit": "73a23c9caf166faa4cddc35f9794cf54a38441c6",
+ "files": {
+  ".gitattributes": {
+   "exec": false,
+   "sha256": "c50dc0b2e8140244ced4624287e162726dc4c46ebea1698e25618fae452447cc",
+   "size": 224
+  },
+  ".github/workflows/release.yml": {
+   "exec": false,
+   "sha256": "0fc4f2fa12289aec61bcef4059ca20934a85643d9731e9cf2d66865a2994e6af",
+   "size": 951
+  },
+  ".gitignore": {
+   "exec": false,
+   "sha256": "a4a94625db3bf2fd5246c5ae24402769156d3f55796c62e204503aa86a75b066",
+   "size": 2017
+  },
+  "CLAUDE.md": {
+   "exec": false,
+   "sha256": "ea63732d7c1d1c717cf1f0ecc023d772dc257bf969da165968046008696d81cd",
+   "size": 15827
+  },
+  "LICENSE": {
+   "exec": false,
+   "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+   "size": 35149
+  },
+  "MODULE_SYSTEM_PLAN.md": {
+   "exec": false,
+   "sha256": "69ed6be458f5d3956c687219db19e5b18a609d47d08daad4af8376fff56e7d7c",
+   "size": 7015
+  },
+  "MUSIC_VISUALIZER_PLAN.md": {
+   "exec": false,
+   "sha256": "207aafc45d1958a189c00930562ec604f12bedfab5ab3eafc2fb5d10603c7376",
+   "size": 20923
+  },
+  "README.md": {
+   "exec": false,
+   "sha256": "cbf149fd3422d4eb89ba71411f71f59e2577327a005144adec4154f19c12a888",
+   "size": 19359
+  },
+  "SECURITY.md": {
+   "exec": false,
+   "sha256": "3ef1318cbb233c4626d94e1eb59cbd80cc8eff87104dad823e0e68a5b0d96784",
+   "size": 1822
+  },
+  "SERVER_MODULES_PLAN.md": {
+   "exec": false,
+   "sha256": "4405d1d55addc05f3172c089c4ce976ce9c40c6171df3b618ee22583f84907ef",
+   "size": 48488
+  },
+  "THIRD_PARTY.md": {
+   "exec": false,
+   "sha256": "71cbd9233e7ef0705a4e23e4aed1a9d56e2169e8caa698a8729ea49fa80e85bc",
+   "size": 5129
+  },
+  "VERSION": {
+   "exec": false,
+   "sha256": "1575e1af4a95f12f70b4ee6a6adce8160953d93ea17dc2611b90883ccc3ad3b8",
+   "size": 6
+  },
+  "WHAT_BELONGS_WHERE.md": {
+   "exec": false,
+   "sha256": "f90c0f35a545859ac3bd9e89e8bb92d8272cb2c022286c9a7ce39f59de16310b",
+   "size": 14249
+  },
+  "api_token.py": {
+   "exec": false,
+   "sha256": "d496977206390a196778d4b3eba9cbee8ceb9c46185138e5d2f2ac1cf1df18e2",
+   "size": 7214
+  },
+  "atri_ed25519.py": {
+   "exec": false,
+   "sha256": "b8ecc07693f448eaa1423934bc75c36e9ff41cb4468a454e1415da17de694626",
+   "size": 3607
+  },
+  "backfill_dimensions.py": {
+   "exec": false,
+   "sha256": "02e1e29b99246a0790ca240cfa15b1684dd846e9d7f2a2b952d82f32af167acf",
+   "size": 7871
+  },
+  "chromaprint.py": {
+   "exec": false,
+   "sha256": "e32e9f9481cd88de2a3e31e5aa12629bee085322d7741f83c81004458920dce0",
+   "size": 1240
+  },
+  "core_update.py": {
+   "exec": false,
+   "sha256": "3fa4af2914d546e9e91d84200e187f518c2767dfc6b264170412f67d4d8b7fd0",
+   "size": 62098
+  },
+  "cover_frames.py": {
+   "exec": false,
+   "sha256": "5e2546924ae285793a8f3f9d1eed39f03bad7fd5a4ce417fc6b88f50f5266979",
+   "size": 7950
+  },
+  "create_user.py": {
+   "exec": false,
+   "sha256": "c3ef5f2c575b8dc8b0e6a239a1308cac0c1c2e1c305d6526908c40783670f244",
+   "size": 1681
+  },
+  "deploy/Caddyfile.example": {
+   "exec": false,
+   "sha256": "0067ba2fdfaad8e5b0efb90b1c1456a74727f676a1269d6e848df681b1665b8c",
+   "size": 1408
+  },
+  "deploy/atrihord.env.example": {
+   "exec": false,
+   "sha256": "57e2a68884fb8c83b71988c6298acfc5f524aec21a3196fabef9781791ba44ad",
+   "size": 1871
+  },
+  "deploy/atrihord.service": {
+   "exec": false,
+   "sha256": "4e3d2d18d872611475c6b5804c4127703a31f342195d1aa5dd49cd00a5487226",
+   "size": 733
+  },
+  "deploy/authelia-access-control.example.yml": {
+   "exec": false,
+   "sha256": "78c22878b64ad1dff7a2c0107a096ac36e7e15f185156d87fd2dab8eabfa05d2",
+   "size": 739
+  },
+  "discovery_catalogue.py": {
+   "exec": false,
+   "sha256": "dd8a8b187884b0d40d0ca9d27dbab49b7f224a9548f8def6d54ab087fe51849c",
+   "size": 4451
+  },
+  "face_vectors.py": {
+   "exec": false,
+   "sha256": "bd621719df238a38dae5debd44c27081e33b40b09c8cc80824d3ec29d1aa9925",
+   "size": 11366
+  },
+  "genre_backfill.py": {
+   "exec": false,
+   "sha256": "ceecfbbf18afcbd4d203bf84ac2cdae432ccd1168b8a330e8e6bfde2140b51f1",
+   "size": 1801
+  },
+  "gpu_control.py": {
+   "exec": false,
+   "sha256": "a3beea05e94b4105845d1d5805412309c0eb6d428ab3cebe7f8dde15ce05a550",
+   "size": 13739
+  },
+  "graceful_restart.py": {
+   "exec": false,
+   "sha256": "f766ff9852cce616bdf86911b7bf5237d8f26057d589423c75b0e077d5ea3094",
+   "size": 10738
+  },
+  "image_dedup.py": {
+   "exec": false,
+   "sha256": "3ed87aadd297e08004f1bd92cb05263966d996bcf38f861df0d21ee61b4ebbb3",
+   "size": 23554
+  },
+  "image_search.py": {
+   "exec": false,
+   "sha256": "5fe942fb6593b30c78b5cdabf561f3d8e1520a5e449d271cf8c4d8184a2c756e",
+   "size": 20229
+  },
+  "install.sh": {
+   "exec": true,
+   "sha256": "c2cb3dda2b40c709027fc89b7ff2e92d396cd49b43ce73dc5262b9626c57722f",
+   "size": 8735
+  },
+  "install_storage.py": {
+   "exec": false,
+   "sha256": "b55cba4ef7e02c623d28994d1a3390db6c48ef0bfe61fbbedc0ce11a1c1f63a9",
+   "size": 25018
+  },
+  "install_wizard.py": {
+   "exec": false,
+   "sha256": "dea86450bdd268d3760c0f9ee41ab6328a13f536751e266e13f0c8a4a6416634",
+   "size": 27223
+  },
+  "media_ai.py": {
+   "exec": false,
+   "sha256": "717afb88b6ec4f86cc52a9c2e32d0c503b728010e8e1f28ff909a722148cdbb0",
+   "size": 54650
+  },
+  "media_dates.py": {
+   "exec": false,
+   "sha256": "aefbb9b788d5d86bfa16f6ce82f635ee64adbabd0f5c54912fb3b8e143c4fe3a",
+   "size": 8011
+  },
+  "media_dimensions.py": {
+   "exec": false,
+   "sha256": "90a94c75838a7bbc0c071ba50635f9c56885d13822da33a93e62cd089674ab1b",
+   "size": 20413
+  },
+  "media_faces.py": {
+   "exec": false,
+   "sha256": "4ef0210eb66648868435cb686174305d20902b0d9a13fe70ad673a464b29f6b8",
+   "size": 50645
+  },
+  "media_indexer.py": {
+   "exec": false,
+   "sha256": "00557be0a67356eae5853aa9ba408d47410521e22960b44614bcf33d9d39154a",
+   "size": 57031
+  },
+  "media_places.py": {
+   "exec": false,
+   "sha256": "9f20b23a082d27976b257d8778fe05d84556a81128046a6925e85a224ba479dc",
+   "size": 6696
+  },
+  "media_text_scan.py": {
+   "exec": false,
+   "sha256": "ff7058a64be06bf30b4e683f5992529cff32fdd74dabf550842c1dac269fabc0",
+   "size": 13359
+  },
+  "media_tracks.py": {
+   "exec": false,
+   "sha256": "83e086efce393efb42e98b016184c97a16ec61ca65d66e8e47c35504ac917188",
+   "size": 34534
+  },
+  "module_host.py": {
+   "exec": false,
+   "sha256": "4e96537105a7650f4099b8c97abbf44e242a5b34857700fe1c9ed03c53a23687",
+   "size": 43140
+  },
+  "module_manager.py": {
+   "exec": false,
+   "sha256": "3c71769c95bbb80fabc8e37f997eae40d109b84621d8f9e788a3d4d1552c665f",
+   "size": 57493
+  },
+  "module_setup.py": {
+   "exec": false,
+   "sha256": "98553b56528d38e37db1267aa14be64575896ec04e26117358572fee8c01aee1",
+   "size": 34637
+  },
+  "modules/README.md": {
+   "exec": false,
+   "sha256": "a5d9812a3e3f4afae252d148ba906d8e2999ee83e23e6cd26f76e82a41f7dd7f",
+   "size": 5072
+  },
+  "modules/downloads/downloads.css": {
+   "exec": false,
+   "sha256": "a497ee9dcff1e4fc1da76c52df8d99a3776472bed0a66b055b39be05d416c4df",
+   "size": 9811
+  },
+  "modules/downloads/downloads.js": {
+   "exec": false,
+   "sha256": "939f2efde8e23621ae8c6b9e3be58b709224b8cef8d631985307652d34a321cd",
+   "size": 36592
+  },
+  "modules/downloads/module.js": {
+   "exec": false,
+   "sha256": "f9c1bc57b54f2a4ef52b99b717c39439a6e951572b926b85db2066994dbd37d2",
+   "size": 467
+  },
+  "modules/downloads/module.json": {
+   "exec": false,
+   "sha256": "dbbee8b5798838456bddefebd06c2e64296c21ca2d6379ef3c92192033ae3915",
+   "size": 1012
+  },
+  "modules/downloads/music-sync.js": {
+   "exec": false,
+   "sha256": "ef90dc0f3b53dd0f5e7902716dc99671f5795ca780a03ccccf8594c68bfbc0d1",
+   "size": 218
+  },
+  "modules/downloads/server/__init__.py": {
+   "exec": false,
+   "sha256": "228bdd6f71d4097ea878d40c0a9cde0fd628ad960907a260485f11762523a160",
+   "size": 95102
+  },
+  "modules/downloads/server/settings.py": {
+   "exec": false,
+   "sha256": "495b7a4d168279765ffa9fc84dae2d447352893957b2fdd3a24460b9e9dad05a",
+   "size": 1515
+  },
+  "modules/downloads/server/tool_updater.py": {
+   "exec": false,
+   "sha256": "7f597f4d2cb052f62682088b4b8f3a3f9eb7a388738938668cf2db3d6f841030",
+   "size": 15433
+  },
+  "modules/downloads/server/youtube_music_hook.py": {
+   "exec": false,
+   "sha256": "8b7fff11acc6432eae3c021f401bf09c184714674555f877cc7ce789cb06ba88",
+   "size": 4133
+  },
+  "modules/downloads/server/youtube_rate_limit_guard.py": {
+   "exec": false,
+   "sha256": "250a7d1339ef158d1321b0e9675fef2ef3140a4187393367fef0eb1b1da05886",
+   "size": 3002
+  },
+  "modules/index.json": {
+   "exec": false,
+   "sha256": "b8d90369459d5c5a57d506fa37e9733c5116db09ddcc095e94da8dffdad641fc",
+   "size": 2105
+  },
+  "modules/index.json.sig": {
+   "exec": false,
+   "sha256": "aa4790e4a87c34a7e7ba4acd69b411bb1bffaf23c740456470ed81502235abef",
+   "size": 89
+  },
+  "modules/interp/interp.js": {
+   "exec": false,
+   "sha256": "840ac02a0daf7d3a3b6a575439fe586715b1a460d65089bb22fb24efb0ede375",
+   "size": 25917
+  },
+  "modules/interp/module.js": {
+   "exec": false,
+   "sha256": "a799db262ec86a3b01439786defcb57d0274dd01abc7a3c03cb2cd37a7e3ac96",
+   "size": 509
+  },
+  "modules/interp/module.json": {
+   "exec": false,
+   "sha256": "81a7df8ef4d7a721bfa273ec279e2c2c76d8e4066f14d5a95c092ee98b5c169d",
+   "size": 910
+  },
+  "modules/interp/server/__init__.py": {
+   "exec": false,
+   "sha256": "9caf872e6ec986a8bf074fafe31261b2e5f5ea08bb216cf474e69e05d4fdadbe",
+   "size": 38417
+  },
+  "modules/interp/server/redo.py": {
+   "exec": false,
+   "sha256": "b5c560efb9c63799922008b19fd90172c6f3f694b95a4e379ac7bf7cd7fbc287",
+   "size": 10868
+  },
+  "modules/interp/server/settings.py": {
+   "exec": false,
+   "sha256": "f548f5cf60ad1f49ca504460d1eb64fee907aadd0b3e6b9f44e6833cd202162e",
+   "size": 2013
+  },
+  "modules/interp/settings-interp.js": {
+   "exec": false,
+   "sha256": "b640ab10d176b158ee26cc196144ad76058099e65ad286707387233e0b939b0e",
+   "size": 505
+  },
+  "modules/music/genres.css": {
+   "exec": false,
+   "sha256": "3e46f8abf26ed082b1aed6d157c5c0a2cb22e6b47e8eea595051a63c1382416e",
+   "size": 5679
+  },
+  "modules/music/genres.html": {
+   "exec": false,
+   "sha256": "cc5756295359bd6d25181394f71f3808ea229d94c71c83df738467e67091a229",
+   "size": 2728
+  },
+  "modules/music/genres.js": {
+   "exec": false,
+   "sha256": "6aee861ee537061af7fbec963fd445b82f90829e1e80994611147b2e0a91e26a",
+   "size": 37248
+  },
+  "modules/music/listen_time.js": {
+   "exec": false,
+   "sha256": "213aa615430ff7473c1d5515a4f8067966811d8eb71b5a6f002d7cafd55858ba",
+   "size": 3965
+  },
+  "modules/music/merges.html": {
+   "exec": false,
+   "sha256": "ae21a3132c30d1e702a35c046fad1fe6a1f5c44c236f187fd0579393d96b6a7d",
+   "size": 4314
+  },
+  "modules/music/module.js": {
+   "exec": false,
+   "sha256": "b73f7e926f3df6fdedefd50a2188adf5bd27075ec82a8c7c7797bca5ae9debff",
+   "size": 486
+  },
+  "modules/music/module.json": {
+   "exec": false,
+   "sha256": "7106383ff0b5e6a1f741555d1cc38fcf2a2c11f4cba3fac4c287cf10b2fc63d1",
+   "size": 1864
+  },
+  "modules/music/music.css": {
+   "exec": false,
+   "sha256": "3e6fd04de03a0b60e45af8cfbbcf75eb4e8b92a43efdc82057c6ca1d0fa8cb93",
+   "size": 54396
+  },
+  "modules/music/music.html": {
+   "exec": false,
+   "sha256": "df3ca55cde674b350b0285aba8b154f4014f029c6c6e511e4b6df271ae3fef86",
+   "size": 10602
+  },
+  "modules/music/music.js": {
+   "exec": false,
+   "sha256": "48ba51acb26a6c3dfbcc4ba10a4d48a1522ec9eac957d9058ce3af3d7bff89dd",
+   "size": 292948
+  },
+  "modules/music/music_share.html": {
+   "exec": false,
+   "sha256": "f2242f2267512f38564148a0fbd58ddd7114bffaa9fd51203909d485d2931fba",
+   "size": 4513
+  },
+  "modules/music/music_share.js": {
+   "exec": false,
+   "sha256": "bae3c83904669f6fdc6b72b2dc155ecdd8bdc1cbb1545d4fd678a0a729982a07",
+   "size": 34630
+  },
+  "modules/music/server/__init__.py": {
+   "exec": false,
+   "sha256": "baa87cc8b5683663dacf5829d8477af703a924198490e86edabebc456b6e7b3f",
+   "size": 81978
+  },
+  "modules/music/server/beat_tempo.py": {
+   "exec": false,
+   "sha256": "5d159311772926067a54bd8c093017c6771d5af3fdcb5840d7ffd66cb64a6a41",
+   "size": 8664
+  },
+  "modules/music/server/beatsaber_gen.py": {
+   "exec": false,
+   "sha256": "f413d4b522ddaf4f8c4143045ddf591dd55dbd82cf292a1a5d59655a45eaf282",
+   "size": 55848
+  },
+  "modules/music/server/beatsaber_levels.py": {
+   "exec": false,
+   "sha256": "ce27e58ec6ac2cbdb9e6a1d07a2f714f9cf05907e17c9c619c848da7ddec6f7f",
+   "size": 13544
+  },
+  "modules/music/server/companion.py": {
+   "exec": false,
+   "sha256": "ecb06dacc504b8d17c0217a7c6f43ca4944781c06c947fcdb54bcbd8752d1ada",
+   "size": 7633
+  },
+  "modules/music/server/genre_categories.py": {
+   "exec": false,
+   "sha256": "db9c317d14247788c9b401365f00e94a997229eb38ba9d1f659f5d3a6d723be5",
+   "size": 9827
+  },
+  "modules/music/server/genre_map.py": {
+   "exec": false,
+   "sha256": "883f3c67f13ca601a60f8b9dbb4f50e6d28ab90c283359d8db8778dbdeb5fa2e",
+   "size": 11864
+  },
+  "modules/music/server/music_bake.py": {
+   "exec": false,
+   "sha256": "d96f978e1c82b1a5301fbceecf5717e0c7205547efe9b76d52fdf5526e0cf04d",
+   "size": 20386
+  },
+  "modules/music/server/music_library.py": {
+   "exec": false,
+   "sha256": "6ca0d3a324f84b8c7655b26a7eddfe5ba21e1499900b7e23aaae45c2663d27eb",
+   "size": 43518
+  },
+  "modules/music/server/music_listened.py": {
+   "exec": false,
+   "sha256": "3e8e14c6fab8d1b9c6abf00a31179f7866874c0da5e6d2b5c01379dc0495d363",
+   "size": 5417
+  },
+  "modules/music/server/music_loudness.py": {
+   "exec": false,
+   "sha256": "1d08ff0e056fc8d52baa196216e1b9f6f3bbeb7971e68b5a2ecfd969361d7d9b",
+   "size": 12798
+  },
+  "modules/music/server/music_tempo.py": {
+   "exec": false,
+   "sha256": "a35aa4fb90ed1bb8a62d5d983d80f1ba368fc836745fbd1bf5b9cf974eab3d58",
+   "size": 4731
+  },
+  "modules/music/server/settings.py": {
+   "exec": false,
+   "sha256": "ff0eba382309185f6562a4dcf61aa31036497adb3ac4e17cdc1eef8a76c4a1c0",
+   "size": 3124
+  },
+  "modules/music/server/song_covers.py": {
+   "exec": false,
+   "sha256": "a955ca6ce3abd3679b7e89336dc9cccded4e81509ab0896a91a4e8004d7b204f",
+   "size": 29315
+  },
+  "modules/music/server/song_merge.py": {
+   "exec": false,
+   "sha256": "b080e858c30548fafefb671dba2c00e8660aa1a80210748e03f61bac0aa6325a",
+   "size": 53916
+  },
+  "modules/music/server/song_merge_report.py": {
+   "exec": false,
+   "sha256": "20171b732e14f6dddb9bcc2f3b5130a05063038ef8bc398d761925a58cb087ae",
+   "size": 4363
+  },
+  "modules/music/server/video_offsets.py": {
+   "exec": false,
+   "sha256": "8b05c405f5da49d2d98c9720eb76a8699ae4dea003d7ebe9cb9a01c5d30fc130",
+   "size": 5302
+  },
+  "modules/music/settings-music.js": {
+   "exec": false,
+   "sha256": "41fe4e96af2a4a198cbb2d9069bde4b7bb1c15646a1fa165b453f4442692cdb5",
+   "size": 3490
+  },
+  "modules/party/module.js": {
+   "exec": false,
+   "sha256": "ac02380ffcda5efdc1df0f482f9eae606b7496b0161e1cfe6d39d419ece4f3b6",
+   "size": 597
+  },
+  "modules/party/module.json": {
+   "exec": false,
+   "sha256": "9ce3586a6144fe5c9f52d76476897f0f2cc477125e1ee3ecf0a48de9c6b4f6bc",
+   "size": 1210
+  },
+  "modules/party/party-gallery.js": {
+   "exec": false,
+   "sha256": "98d210921d788c7199e9a1ae2df42720d0d2ef22607bdce6daebcc8339075b62",
+   "size": 10264
+  },
+  "modules/party/party-qr.js": {
+   "exec": false,
+   "sha256": "439ddce3943647dbef442f645fd46f07e7cc36256dadee2ba8098c6ce919e861",
+   "size": 9370
+  },
+  "modules/party/party-ui.js": {
+   "exec": false,
+   "sha256": "3d9f42b4fbae65320ad9d6ed365bc7c75a4d7a664c399ae4ec1fcc3f56b2d742",
+   "size": 30069
+  },
+  "modules/party/party.css": {
+   "exec": false,
+   "sha256": "9767e831805b3c8b1d77f5db6f63f6884d390f9a7b3568aab6f3ba9aaa5fe2d1",
+   "size": 9491
+  },
+  "modules/party/party.html": {
+   "exec": false,
+   "sha256": "87dd84df11ad7565f898fafa7dc2ac51b01be85a3a41504a195a6eb2b6ac6250",
+   "size": 3229
+  },
+  "modules/party/party.js": {
+   "exec": false,
+   "sha256": "989afdb88b790cb871e0009200f5e41d6bd06fae21bbb728d463fd68bb27104b",
+   "size": 28828
+  },
+  "modules/party/party_gone.html": {
+   "exec": false,
+   "sha256": "d488499709663d152e9ee0adba198a698853a32b2266a417f1cc3fd24123cde4",
+   "size": 737
+  },
+  "modules/party/party_view.css": {
+   "exec": false,
+   "sha256": "6999c820c650200e407dcd40f537e7b80b872c91b2e71d04f4a6e7afa81f0734",
+   "size": 3477
+  },
+  "modules/party/party_view.js": {
+   "exec": false,
+   "sha256": "fef5f67e2611c2e40b67e157bce87b34d6420499717caff000b07d6f3eb6950d",
+   "size": 12374
+  },
+  "modules/party/server/__init__.py": {
+   "exec": false,
+   "sha256": "ff7a816b782a49cea3fc5e21811850a4044e0fe22a001ee143abdbfca57743b7",
+   "size": 18372
+  },
+  "modules/party/server/rooms.py": {
+   "exec": false,
+   "sha256": "2444b23ceeb2fb14e4c7224c410539b78ac48bc805e4f6ea98a5f517f9fcaf07",
+   "size": 33280
+  },
+  "modules/review/module.js": {
+   "exec": false,
+   "sha256": "084c57d510d5365a1bc2b3d67b0ee10107c5c2da1fde951822e0f1de134aa515",
+   "size": 516
+  },
+  "modules/review/module.json": {
+   "exec": false,
+   "sha256": "c2c55c446d4b5ce3e0f9c2e5d2db352015b1164725ea2afa6e7021d8e5dded44",
+   "size": 883
+  },
+  "modules/review/review.css": {
+   "exec": false,
+   "sha256": "b0c45117278a992f00325791299b0c4888169e743880ebc5d28e46269e7bdc5a",
+   "size": 20164
+  },
+  "modules/review/review.js": {
+   "exec": false,
+   "sha256": "93755f34fb538857af27cf2c9357fea489a348fc70e3fd08ec763699d04f2d5f",
+   "size": 78838
+  },
+  "modules/review/rules.css": {
+   "exec": false,
+   "sha256": "0e37225e35c3d3e00fa0ebb31b1f8331c8a4b206ddcee1731c3c77fe1d35dfc9",
+   "size": 14663
+  },
+  "modules/review/rules.js": {
+   "exec": false,
+   "sha256": "31d6d126fb5e52ff32212daf6b7dbf1eae797bcf9b47049bac1098617c79c8ed",
+   "size": 51490
+  },
+  "modules/review/server/__init__.py": {
+   "exec": false,
+   "sha256": "9c71c4b12dd3140d6e064df8edb7ca54c60f26a2300325c1b1a20639e82bb067",
+   "size": 38665
+  },
+  "modules/review/server/builtin_rules.py": {
+   "exec": false,
+   "sha256": "7f7359a584541a0242f43a3dc727e9c35b500752cfb8325a13325384d121f317",
+   "size": 13132
+  },
+  "modules/review/server/designer.py": {
+   "exec": false,
+   "sha256": "04cb7862fde71986204d9eada7c5821e54dba628f41a2d5b02fec2c17e403b58",
+   "size": 25118
+  },
+  "modules/review/server/files.py": {
+   "exec": false,
+   "sha256": "7f1f8cdfde450566245b3f7d796600ed92ad49ca1be4d27acc20f62ebfc021a0",
+   "size": 20893
+  },
+  "modules/review/server/media_review.py": {
+   "exec": false,
+   "sha256": "963a5b40585d9ee6b4e17014854665520ff0fd1e22ff7c16a1a38b5b30a9b105",
+   "size": 25652
+  },
+  "modules/review/server/rule_store.py": {
+   "exec": false,
+   "sha256": "377f62cda271fbd815bc93ee0fbb9c25973e3c207bf8ed9b278e0d6de6ad2c35",
+   "size": 16072
+  },
+  "modules/review/server/rules.py": {
+   "exec": false,
+   "sha256": "22692ebdd9840949874583d0ce1d3cdbfed61ef409892f98bd5c9974fd1e830b",
+   "size": 19989
+  },
+  "modules/stereo3d/module.js": {
+   "exec": false,
+   "sha256": "527a3978fcb5faea1baa060c3e4c32a78a0a98a867e767d691d9568a10b25a9b",
+   "size": 495
+  },
+  "modules/stereo3d/module.json": {
+   "exec": false,
+   "sha256": "4f77f08ebdf10f89ea2d2d06b2b0f429ebf9a487c5c8f4ecbaa43d2d90149100",
+   "size": 969
+  },
+  "modules/stereo3d/server/__init__.py": {
+   "exec": false,
+   "sha256": "077ae5e575e7d46d4e3a93b0cb7294afb4e4ffb56df7472f026355baadfed8a7",
+   "size": 25811
+  },
+  "modules/stereo3d/server/engine.py": {
+   "exec": false,
+   "sha256": "5d5f9847f2b29376a65482a3e16ac7c243e19aa6a654796097098fdbb5495cac",
+   "size": 77675
+  },
+  "modules/stereo3d/server/settings.py": {
+   "exec": false,
+   "sha256": "50f757aafe5dcd13fa2a8c10a1e03d3dbf947d80b027d9bfd86cb5f4e027aaaa",
+   "size": 5483
+  },
+  "modules/stereo3d/settings-3d.js": {
+   "exec": false,
+   "sha256": "86086e5f67bb3275b3972c53f507cfd418f5aae0ffffb19c8f23258b67f3695b",
+   "size": 7326
+  },
+  "modules/stereo3d/stereo3d.js": {
+   "exec": false,
+   "sha256": "1e0e0bf2460c0994f47eb18438a8c5847cca0d4c3bb288081cc025fcae309366",
+   "size": 5810
+  },
+  "modules/sync/module.js": {
+   "exec": false,
+   "sha256": "83a7aaeb7afeae3ab51beefad3d31944e35fbe397da010e8835b04e2478b507c",
+   "size": 465
+  },
+  "modules/sync/module.json": {
+   "exec": false,
+   "sha256": "18c568b213d97d5144437c1144bcf54e61251f682027c3c357eb55a3d442cfe2",
+   "size": 789
+  },
+  "modules/sync/server/__init__.py": {
+   "exec": false,
+   "sha256": "5c3da89255cd7f0552e24bcb2898df5a53afa3846c3d2b6b75f876ddd2ae585d",
+   "size": 4873
+  },
+  "modules/sync/server/downloads.py": {
+   "exec": false,
+   "sha256": "763f066b0f05013d0696d7c526066ff6450ea440add6ada92787ab25a8ea6f7f",
+   "size": 1338
+  },
+  "modules/sync/server/follow.py": {
+   "exec": false,
+   "sha256": "86dc33ea4073ae1583e7287dcebb0e84d482380719aca95f9b12e4f97e9b5a8f",
+   "size": 34031
+  },
+  "modules/sync/server/limits.py": {
+   "exec": false,
+   "sha256": "8ce624bb949d5f5b8d007395dc3d6a3d7de7747be4331614717dd3064e831985",
+   "size": 4566
+  },
+  "modules/sync/server/pixiv.py": {
+   "exec": false,
+   "sha256": "08f6bccfe2953de7c8646ee004d49a47623ba19d79b0670dcea4bfc047ef3526",
+   "size": 9599
+  },
+  "modules/sync/server/pixiv_helper.py": {
+   "exec": false,
+   "sha256": "a04856b50080ef85d52d2a05c2d387003746c673fcccf6ab2c34e73be7793654",
+   "size": 4574
+  },
+  "modules/sync/server/runner.py": {
+   "exec": false,
+   "sha256": "8beab9cfe6bcfcc44fafa1adc5db825c7f9515b07c50ee30d0a025301275a8f7",
+   "size": 16420
+  },
+  "modules/sync/server/settings.py": {
+   "exec": false,
+   "sha256": "7c404b658849249bf4ccc0b77c9149f9850ddd2aeb431486d4956123913bd921",
+   "size": 14230
+  },
+  "modules/sync/server/tags.py": {
+   "exec": false,
+   "sha256": "d5b7d31cd951f76d7b5f0be0a14fa1131a4e0a3c5e4cdab099a7841efb87e2a9",
+   "size": 20501
+  },
+  "modules/sync/settings-sync.js": {
+   "exec": false,
+   "sha256": "86f83c9458f7491081908b4d739b8039929391240b9542f316956b1ebe7aade5",
+   "size": 4092
+  },
+  "modules/upscale/module.js": {
+   "exec": false,
+   "sha256": "06ff61bb581495fb2dba70c7f07ba959135ecd425b01ef898c113db2d4f820b6",
+   "size": 488
+  },
+  "modules/upscale/module.json": {
+   "exec": false,
+   "sha256": "a4708802b0a232570fa4f3e3279c19874a050bda40aa12d45b1dcf0e8f6863d7",
+   "size": 975
+  },
+  "modules/upscale/server/__init__.py": {
+   "exec": false,
+   "sha256": "5987eef21212f5cf0bffe8879e073724c6e3e1c9a86a1c15d00698fc0b18ded1",
+   "size": 81879
+  },
+  "modules/upscale/server/settings.py": {
+   "exec": false,
+   "sha256": "c042681cd60fb2c1a81fb769d841c7b540f77bc9dab1c66d9f04808370244151",
+   "size": 9488
+  },
+  "modules/upscale/settings-upscale.js": {
+   "exec": false,
+   "sha256": "6ddf0aeee31a972d4184579f1f7852622383e86d01813a9a79d977a2f13dceab",
+   "size": 2968
+  },
+  "modules/upscale/upscale.js": {
+   "exec": false,
+   "sha256": "dcbc703131811598c2736610c23c3a255be92ef8339ec12465bf22a7ab3ebe30",
+   "size": 27706
+  },
+  "modules/visualizer/conductor.js": {
+   "exec": false,
+   "sha256": "c11d0bba7504821c93ea8a74325e096fe625b1d201251459051a7066dabd05b3",
+   "size": 4292
+  },
+  "modules/visualizer/design.js": {
+   "exec": false,
+   "sha256": "64c19dfdd1e939a5c1148c7bf5a24d903f758b8d888de628e468b39c1c020265",
+   "size": 5793
+  },
+  "modules/visualizer/genres.js": {
+   "exec": false,
+   "sha256": "e3cc15832907815bd91a69a748f6608e1873baa82d33b3b38e147755e43dd7ac",
+   "size": 28296
+  },
+  "modules/visualizer/module.js": {
+   "exec": false,
+   "sha256": "65fc10fd3122a1c98447ab5c16faa00e1bcab070e6fc7c58cab39c9cb4266bc5",
+   "size": 1523
+  },
+  "modules/visualizer/module.json": {
+   "exec": false,
+   "sha256": "06569111e24f9e0e591c7a7b2482f8a406a2938d8c5a5d55cd5e3b02c035e95c",
+   "size": 562
+  },
+  "modules/visualizer/preset-tweaks.js": {
+   "exec": false,
+   "sha256": "6e9a8881251c4fde89b76e4d3b8ca785d61b8d668fe81145fb7faf4e697f2e00",
+   "size": 14277
+  },
+  "modules/visualizer/presets-curated.js": {
+   "exec": false,
+   "sha256": "673278816744091da1f094526e8e223d4e644cea8375fe921318c17243588f79",
+   "size": 62122
+  },
+  "modules/visualizer/presets-genres.js": {
+   "exec": false,
+   "sha256": "91006a4dfecde28cbac15eddaf77d2990dd992cf450e154cec497b7416333207",
+   "size": 842432
+  },
+  "modules/visualizer/scenes.js": {
+   "exec": false,
+   "sha256": "83204e17aa14dc1cf3aabe0f416105642b319aed0fbf1964bc259ec43100e58a",
+   "size": 305790
+  },
+  "modules/visualizer/strands.js": {
+   "exec": false,
+   "sha256": "ccb712e128e28018d37038523eb8a3e4b8f5d0695e245bcc51941d9a0f2f4b01",
+   "size": 29258
+  },
+  "modules/visualizer/vendor/butterchurn.min.js": {
+   "exec": false,
+   "sha256": "4e67421bc18d48fac4a6ff4e69e2778f770737fbdd4e323438da154085b4818d",
+   "size": 192520
+  },
+  "modules/visualizer/visualizer.js": {
+   "exec": false,
+   "sha256": "2a31f40bc3a27beba422642bd39f5d920db5f35d1440a31f3535f6d39efc89e7",
+   "size": 32673
+  },
+  "modules/vr/app.js": {
+   "exec": false,
+   "sha256": "038993dba87f2af0c5028c39e64a88c104bc1a2434be606c98c5be4af4e5239c",
+   "size": 100863
+  },
+  "modules/vr/autoconvert.js": {
+   "exec": false,
+   "sha256": "db64f8ffe267e9939e4da7fd0bd25b419396c593a94b8d8270b58ea60247dbce",
+   "size": 5123
+  },
+  "modules/vr/discovery.js": {
+   "exec": false,
+   "sha256": "a31ff072ca02bd0bc5880e63008ca2d84bb2e586b2f96fa5ad13cfc5d305e314",
+   "size": 6234
+  },
+  "modules/vr/env_common.js": {
+   "exec": false,
+   "sha256": "d388d7489cccb207bfa73834d98f287e749e98e61f2b8427b60b428db022f928",
+   "size": 12215
+  },
+  "modules/vr/env_station.js": {
+   "exec": false,
+   "sha256": "bf9217aca913ee5a63968f8ebecd02fe1fdf1081dfeba2082e807433b1f40c2c",
+   "size": 56480
+  },
+  "modules/vr/env_station_places.js": {
+   "exec": false,
+   "sha256": "a6e1e1b323a6422bf4a0bb5fcdb8bc41b81b8728954f436d8631d4f03450891b",
+   "size": 36541
+  },
+  "modules/vr/environments.js": {
+   "exec": false,
+   "sha256": "3e6120fbf41fb1a82b3addc7b2000a457a8eb0c6ebcca660f276c930d79bb3e1",
+   "size": 13179
+  },
+  "modules/vr/host.js": {
+   "exec": false,
+   "sha256": "5a3c08095cadb672283e23c50b8dce072b3d081705c4e6da857295a70691f14f",
+   "size": 24859
+  },
+  "modules/vr/layout.js": {
+   "exec": false,
+   "sha256": "b2150f5762a0a89050143933d6181402e7471669ccc4c4fbf69b3a92ef4240f4",
+   "size": 8575
+  },
+  "modules/vr/loader.js": {
+   "exec": false,
+   "sha256": "16377afedfe527d2cde51bbb20560972bc40145a597057cc398fbdc655a57367",
+   "size": 7186
+  },
+  "modules/vr/logic.js": {
+   "exec": false,
+   "sha256": "0a517251222f99c6503a383e9cf2a568a336882d70a00df648331838bd6640c8",
+   "size": 33871
+  },
+  "modules/vr/module.js": {
+   "exec": false,
+   "sha256": "c759a3d1db7de650be92e016fa7c8b785d7ccc53c6e40a3f8240e45ac4ee362a",
+   "size": 511
+  },
+  "modules/vr/module.json": {
+   "exec": false,
+   "sha256": "7bc0660efb4c16506b9d6d1d9b3a76822c8ea5ebf824a4db30456e3395c03ea4",
+   "size": 2265
+  },
+  "modules/vr/nav.js": {
+   "exec": false,
+   "sha256": "1612d163be8a55c70569731d92d2bb7a32f619c51f428e1b46fe0d8d097e17c7",
+   "size": 6647
+  },
+  "modules/vr/page.js": {
+   "exec": false,
+   "sha256": "69f30b9809e6fd4de50dc938ece552a91abb25e6ad5afafbfa83b74dc1177a36",
+   "size": 10363
+  },
+  "modules/vr/party-vr.js": {
+   "exec": false,
+   "sha256": "975584927908b57ccf045dc62a4c096921f3c637045305a3b145125cbba063f5",
+   "size": 22825
+  },
+  "modules/vr/scene_cinema_centre_default.webp": {
+   "exec": false,
+   "sha256": "3c0ff1f01fa2d827a39b589906d48d624cf3cc485b5b432ac5919cbd85046afe",
+   "size": 6166
+  },
+  "modules/vr/scene_stars_field_default.webp": {
+   "exec": false,
+   "sha256": "913a338235a3118026c5e3d185871e78ed680aed0af0600eaa0e1a1d784a0418",
+   "size": 2544
+  },
+  "modules/vr/scene_station_bay_default.webp": {
+   "exec": false,
+   "sha256": "dc1298257c4fa8f38ca3f9cd2effbe756dfb1229083ac269f397e1f4a66317de",
+   "size": 2946
+  },
+  "modules/vr/scene_station_cinema_default.webp": {
+   "exec": false,
+   "sha256": "624b51f3fb54840aecc1dba5b84bca454fdb653ea159185e6f247f486b79789f",
+   "size": 5776
+  },
+  "modules/vr/scene_station_hub_default.webp": {
+   "exec": false,
+   "sha256": "cd1c1e7a12e0fffff85d4134fa6ad45c12315c7f89fe4d2b35b2aee4abed6252",
+   "size": 5698
+  },
+  "modules/vr/scene_station_observation_day.webp": {
+   "exec": false,
+   "sha256": "6518eb7a819f74cc98a3f14768d4069a93e90aab612260fd0f585493177c0e6f",
+   "size": 7126
+  },
+  "modules/vr/scroll.js": {
+   "exec": false,
+   "sha256": "4ed957b3313779a5239ab0daf90838ad0909a249fbfad41f5e8d0c2ea050a31d",
+   "size": 4073
+  },
+  "modules/vr/search.js": {
+   "exec": false,
+   "sha256": "c239168da0f088ba6fbe34bb34ada5b15da4b92845a701072dc98a0b5792562c",
+   "size": 26163
+  },
+  "modules/vr/settings.js": {
+   "exec": false,
+   "sha256": "1cc7dbfb409daf7dd88e986e08f5bef8798df0c6e620930d65b02efa3c3a3ffe",
+   "size": 25453
+  },
+  "modules/vr/share-vr.js": {
+   "exec": false,
+   "sha256": "2fdf16588861cd3f4b99df493e67983912db62b963f25d2b273aaa79b71e181b",
+   "size": 5064
+  },
+  "modules/vr/sources.js": {
+   "exec": false,
+   "sha256": "6475ab0bf8eff040c275eadaaef1a80e7fd9b2bed75aa69e716feefdb6641306",
+   "size": 13657
+  },
+  "modules/vr/station_clouds.webp": {
+   "exec": false,
+   "sha256": "e65ab92246ae6830110452d2e2e9c2cda5faf47c508bc231ffdc0bbda01006fc",
+   "size": 107462
+  },
+  "modules/vr/station_sky.webp": {
+   "exec": false,
+   "sha256": "08a3fbb8cbadd82cb3f49d45e4170cfe4ae2ff108acd0d1d2cef347cbc8ecbad",
+   "size": 118530
+  },
+  "modules/vr/stereo-screen.js": {
+   "exec": false,
+   "sha256": "56982c049d58cf364d05092a6b87d610d96a96954703d1c0583d1b4df9026057",
+   "size": 45633
+  },
+  "modules/vr/ui.js": {
+   "exec": false,
+   "sha256": "b8fcd1b5b71a654865b4d1293ae90139a01baee27a8b218882d44976a42de340",
+   "size": 15794
+  },
+  "modules/vr/vendor/three.LICENSE.txt": {
+   "exec": false,
+   "sha256": "4c40a1ef62450b857c3b2aaf294936304cd552d965fbcd9d32d4c5bcf4ba4454",
+   "size": 1081
+  },
+  "modules/vr/vendor/three.module.min.js": {
+   "exec": false,
+   "sha256": "08fd7545d13d2c7fb65ab691530a802dafefd638596501854f267d0fb13c39e7",
+   "size": 691648
+  },
+  "modules/vr/vr-launch.js": {
+   "exec": false,
+   "sha256": "7a75dcb320586211f62b2f8a3a348610b1d373636c40a41e1ad9d0b44de4c454",
+   "size": 5084
+  },
+  "modules/vr/vr-logic.js": {
+   "exec": false,
+   "sha256": "2093391a69447184f4d279cb918bf1b33f7c53f646db695a075a0869770d87a3",
+   "size": 13359
+  },
+  "modules/vr/vr-viewer.js": {
+   "exec": false,
+   "sha256": "69e8587b4ff7a057cd4a00d87b29763563bcce9414c3def7df09ff63c5eafff2",
+   "size": 1554
+  },
+  "modules/vr/vr.html": {
+   "exec": false,
+   "sha256": "de7f44f4dc175110482f1e5b6e628a18743b31be78e826e03601561e66428a7d",
+   "size": 6089
+  },
+  "modules/vr/wall.js": {
+   "exec": false,
+   "sha256": "f059ecb2a3b0356892b6bec77b58c53f6a760d6dec6f5e6fbc5b05fa96d78fa0",
+   "size": 23514
+  },
+  "modules/vr/watch-app.js": {
+   "exec": false,
+   "sha256": "80be859d5fc20a2a3fed9aa37f6650b370d912e4a14ca3b64cdb5ba719f92e29",
+   "size": 64298
+  },
+  "modules/vr/watch-entry.js": {
+   "exec": false,
+   "sha256": "629507e9f48090f5d3827e3f08ed68d8f1319e8b101c71382789f1fba83b6f6c",
+   "size": 2666
+  },
+  "modules/vr/watch-logic.js": {
+   "exec": false,
+   "sha256": "0afefa0b3822582c94132a7610ebcc0af20177a0b24984d1c987a6d506983ffd",
+   "size": 17297
+  },
+  "modules/watch/module.js": {
+   "exec": false,
+   "sha256": "848728bce7a542288b7389b5fd532ff273d22546da16710edf6ff49937d75aaa",
+   "size": 479
+  },
+  "modules/watch/module.json": {
+   "exec": false,
+   "sha256": "1b4cf6abb6fb7d1bf10df47eec151fddde63c776b19e10306ba7a7a44fb32068",
+   "size": 944
+  },
+  "modules/watch/server/__init__.py": {
+   "exec": false,
+   "sha256": "8a535d37597d85560e7449942c208373b413443ab6aa14dffb84e56a9e07aaa8",
+   "size": 31361
+  },
+  "modules/watch/server/watch_library.py": {
+   "exec": false,
+   "sha256": "01ecd3a147f1aca2da20b3a5adc8fd5f2abd09c3f59222c85c2c6df62329ec08",
+   "size": 35651
+  },
+  "modules/watch/server/watch_metadata.py": {
+   "exec": false,
+   "sha256": "52262d3d24d18047c5c302bb013f5a19618817f6dd4471637612aa3eda027ba2",
+   "size": 42581
+  },
+  "modules/watch/server/watch_skip.py": {
+   "exec": false,
+   "sha256": "20d18b32ce0bbcaa1db6d5bd0438f2a26f9b6d74705f2460b53dcd0751dfadf6",
+   "size": 19117
+  },
+  "modules/watch/settings-watch.css": {
+   "exec": false,
+   "sha256": "372cd2bd047a653b52404f43e09d4492dddcd0e3cf9bfc5585b9fab81a3173c1",
+   "size": 785
+  },
+  "modules/watch/settings-watch.js": {
+   "exec": false,
+   "sha256": "37dee865cafcf97548bba0beb878628d22c7a6a7fd3fed30a0fd961806a86163",
+   "size": 15772
+  },
+  "modules/watch/watch.css": {
+   "exec": false,
+   "sha256": "ca0dc5e51339ee8d15f42981b6c740c9152c291f43507ff92b91d394c6c66789",
+   "size": 29907
+  },
+  "modules/watch/watch.html": {
+   "exec": false,
+   "sha256": "75031d4030ede932f516c09cc26b74713db761054ff8efe2945530a42bb6cbad",
+   "size": 4358
+  },
+  "modules/watch/watch.js": {
+   "exec": false,
+   "sha256": "66dc0e3f1cdfdd7d51ef1140bb3be2b777c3ca62985dbd2d2efcd74cabd3476f",
+   "size": 67747
+  },
+  "music_dedup.py": {
+   "exec": false,
+   "sha256": "c444f58450c14a29ecf3fa8004962d02d6d1f9b43ef897d8f1b8f84065247c1b",
+   "size": 11084
+  },
+  "music_names.py": {
+   "exec": false,
+   "sha256": "f4808a2039027309a9ab2ceae88ebd88fb049f03ce8646b8ab5bb67980af9edf",
+   "size": 1262
+  },
+  "phone_ingest.py": {
+   "exec": false,
+   "sha256": "c123b267d3f75f84146d4930297f9b3838bb9a9996341b4a9e746190f1a4002d",
+   "size": 30302
+  },
+  "post_stitch.py": {
+   "exec": false,
+   "sha256": "40bc2748f199740b5fff140926502455c97d7242cbda6678993dfcf2c4033688",
+   "size": 12080
+  },
+  "recent_media_store.py": {
+   "exec": false,
+   "sha256": "e7e6f44ea8ca6aac10b0b6c0b32eb587ae8efa668a1c9470a17141c9688f2cf4",
+   "size": 6175
+  },
+  "refresh_song_inodes.py": {
+   "exec": false,
+   "sha256": "2c5a0fedb0c3559aa51143c52a5490af5f3d921564bdd61f88f6b7e122ae7083",
+   "size": 4064
+  },
+  "rename_backlog.py": {
+   "exec": false,
+   "sha256": "8fc0490ecff84b4dabc5974ace8671433cf52ba2d968376aaa8dee6f2bf0546d",
+   "size": 4316
+  },
+  "required_installs.sh": {
+   "exec": false,
+   "sha256": "499e655613334bc799c4990b2f5386d3bf6086be020bff7756908a5fa9076c59",
+   "size": 821
+  },
+  "requirements-vision.txt": {
+   "exec": false,
+   "sha256": "25be0d275969c9c938ebe423d1be11b34353250a962bc7fc7f84b74a129c2150",
+   "size": 844
+  },
+  "requirements.txt": {
+   "exec": false,
+   "sha256": "822a20ccf4dc580196b9610f341739017b5c754858ccc20214a17c9d236e239c",
+   "size": 386
+  },
+  "safe_restart.py": {
+   "exec": false,
+   "sha256": "1600e47cd551d5ee85668286ddf3967d1a5ffd29692d96a9dbc969f11a74fd29",
+   "size": 6871
+  },
+  "search_order.py": {
+   "exec": false,
+   "sha256": "19aead8512ec72a05acfb5566afce5ebbf79b1a8b796014e9cfa000ddb2af0f5",
+   "size": 6027
+  },
+  "server.py": {
+   "exec": false,
+   "sha256": "f52a763d879d332cb982dc2fc55762bc4532c4baad740c20bde2625b41508ae0",
+   "size": 500938
+  },
+  "setup_vr_share.sh": {
+   "exec": false,
+   "sha256": "afdaa6fcb5c335d93ec0ed318b663543c91e848f917a6503a37dec8885826989",
+   "size": 1757
+  },
+  "song_content_dedup.py": {
+   "exec": false,
+   "sha256": "3bc01911f57056d4c36895e15ef1643300e5f9e1246826115ab2f365f43ccf5c",
+   "size": 11254
+  },
+  "steam_frame/README.md": {
+   "exec": false,
+   "sha256": "767b1025f7a2f68558c9fd59317eb82463bfe6848ea4c52d1e3b694e739d1e0b",
+   "size": 1348
+  },
+  "steam_frame/atrihord-screenshot-sync.py": {
+   "exec": false,
+   "sha256": "3f8483e1908b1b2b43c6df45586caeba1c3381a6beba9f0dd1483402e80da26d",
+   "size": 4458
+  },
+  "steam_frame/atrihord-screenshot-sync.service": {
+   "exec": false,
+   "sha256": "10a5e383a1ef6741e577121923dee011da85d5115d19a72b91dedc36d940154f",
+   "size": 273
+  },
+  "steam_ingest.py": {
+   "exec": false,
+   "sha256": "f9e11857b9f0333469f2ee300e2549451a9b9f4bfbca13860bb011eb56338613",
+   "size": 3267
+  },
+  "stereo_names.py": {
+   "exec": false,
+   "sha256": "6eccfb809eeea3d701614b62f3bddc566781287463c9e7cb70bc578150990d02",
+   "size": 1334
+  },
+  "system_packages.txt": {
+   "exec": false,
+   "sha256": "f579e9a498ccd3eb3fb425aa69ee39d2f5f263b72dffeb01b57a2be39d72caea",
+   "size": 373
+  },
+  "tests/server_checks/api_tokens_check.py": {
+   "exec": false,
+   "sha256": "3fd6ff1bcca0d7ebdd4c6a96075d16d68648b62e11cc8b03768bb3bf16ee7837",
+   "size": 10688
+  },
+  "tests/server_checks/beatsaber_gen_check.py": {
+   "exec": false,
+   "sha256": "eec0fef109ff95848347d441cf4a0a77510ee4fc6c61502142840e378f12ee95",
+   "size": 20908
+  },
+  "tests/server_checks/beatsaber_levels_check.py": {
+   "exec": false,
+   "sha256": "efa6ee48cadd06169b430793c65ac390c48f27f55343a1650180dcb5dce1d9b7",
+   "size": 11862
+  },
+  "tests/server_checks/bridge_download_check.py": {
+   "exec": false,
+   "sha256": "a7ce2fe984a3e85128c5222c1a7a821c2a3c38df9ab286330a7b2d293c1afcb6",
+   "size": 2435
+  },
+  "tests/server_checks/character_blacklist_check.py": {
+   "exec": false,
+   "sha256": "8615409fd6a9f971c11de3e94de799e7fe5b27d5375a128c35fb21d6bca2dc72",
+   "size": 22080
+  },
+  "tests/server_checks/content_check.py": {
+   "exec": false,
+   "sha256": "ecac577f6ece8c3b855de1987ae876906dd2f344bd3afb8f29bc6084df7a6410",
+   "size": 15955
+  },
+  "tests/server_checks/core_update_check.py": {
+   "exec": false,
+   "sha256": "fde57d9ea4f5760bb5abf37d23e788192161db041e9798fdc8d901bfdd27e6ff",
+   "size": 41670
+  },
+  "tests/server_checks/cover_server_check.py": {
+   "exec": false,
+   "sha256": "82a706b8bba4595fff67ee9d96ca4ee3b7d437adb32df1396318827dc3c47c84",
+   "size": 44228
+  },
+  "tests/server_checks/dedup_check.py": {
+   "exec": false,
+   "sha256": "eae0d1ff4bcb653f3d3b27ccd863a03d7818578db7ed595a2265681dc2bf1c7c",
+   "size": 8867
+  },
+  "tests/server_checks/dimensions_store_check.py": {
+   "exec": false,
+   "sha256": "ea6b2527c87525e81b2597b0b4ee6f32f9eb8a5eab4c8fe6e0ead05a419fc785",
+   "size": 5892
+  },
+  "tests/server_checks/discovery_snapshot_check.py": {
+   "exec": false,
+   "sha256": "1562b3eced72f9125f1357334ec5636a4c29fde84b6e4e06e61c3d4fbd9715fe",
+   "size": 5322
+  },
+  "tests/server_checks/downloads_check.py": {
+   "exec": false,
+   "sha256": "7c79dbc9f496dfabfd01a963ae0d47844981b0d9fe91b23f6dcff9dd45db0d98",
+   "size": 73255
+  },
+  "tests/server_checks/dual_check.py": {
+   "exec": false,
+   "sha256": "5e969d553af47df050e64a2be72753497bdfa46544862165f3d21e239c5b220f",
+   "size": 12808
+  },
+  "tests/server_checks/extractor_check.py": {
+   "exec": false,
+   "sha256": "605932211960add028615eeb749b800ef598facccc5285a4ceec86addd472e56",
+   "size": 5799
+  },
+  "tests/server_checks/face_thumb_check.py": {
+   "exec": false,
+   "sha256": "ea7daec2c84633e02bcb5b322cfdda04c5837dcd73e1811901b8ff8d7a9c0299",
+   "size": 5372
+  },
+  "tests/server_checks/favorites3d_check.py": {
+   "exec": false,
+   "sha256": "acc59c5fcb54be834674d775e69312d4791cb4acf12346b1b7967ebf538478f1",
+   "size": 28437
+  },
+  "tests/server_checks/favorites_check.py": {
+   "exec": false,
+   "sha256": "b1356756c50f280ba30f8f4ed9c896aed0d8d0aa0f53521ead60782f9399c015",
+   "size": 11636
+  },
+  "tests/server_checks/genre_map_check.py": {
+   "exec": false,
+   "sha256": "8d284c8931e7f24038ca4c93aa64ead2fa5c6f05fd34c46e5a2ab02b33922db2",
+   "size": 7346
+  },
+  "tests/server_checks/genre_server_check.py": {
+   "exec": false,
+   "sha256": "bb7259243d473ba0036e06aaebda2c3ef8a3a9fe08dd501e28f461c77cc43a97",
+   "size": 9467
+  },
+  "tests/server_checks/gpu_setting_check.py": {
+   "exec": false,
+   "sha256": "1c69cb69f626759de3af4807e137bdfb3a962eca11186971602640d862bad480",
+   "size": 19868
+  },
+  "tests/server_checks/image_dedup_check.py": {
+   "exec": false,
+   "sha256": "ac2a04aa37a22d435d921758d93cc26f57eae21ab400c8c2970e79b27272217f",
+   "size": 30126
+  },
+  "tests/server_checks/image_search_check.py": {
+   "exec": false,
+   "sha256": "565a2bb6309d29cffe80e460ed53bf49755bb50272e19934a6aa6bc4793da981",
+   "size": 9754
+  },
+  "tests/server_checks/instagram_check.py": {
+   "exec": false,
+   "sha256": "2838face027cf39ff60c6c47e007d5ed964b01039b5458422dcb78285557a813",
+   "size": 4475
+  },
+  "tests/server_checks/install_wizard_check.py": {
+   "exec": false,
+   "sha256": "6addff5b02ce807f6cc7251ddda94e22323ffa9ff0b91e5cdf36a83f3937369c",
+   "size": 43137
+  },
+  "tests/server_checks/interp_server_check.py": {
+   "exec": false,
+   "sha256": "73d1f75536cc079db45bd416f88c4406aca5e8fdd6a5849da7c33aeefbba5144",
+   "size": 28459
+  },
+  "tests/server_checks/keep_server_check.py": {
+   "exec": false,
+   "sha256": "4aa27315bcc167301c94c525464e28d29026eed8840eebffbe966c1dd4c394fe",
+   "size": 8063
+  },
+  "tests/server_checks/listened_check.py": {
+   "exec": false,
+   "sha256": "4e28f989bbea58190081712fd626b10dfde2f5ba528a2de106b846dfc23190f9",
+   "size": 12381
+  },
+  "tests/server_checks/live_check.py": {
+   "exec": false,
+   "sha256": "19f2ac207f0aa4bcd5da80e61f5b0bee999b1914b304397d4839f22458694f97",
+   "size": 4111
+  },
+  "tests/server_checks/loudness_check.py": {
+   "exec": false,
+   "sha256": "e5e93a0ef2b877dc41b2513b26360470a82a715556f5352433c4cf014f4cd79a",
+   "size": 8486
+  },
+  "tests/server_checks/mainface_check.py": {
+   "exec": false,
+   "sha256": "d02fb93c13d44c36f60f858cbf9fb41d3bae6ba4f7499dfe1796427335ea853f",
+   "size": 11056
+  },
+  "tests/server_checks/media_tracks_check.py": {
+   "exec": false,
+   "sha256": "ea459ae268e8b28782aeb0eb404b121cb3af3fae62b43183b4285f720d64975a",
+   "size": 24240
+  },
+  "tests/server_checks/modeloverride_server_check.py": {
+   "exec": false,
+   "sha256": "9ee490f1c4eda792ab5527a3a099bf5b49a7c16c71dbcd48fd6b5decb0cf0fbf",
+   "size": 11895
+  },
+  "tests/server_checks/modelpick_server_check.py": {
+   "exec": false,
+   "sha256": "015bf38ae8b9c0fdc01a12a7b2157e4061379db091666eeb1f1dee7a75f45c48",
+   "size": 10974
+  },
+  "tests/server_checks/module_host_check.py": {
+   "exec": false,
+   "sha256": "d5aa3ebff7a6c55d59ec6d734cd265752324acd1021bd13dd0a0c186154cd12a",
+   "size": 46982
+  },
+  "tests/server_checks/module_manager_check.py": {
+   "exec": false,
+   "sha256": "3c72c023d7fabb51431ab9e6dca5a5b061942001a42c591256b47465b3c58d3c",
+   "size": 25559
+  },
+  "tests/server_checks/module_part.py": {
+   "exec": false,
+   "sha256": "7435a9e44dde6890b112b89cecc4220f93b7827c328547894d5864119c95c077",
+   "size": 14509
+  },
+  "tests/server_checks/module_setup_check.py": {
+   "exec": false,
+   "sha256": "7ee7c47cbd0febbf31dadb98f97e69d4b9df49bac54e8e992a2b2d714c319902",
+   "size": 38828
+  },
+  "tests/server_checks/modules_server_check.py": {
+   "exec": false,
+   "sha256": "a84aabf4a01257a9ac525e55bb35472de1db4cc349cd2f68e01f1d007398000d",
+   "size": 37200
+  },
+  "tests/server_checks/multi_download_share_check.py": {
+   "exec": false,
+   "sha256": "3fe66b5bea79c2c6c50bc6431933b81850f7cdcad69ec5b371b3abf2f60b4b7b",
+   "size": 11517
+  },
+  "tests/server_checks/music_bake_check.py": {
+   "exec": false,
+   "sha256": "02e96026d93578df8684a7fe1f6811d7b93ec7649cabc17fd7eaa776d9dce637",
+   "size": 3799
+  },
+  "tests/server_checks/music_check.py": {
+   "exec": false,
+   "sha256": "1b4abb7ed74da87a140455416872fa225ca46381935bccbffcb338f7bade2ce2",
+   "size": 54591
+  },
+  "tests/server_checks/music_search_check.py": {
+   "exec": false,
+   "sha256": "3a7a0c332e154d6e66d7d93afcd3346ad44646b3637625b081ebab673ee6644a",
+   "size": 15147
+  },
+  "tests/server_checks/music_site_check.py": {
+   "exec": false,
+   "sha256": "5b5b6421babcc5892ecfda2986d140a9d6709125d639cf8a0079652c32b19e55",
+   "size": 70657
+  },
+  "tests/server_checks/music_titles_check.py": {
+   "exec": false,
+   "sha256": "ff5421661d03de7e9d6e9d7f4d8f9b9c571a1108b991a965997dfdf6f3df5b77",
+   "size": 7345
+  },
+  "tests/server_checks/music_upmix_render_check.js": {
+   "exec": false,
+   "sha256": "c1f1d46bc918eaa965687d786f1139054165c3f9fe81fc0312a721b7b34da593",
+   "size": 6966
+  },
+  "tests/server_checks/names_pass_check.py": {
+   "exec": false,
+   "sha256": "8e9c0a5456e7971a90dfc7cd641269497623121778149c921c5400fd10d199f3",
+   "size": 7712
+  },
+  "tests/server_checks/orient_index_check.py": {
+   "exec": false,
+   "sha256": "4c1cd512c29eceec9d95d78dbd247423c17fc4010ca0261325c94a876af76053",
+   "size": 6112
+  },
+  "tests/server_checks/party_check.py": {
+   "exec": false,
+   "sha256": "d049b2a49294873019ccf578563dfc8e68cea196ed44f937ba51feb18c298129",
+   "size": 49057
+  },
+  "tests/server_checks/person_similar_check.py": {
+   "exec": false,
+   "sha256": "6bd84d118960a6cb7cfe87416dab4685837a5067e340da29936072efd689a9af",
+   "size": 32074
+  },
+  "tests/server_checks/phone_ingest_check.py": {
+   "exec": false,
+   "sha256": "9ff7b65d81f7bf37481863ff4dd03c60e280659b315e935c7bc3bd3fefef313c",
+   "size": 25370
+  },
+  "tests/server_checks/photomodel_server_check.py": {
+   "exec": false,
+   "sha256": "b9a9e031823a59da15d5726c28e9db0790bfa85ca12d47a7da24485a1918eabe",
+   "size": 11514
+  },
+  "tests/server_checks/pixiv_follow_check.py": {
+   "exec": false,
+   "sha256": "faa3a45736b3ad37c7768385c6748bc6ce9bc13b93925db8c4c8351250c70520",
+   "size": 17435
+  },
+  "tests/server_checks/pixiv_tag_sync_check.py": {
+   "exec": false,
+   "sha256": "dd72e0fc386f6f31b6fb779066fd6a8f6745a8aa7ac665b474fe33e3fe1b79c2",
+   "size": 9512
+  },
+  "tests/server_checks/release_check.py": {
+   "exec": false,
+   "sha256": "357b8623f7540e28ed263623e18ec50b4630fca902cd0e5d4c1137b9ae647ce6",
+   "size": 13875
+  },
+  "tests/server_checks/restart_check.py": {
+   "exec": false,
+   "sha256": "66b4263934b02c834c4330b244fd157a4b7fe95e20d4d5d2c274ac9520da5436",
+   "size": 17094
+  },
+  "tests/server_checks/review_check.py": {
+   "exec": false,
+   "sha256": "95657519030532b3470d167e9430f2c9f63958b390873481f4d92d97073b2a4c",
+   "size": 102465
+  },
+  "tests/server_checks/review_rules_before.py": {
+   "exec": false,
+   "sha256": "d25b5cd3f342b1d777c98a0c7ebe40e276d630b5d65b8a9e831f2cced85617f8",
+   "size": 13945
+  },
+  "tests/server_checks/rotation_server_check.py": {
+   "exec": false,
+   "sha256": "da9daecbebc1f5b46a7397357939a9aa32e8db211b8912542580b75277816737",
+   "size": 19702
+  },
+  "tests/server_checks/run_all.sh": {
+   "exec": false,
+   "sha256": "4a4cdbe18fcb95103e25de8b4005dea0093db3e0faa1e5fd8eefe0912ae52ce2",
+   "size": 5473
+  },
+  "tests/server_checks/safecover_check.py": {
+   "exec": false,
+   "sha256": "0b1242ae58e81a39edf2ee7caef6fb7f03cccd1752210a8a8acbe534645d169d",
+   "size": 11116
+  },
+  "tests/server_checks/search_check.py": {
+   "exec": false,
+   "sha256": "7081fe2d2dd57377499f9f984272fc1b388d891728fc82458803afefee9ee9a7",
+   "size": 11454
+  },
+  "tests/server_checks/search_order_check.py": {
+   "exec": false,
+   "sha256": "37dbee0109cca13fcf9da0019c6785a4357c5b12667c22391b24203a96d6a235",
+   "size": 7530
+  },
+  "tests/server_checks/settings_server_check.py": {
+   "exec": false,
+   "sha256": "9145183fae316271805c7a7feb24faeb894fdcbe6653b324b7ce91f608b43435",
+   "size": 18287
+  },
+  "tests/server_checks/shares_server_check.py": {
+   "exec": false,
+   "sha256": "2defbf6a5af535bc587d91d8f77aabdc0800f7732869da9c4e3b25fb69f5b292",
+   "size": 18026
+  },
+  "tests/server_checks/shareup_server_check.py": {
+   "exec": false,
+   "sha256": "85ee976417fb93c3a11b6ffabe64deddaf81184f4eb9a5f7f70132234c88cc01",
+   "size": 14960
+  },
+  "tests/server_checks/skip_check.py": {
+   "exec": false,
+   "sha256": "9077e2e71e7285d226972a9217dcbbe5da3d1baadc189dcdb88c41fbb2976ee4",
+   "size": 4292
+  },
+  "tests/server_checks/song_merge_check.py": {
+   "exec": false,
+   "sha256": "cfa865e70842e6495af758d16bb276e29e14ba69dd1383cb10c24b3bd7184e5e",
+   "size": 38267
+  },
+  "tests/server_checks/song_merge_plan_check.py": {
+   "exec": false,
+   "sha256": "d9123ce080ff548f860b1e1b30f61deb1f543c9cad626c3036d72026e372407f",
+   "size": 7166
+  },
+  "tests/server_checks/songcovers_check.py": {
+   "exec": false,
+   "sha256": "10f1b8346277c78b6dc88859698592e01a81afae30409456a5991dd98090c5a7",
+   "size": 23641
+  },
+  "tests/server_checks/songlinks_check.py": {
+   "exec": false,
+   "sha256": "292d6e8c52dab3eea88a76bb5a1d754a010227a1e24e8452ed483a8cdea0bd3a",
+   "size": 12238
+  },
+  "tests/server_checks/state_save_check.py": {
+   "exec": false,
+   "sha256": "6a963679b1ef9690fc7b78cd219a0d71bad2cc9e1452b8536a1db841470d0171",
+   "size": 3054
+  },
+  "tests/server_checks/static_guest_check.py": {
+   "exec": false,
+   "sha256": "8fa106a8b1de40bbd41ffbb3cbcb2eaf8138e41147ac29d550163260ca619ccf",
+   "size": 11343
+  },
+  "tests/server_checks/stereo3d_check.py": {
+   "exec": false,
+   "sha256": "f29cae757f7415a86e12522007902b532580a2cc02e572bc87622f23792f1be7",
+   "size": 110777
+  },
+  "tests/server_checks/stitch_check.py": {
+   "exec": false,
+   "sha256": "e1e128c039ca8aa6bbd7f686a3e864b0a69ae554c857d55bc2ea3b8837d74b63",
+   "size": 20290
+  },
+  "tests/server_checks/storage_server_check.py": {
+   "exec": false,
+   "sha256": "ab2346301d756bd616e437e93a0aa69cb7e1ae0fa0598a322acb9fa7fe3b5f7d",
+   "size": 4950
+  },
+  "tests/server_checks/subject_server_check.py": {
+   "exec": false,
+   "sha256": "4a29c5fdea4aecc081ea2d23bb4aff55ead8fe5d54510ad1d114120142103bbc",
+   "size": 13873
+  },
+  "tests/server_checks/sync_module_check.py": {
+   "exec": false,
+   "sha256": "1956d4d7cdd74c13af7ae4c7584b13effc342c11a4ed22ef3f6672643a19017f",
+   "size": 65883
+  },
+  "tests/server_checks/target_lufs_check.py": {
+   "exec": false,
+   "sha256": "e84586e3e0623aff41c7a07e69d963fdd5dd1a78ae1d9fd4105f20662a352aa9",
+   "size": 3457
+  },
+  "tests/server_checks/task_retention_check.py": {
+   "exec": false,
+   "sha256": "4072a61815ef0ebb181971c9967afee6f2946f26781f438da31e08675b53e9c4",
+   "size": 4402
+  },
+  "tests/server_checks/tool_health_check.py": {
+   "exec": false,
+   "sha256": "3c826ba28e50609272f743665a564a8aeeeb6ace1d5199fdd1632f7adf7ee453",
+   "size": 4740
+  },
+  "tests/server_checks/tool_updater_check.py": {
+   "exec": false,
+   "sha256": "4f29342f660c2fdd19c8e349d9aa7ce867b5d6865d1941709f09c09409a84ad1",
+   "size": 10654
+  },
+  "tests/server_checks/traversal_check.py": {
+   "exec": false,
+   "sha256": "bef8bda96acc8caab75b89b2fe59fca2024f2e27d799b564d8c9ea3b7435710c",
+   "size": 5584
+  },
+  "tests/server_checks/trim_audio_twin_check.py": {
+   "exec": false,
+   "sha256": "0d581206cf10d747fc637fd83907c1e10df741bfb8350feca3aa26312d255e9d",
+   "size": 6611
+  },
+  "tests/server_checks/trim_redo_check.py": {
+   "exec": false,
+   "sha256": "888f9b8ff22fba1b83229ed517a985d9f98399512bbb4d3569ceafbc2155e92b",
+   "size": 25561
+  },
+  "tests/server_checks/upscale_grain_check.py": {
+   "exec": false,
+   "sha256": "694895f01311216dcd33a00e53c33b7da05bbd1e17de87fed9c0b192837a11fe",
+   "size": 15318
+  },
+  "tests/server_checks/upscale_limit_check.py": {
+   "exec": false,
+   "sha256": "30886efb651f0ed3f8785d49d53f2b842de092eb8e756b55a40366e501d4b978",
+   "size": 13659
+  },
+  "tests/server_checks/upscale_module_check.py": {
+   "exec": false,
+   "sha256": "e7ffb38921c4d4998bf43a2d8dda46cae189535f4b51465e27e9b6dc8a7c1add",
+   "size": 22454
+  },
+  "tests/server_checks/upscale_ready_check.py": {
+   "exec": false,
+   "sha256": "d6d95881a61c3bfafb3b079addce267c06ffc12535b2cacca27bd6819f602b5d",
+   "size": 3347
+  },
+  "tests/server_checks/version_check.py": {
+   "exec": false,
+   "sha256": "9fc7974316fefad167e1d26398fd23e210a3975723bd3be97c14322b6736e890",
+   "size": 5324
+  },
+  "tests/server_checks/video_trim_check.py": {
+   "exec": false,
+   "sha256": "c06202d6daac10ceb57e76eba8fea68962932f9d43d7c52fb071950d84a9c0e9",
+   "size": 23070
+  },
+  "tests/server_checks/vision_gpu_check.py": {
+   "exec": false,
+   "sha256": "5b20f558fe085fd2af00d37aff68b7a60295dc8c2cc0487dfc5cad04590d6a5b",
+   "size": 12588
+  },
+  "tests/server_checks/vision_lock_check.py": {
+   "exec": false,
+   "sha256": "aefa1c85db499d8b23590f6dea3b7d34b340eac97cdc1497aff8eba365888ab7",
+   "size": 5904
+  },
+  "tests/server_checks/vision_names_check.py": {
+   "exec": false,
+   "sha256": "4bae2646adaf4a7c2b58cdb5307b5521487ad44e6c52d23485e8baf10dcff021",
+   "size": 5514
+  },
+  "tests/server_checks/vr_share_check.py": {
+   "exec": false,
+   "sha256": "f76e0f715aa5f67180650333a26d778eb0529edf884839b01efd73adb0e432a0",
+   "size": 17718
+  },
+  "tests/server_checks/watch_check.py": {
+   "exec": false,
+   "sha256": "04f36806778234e3fa84c44f85059fc79d89df1ed2bcc5cad78121dd5e641be5",
+   "size": 91303
+  },
+  "tests/server_checks/watch_metadata_check.py": {
+   "exec": false,
+   "sha256": "fa835d39353976f59910b29f0451094a6e5a553c884d408213a09bf22e3acde5",
+   "size": 19717
+  },
+  "tests/server_checks/watch_skip_check.py": {
+   "exec": false,
+   "sha256": "5dd999303b98d9b51b6d398b7890756c24024e468417782453e06595df23b63a",
+   "size": 4906
+  },
+  "tests/server_checks/worker_features_check.py": {
+   "exec": false,
+   "sha256": "c158a583741673b5382f4f7566483204a70e041f3bf156a41c95460fbe2cec8e",
+   "size": 13024
+  },
+  "tests/server_checks/worker_status_check.py": {
+   "exec": false,
+   "sha256": "b63e2effa4197eab5e8a7a10f32c81575d1e18d920e75e53b041cf10ebdbd780",
+   "size": 17344
+  },
+  "tests/server_checks/writeguard.py": {
+   "exec": false,
+   "sha256": "818eb9ff7ec5657bc386bfab768ce0649ce6795e7d9e9bbb4cbc8f7c145c0199",
+   "size": 5051
+  },
+  "tests/server_checks/ytdlp_skips_check.py": {
+   "exec": false,
+   "sha256": "e7e479389814154df6b8c96cacba281a5a2d6249716490716dfd33d2d68f8cf6",
+   "size": 16188
+  },
+  "tests/ui/face_name_preview_server.py": {
+   "exec": false,
+   "sha256": "f9b8588cb66fc802bd79931bf360155bebcd3b3b5423e573bf1e0cdbb15987b3",
+   "size": 5372
+  },
+  "tests/ui/module_pages.py": {
+   "exec": false,
+   "sha256": "e1a2de5ba92f1bc3354b6f5da91dae115acf06c39263cb0aa6b2b9492378ce41",
+   "size": 6032
+  },
+  "tests/ui/modules_settings_stub.py": {
+   "exec": false,
+   "sha256": "bb2333fe3809583b8102af5c180e8ba38ad61e3ea094749484444eddc798a8d8",
+   "size": 13741
+  },
+  "tests/ui/music_listened_ui_check.py": {
+   "exec": false,
+   "sha256": "44902ee000cc908f11e9c099b723ebe269ab1ec84e9942b6b8f69abf675d523e",
+   "size": 7520
+  },
+  "tests/ui/music_party_preview_server.py": {
+   "exec": false,
+   "sha256": "a3b7391b87b374562a742d05fe68594653d88bf8d82609042a6bb9074352929e",
+   "size": 7946
+  },
+  "tests/ui/music_party_ui_check.mjs": {
+   "exec": false,
+   "sha256": "f31278106bb8d9efa54398e4d5aed3f5e1fc58f00aad5c589da25e09eea70a68",
+   "size": 21117
+  },
+  "tests/ui/music_search_harness.py": {
+   "exec": false,
+   "sha256": "7607884b9a2c56e4631f84d99c577a33b9f126459e5899567cb1616aceb2b9b8",
+   "size": 9531
+  },
+  "tests/ui/party_harness.html": {
+   "exec": false,
+   "sha256": "af5e2a1bd69fcddc5ca0b3af2b058904e9d0c4ad44299156afac3b04923fd85d",
+   "size": 2879
+  },
+  "tests/ui/party_media_check.html": {
+   "exec": false,
+   "sha256": "100907a38d89e844872753b87f644b4589b892fac3a0f874b18a134451a74dd7",
+   "size": 15139
+  },
+  "tests/ui/party_media_preview_server.py": {
+   "exec": false,
+   "sha256": "686588f250dbba328eb4896094d758de87ddbfa65356604265619ffbcf81bb6e",
+   "size": 10304
+  },
+  "tests/ui/party_media_ui_check.py": {
+   "exec": false,
+   "sha256": "1f20674e8cd5af1dbb949fb7a070b47991cf8f469e0e747e71e945113927bdff",
+   "size": 4035
+  },
+  "tests/ui/party_module.py": {
+   "exec": false,
+   "sha256": "8ea9adad7ee599d3d9075c7931f81509aa8c54a9743a72522d11567cfa55e19b",
+   "size": 2277
+  },
+  "tests/ui/party_preview_server.py": {
+   "exec": false,
+   "sha256": "5bf157624876e202a914abbbf7a6f151ec28359462db0888a9743d2e9c0fb834",
+   "size": 6895
+  },
+  "tests/ui/player_video_harness.html": {
+   "exec": false,
+   "sha256": "9d4d33413c13b51bcc831faa4bc8fb08b675541cad500d0dcea41aba8ca8b60f",
+   "size": 9851
+  },
+  "tests/ui/player_video_ui_check.py": {
+   "exec": false,
+   "sha256": "905b3bc64fd18ecf6c1ca099593028c2ee5171702dbc48054635b80ce081f250",
+   "size": 15000
+  },
+  "tests/ui/review_harness.html": {
+   "exec": false,
+   "sha256": "f732e952443e90042180c6b3a0bc19b7faa704ac176c27963a5324524bf2209b",
+   "size": 24841
+  },
+  "tests/ui/review_ui_check.py": {
+   "exec": false,
+   "sha256": "3f368ac495f644d166fdc277119526b6cd1da394cbfd957b7fa5612d87ef234e",
+   "size": 18250
+  },
+  "tests/ui/rules_harness.html": {
+   "exec": false,
+   "sha256": "9c9c074b07443c6dc206a6157b7fa8ee31bcb907d0d99ca8a025a2954ae7e1d2",
+   "size": 23873
+  },
+  "tests/ui/rules_ui_check.py": {
+   "exec": false,
+   "sha256": "e98255bead672584a6640434029786dd026b4b8e8b009d1c27ee0577e0189cc1",
+   "size": 15488
+  },
+  "tests/ui/settings_preview_server.py": {
+   "exec": false,
+   "sha256": "e399f0fa134ee07dfae3f67d3a7b80aa5519e6775e1152acff627f11eb0a5ff9",
+   "size": 15640
+  },
+  "tests/ui/stereo3d_harness.html": {
+   "exec": false,
+   "sha256": "79a3b6c13de38654f58ef554c76033ef15bab0186f551ecc55275ebd7d3ba408",
+   "size": 453
+  },
+  "tests/ui/stereo3d_harness.js": {
+   "exec": false,
+   "sha256": "51cfeb6cbb3f2109b4b71a14159af216c4bc293c00c6f909ddab26e4a428245a",
+   "size": 236925
+  },
+  "tests/ui/stereo3d_ui_check.py": {
+   "exec": false,
+   "sha256": "5811416cd8230bb0278381bde5f8dce37f1fd48e2943bc43ce5c043e0b74d23e",
+   "size": 28853
+  },
+  "tests/ui/tracks_harness.html": {
+   "exec": false,
+   "sha256": "513b26e3f1742d9abb691ec62e5a134652fa186ae017a33c0b3d7c8cbd1fcc00",
+   "size": 3133
+  },
+  "tests/ui/tracks_preview_server.py": {
+   "exec": false,
+   "sha256": "35e340e62e155461d5a126764cb7f6580752a6d1fe1195b33e66fd4502be8d63",
+   "size": 6764
+  },
+  "tests/ui/vis_butterchurn.html": {
+   "exec": false,
+   "sha256": "b67c06d086df985c2fc4e33524c2dfbc7aad4c1761e31379776e2fbb47127821",
+   "size": 17095
+  },
+  "tests/ui/vis_module_harness.html": {
+   "exec": false,
+   "sha256": "e86fa5d488c736fbb0842eda9840f05761ad08a93486aa9d74963e958c571923",
+   "size": 3178
+  },
+  "tests/ui/vis_preset_sheet.html": {
+   "exec": false,
+   "sha256": "7baf95045c6e0d8e867039618d10510c6726d16e38ab000f677fea070c001144",
+   "size": 3901
+  },
+  "tests/ui/vis_preset_sheet_server.py": {
+   "exec": false,
+   "sha256": "b638381d38df38b32781ee7a023d51d787f892762f1be64288dfce3a9d51c2ae",
+   "size": 1467
+  },
+  "tests/ui/vis_preview.html": {
+   "exec": false,
+   "sha256": "7843aad4b278d4fc6019c578431a37c598b4b93e0218dfe9c703072dfbe8685f",
+   "size": 13529
+  },
+  "tests/ui/vis_reactivity.html": {
+   "exec": false,
+   "sha256": "36729999f0e283a0639aea93152d55f9b1dc01a8be219b09ed6154a85b1d4fa9",
+   "size": 4534
+  },
+  "tests/ui/vis_scene_sheet.html": {
+   "exec": false,
+   "sha256": "5ba4d45a9d83192b16eb2e1d7fe48f602a047461c7489cc469c0d63667c2716a",
+   "size": 8884
+  },
+  "tests/ui/vis_scene_shots.py": {
+   "exec": false,
+   "sha256": "bd858b3e02de010678028d66b3fc0041a7e67571c1615884a25ca230296b8cce",
+   "size": 4576
+  },
+  "tests/ui/vis_test_audio.js": {
+   "exec": false,
+   "sha256": "e0484efed4f27a3502d1610085f11fafa64e1fd281663fb7a2e09837979f56d2",
+   "size": 3017
+  },
+  "tests/ui/vr_env_preview.html": {
+   "exec": false,
+   "sha256": "b415a86e7ba18eaedbbd05fc602ce2ff13b7a8693d5cb7126547cdd896f4b572",
+   "size": 7835
+  },
+  "tests/ui/vr_party_ui_check.mjs": {
+   "exec": false,
+   "sha256": "13e834eb1f3341db0893f440693d6ed751f494fc7818c46667b67a03b7722aed",
+   "size": 26288
+  },
+  "tests/ui/vr_preview_server.py": {
+   "exec": false,
+   "sha256": "ceda942235d64ad14981e0857293764e85d6432a7771fa25c5fcc8ecc4b54d1c",
+   "size": 2300
+  },
+  "tests/ui/vr_scenes_check.html": {
+   "exec": false,
+   "sha256": "a16e1eb1a0947aad871a56661fd20d407124a3612cd93ac8226a42c565c1f2e2",
+   "size": 1647
+  },
+  "tests/ui/vr_station_textures.py": {
+   "exec": false,
+   "sha256": "0443b3b0e39bcdc5eef8100c32e17d2897551b106b6d54270bb70da53d04dffa",
+   "size": 5101
+  },
+  "tests/ui/vr_tracks_harness.html": {
+   "exec": false,
+   "sha256": "d4a3e33444b567d563f202c8c6e747c603404ae8dc3b75d932dd5e030e21f3b7",
+   "size": 6495
+  },
+  "tests/ui/watch_party_preview_server.py": {
+   "exec": false,
+   "sha256": "f336c0bcded403efc239e89c4ec46a7dec35ca2847cfa4bb182fe7941ce4ea18",
+   "size": 8230
+  },
+  "tests/ui/watch_party_ui_check.mjs": {
+   "exec": false,
+   "sha256": "1a9628f5ebfda58fd208641981a009fd503501f67498ba27ba29c865fcc50b40",
+   "size": 23561
+  },
+  "tests/ui/watch_preview_server.py": {
+   "exec": false,
+   "sha256": "a5b34bd701cd65474773bda29433dca9e10f5f5c076f3ccde1c514ae41f75425",
+   "size": 10348
+  },
+  "tests/ui/watch_tracks_harness.html": {
+   "exec": false,
+   "sha256": "67a86a326f97bf957c2a8d6a8f4b80b21b8fc7254b94b6365969bf63b04a03a6",
+   "size": 2883
+  },
+  "tests/ui/watch_vr_logic_check.mjs": {
+   "exec": false,
+   "sha256": "8bdcbf5852603f3ad45d836feabe19645e2d63cf7d081526248f177aa327ccb1",
+   "size": 6664
+  },
+  "tests/vision/console_ui_check.py": {
+   "exec": false,
+   "sha256": "e997b10e01127b9ceb60e735606eb2c4aec9c54af1c486a25f32fb89acf99231",
+   "size": 18183
+  },
+  "tests/vision/fakes/bin.sh": {
+   "exec": false,
+   "sha256": "26de186488f30a860956ec95a6aa997d0bdf0e8572512adb1e26d180c0ef59da",
+   "size": 2654
+  },
+  "tests/vision/fakes/fake_worker.py": {
+   "exec": false,
+   "sha256": "1a2729552df619a874c98226fafb4e2e911cd1445013de7f1c2a7bee19bb8c67",
+   "size": 3218
+  },
+  "tests/vision/fakes/venv_python.sh": {
+   "exec": false,
+   "sha256": "4facd384b9fc221881b2655035f7685410ba20044fd3af3bf92c8c4d13aa18ea",
+   "size": 640
+  },
+  "tests/vision/install_check.py": {
+   "exec": false,
+   "sha256": "91acb58dbe76cfb40043b767449a568daf16cd002294d2b84f740cc07f3a2054",
+   "size": 51203
+  },
+  "tests/vision/worker_features_check.py": {
+   "exec": false,
+   "sha256": "55a61a2a602c2c1e8ddd1454a38f7b020d268ceba1913734e4b2f4c05e05d7a0",
+   "size": 5164
+  },
+  "tools/module_names.py": {
+   "exec": false,
+   "sha256": "155746ca87df7b2df5e042cf279c6b74ea8ec60c3de95d974f90079a5bb6349f",
+   "size": 3778
+  },
+  "tools/publish_core.py": {
+   "exec": false,
+   "sha256": "363f377da54af710587d4350e1f4465d90c528d81ecdc38b79467e77e79498c1",
+   "size": 5486
+  },
+  "tools/publish_modules.py": {
+   "exec": false,
+   "sha256": "c69f12afbef3526ff99a2c84f27837636f8f137f8279d29726782d53f8177ee4",
+   "size": 6759
+  },
+  "tools/release.py": {
+   "exec": false,
+   "sha256": "79dc2712b3af6176f01adfa241bafdd1e6dc19f34cc4846c14e2dc5ebe4cbfce",
+   "size": 8481
+  },
+  "tui.py": {
+   "exec": false,
+   "sha256": "ec1ac0a8a427c4cd7eaf63fcf72e45f0c1a3bfc43cae2984df8a65effeb7dc5b",
+   "size": 8129
+  },
+  "video_trim.py": {
+   "exec": false,
+   "sha256": "210e91934dcdfc36f0fe9f3bfb84acb5e4d6b8b23577cfb87c2432eb3bfa22f7",
+   "size": 80538
+  },
+  "vision/atrihord-vision.service.in": {
+   "exec": false,
+   "sha256": "254b97de5783acbc7e712d604af2dcdd6e8325457e2dd221b52407fda3445dec",
+   "size": 1315
+  },
+  "vision/console_ui.py": {
+   "exec": false,
+   "sha256": "9280a5b6015414fdb27b4a7eb3a2534f64333f89c30351301ec97cc3fbc0a4d9",
+   "size": 38349
+  },
+  "vision/features.json": {
+   "exec": false,
+   "sha256": "2638edd7b9b336a1dfff5442f24aa226f37e37e75a86eff2f03bc31d5ff089bd",
+   "size": 1842
+  },
+  "vision/features.py": {
+   "exec": false,
+   "sha256": "a5c6c09eb728dec45b551c4c53db92f256c9a9650d391768cc704d9a1baaae50",
+   "size": 5288
+  },
+  "vision/fetch_models.py": {
+   "exec": false,
+   "sha256": "d884bd63021b4dd2312f6d246e1990955e9335dc3426f82d6fe98bc1bf299bb1",
+   "size": 7058
+  },
+  "vision/genre.py": {
+   "exec": false,
+   "sha256": "caf9e1100f3ca4d49091cfad75f55db9f3e758c0c19a7f64ececdedf56c496e8",
+   "size": 5254
+  },
+  "vision/gpus.py": {
+   "exec": false,
+   "sha256": "0dff3fe4e3837f17b68aa6368e341681a5b923e52d7c15258d94f6db7dec2465",
+   "size": 9401
+  },
+  "vision/grain.py": {
+   "exec": false,
+   "sha256": "0cc09d37813c464e70b8110c1f0c80862018f006a78496dd34a96c7234193a64",
+   "size": 22441
+  },
+  "vision/grain_check.py": {
+   "exec": false,
+   "sha256": "35ee998414ea119ef29b500001d3e06f63c9f43ce9375b98bbbd894a76a1643d",
+   "size": 11524
+  },
+  "vision/install.sh": {
+   "exec": true,
+   "sha256": "a1b58f2c9bd217c6546fa66bddb7398fd941bae9f00a2b291a1b1b9e300fd001",
+   "size": 1093
+  },
+  "vision/installer.py": {
+   "exec": false,
+   "sha256": "58c237d35cacbb0234500734449cf4ed20eb1ad5e6846b17464512f0e973505e",
+   "size": 56972
+  },
+  "vision/locks/excludes.txt": {
+   "exec": false,
+   "sha256": "be051ac7f550f6b1d2dca53858834ef5618b1303bcfe7b5f4b5b2d24a46b1691",
+   "size": 107
+  },
+  "vision/locks/stereo-cu126.txt": {
+   "exec": false,
+   "sha256": "d8dadc3f175ff01fd17bb2b7a2a27ddb5fc3e14f07ed1c6c32c2fa7f35ab869d",
+   "size": 122975
+  },
+  "vision/locks/stereo-cu128.txt": {
+   "exec": false,
+   "sha256": "63d16f95fe7edd3f32d894de8b6444b42bbcab0cc61185d9aba1df174568937a",
+   "size": 122300
+  },
+  "vision/locks/stereo.in": {
+   "exec": false,
+   "sha256": "0f23ce2be8b0a9573a23fa7dbe329ddd28fca633a1493646b9473b3cad555256",
+   "size": 486
+  },
+  "vision/locks/update.sh": {
+   "exec": false,
+   "sha256": "f0108e3c2e99552b164ed7789a9ff663f1858b0a4b4c76178e848b16d5c414a6",
+   "size": 2317
+  },
+  "vision/locks/worker-cu126.txt": {
+   "exec": false,
+   "sha256": "acfa13101536804e05bb051715496626df58e9c493836cdd8582f297989385ba",
+   "size": 128221
+  },
+  "vision/locks/worker-cu128.txt": {
+   "exec": false,
+   "sha256": "0569f8e6550724dfff4dbbffc72a4da7aed41a069d6f59707601c19ee0d05b04",
+   "size": 127034
+  },
+  "vision/locks/worker.in": {
+   "exec": false,
+   "sha256": "35cebe4f3a7adc28c89b1ae49844ec597227b988dada43f3010395463b4ea6c5",
+   "size": 902
+  },
+  "vision/models.json": {
+   "exec": false,
+   "sha256": "4aa6db27dd33cd17729156a0f438cfcd813bd9a76f694d2fd33213026e75b9a1",
+   "size": 13191
+  },
+  "vision/names.py": {
+   "exec": false,
+   "sha256": "81ba492440a445cb23eb2819316dba9479ef7d20a2464ece48543792d40cedb6",
+   "size": 4656
+  },
+  "vision/names_blocked.txt": {
+   "exec": false,
+   "sha256": "af9e0e5133a093474ee94b5f35d8dbf877399dd89578ee75830878971e6ef5d1",
+   "size": 2193
+  },
+  "vision/selftest.py": {
+   "exec": false,
+   "sha256": "59a896d167194de47bafb1a829691ad85ab79144e28fd6ce019634954a03ce7f",
+   "size": 13256
+  },
+  "vision/stereo/fake_stereo_driver.py": {
+   "exec": false,
+   "sha256": "1ba0bb17cf1764fabd95884385575a58629940711cdf570465f46f8784e7d241",
+   "size": 6115
+  },
+  "vision/stereo/run_stereo.sh": {
+   "exec": false,
+   "sha256": "2e7185a0955685e263102ddff59e3d53a12e32d8e3f3cc0d38008613a0806f42",
+   "size": 1550
+  },
+  "vision/stereo/stage_real_e2e.sh": {
+   "exec": false,
+   "sha256": "4e3a17c87abd4cc552ad1dd19b7b5f917848a72385b2d5b59ffa22396e8ccd7b",
+   "size": 2371
+  },
+  "vision/stereo/stereo_check.py": {
+   "exec": false,
+   "sha256": "2b92c81f05b40c0bc8e53b090b4bc9465f9e5e8f4ddebe414bafa757dfbf292c",
+   "size": 18126
+  },
+  "vision/stereo/stereo_job.py": {
+   "exec": false,
+   "sha256": "c52b6fb9ba0f7edfb12534cd4e5d5274eaa532292afadcb5e5af116c123482fd",
+   "size": 47297
+  },
+  "vision/stereo/stereo_worker_check.py": {
+   "exec": false,
+   "sha256": "1cf3c419232cb57bc455e10cd0942311b56b89cd3734e6e42d4bea1d30920071",
+   "size": 58583
+  },
+  "vision/tagger/TAGGER_UPGRADE.md": {
+   "exec": false,
+   "sha256": "c83b5f4bb51662f97575b94e6fc968d2858e03019f2459e2bbc65362d4759777",
+   "size": 8426
+  },
+  "vision/tagger/eval_report.py": {
+   "exec": false,
+   "sha256": "0ada3c4a0d177f56f440b93a667bffc0009e374363c8fc4c8b7f09194ed494cd",
+   "size": 3753
+  },
+  "vision/tagger/eval_run.py": {
+   "exec": false,
+   "sha256": "38b032d63c345ccf06052db8fd550c10ce653d4db85232876c1748afd00990f0",
+   "size": 7785
+  },
+  "vision/tagger/export_timm_tagger.py": {
+   "exec": false,
+   "sha256": "b84539502c78451b26d0872a03605c5f56d6c4fdd9a60d72a23db3a441b3b7bb",
+   "size": 3921
+  },
+  "vision/tagger/make_eval_set.py": {
+   "exec": false,
+   "sha256": "de3b7ced2e11b56cd5af3f24279737bbf2b0975f0ecbd68cc77f87d7c6a7ebe3",
+   "size": 4921
+  },
+  "vision/upscaler.py": {
+   "exec": false,
+   "sha256": "18bb6daef85c32f7b629caf00e7c7f7022f8c21f976edd6b0ba1e1516443765f",
+   "size": 15196
+  },
+  "vision/vidinterp/bench.sh": {
+   "exec": false,
+   "sha256": "fd71f95a5613efc406e06c06f58a224130a2a768b629af7bd9309b1340272c3a",
+   "size": 1614
+  },
+  "vision/vidinterp/build_lsfg.sh": {
+   "exec": false,
+   "sha256": "c6918445b75cf888d4b3a493f9a37bdae04ef841a11fcf051355fff06df8b6c2",
+   "size": 2264
+  },
+  "vision/vidinterp/install.sh": {
+   "exec": false,
+   "sha256": "903b7cc471c21b4f2a6a82bdcce07a3654601e80b37d3574374830b7f6863c8a",
+   "size": 9698
+  },
+  "vision/vidinterp/interp_remake.py": {
+   "exec": false,
+   "sha256": "469ba598045290090b99a40857f38bdaba7e6611520664da7b59a0cc16873ed9",
+   "size": 8192
+  },
+  "vision/vidinterp/lsfg-vk-explicit-timestamp.patch": {
+   "exec": false,
+   "sha256": "8fc5da2b25e7261e3e0c6b1f9433a5d09e6a84fc62d8c125c57004128f6c4aad",
+   "size": 6376
+  },
+  "vision/vidinterp/vidinterp-run.sh": {
+   "exec": false,
+   "sha256": "4486a2ff820a06613958360eacb8ad9df45a5daaa82ff9c8240ecdba45d76f56",
+   "size": 6861
+  },
+  "vision/vidinterp/vidinterp.cpp": {
+   "exec": false,
+   "sha256": "d6aea6b798e0af385ea33c13efb9111538fd34bd4e140b323c95ebb84efb6b48",
+   "size": 38262
+  },
+  "vision/vidinterp/vidinterp_gpu.cpp": {
+   "exec": false,
+   "sha256": "13466c58f4d5a7d9a508d21ce6d4a7a712d9fdeb7740c2bcf6cb671207133e36",
+   "size": 77731
+  },
+  "vision/vision_worker.py": {
+   "exec": false,
+   "sha256": "de93e9aef41092f5722de6663a7ce5b44b83122e996197a4bdd2213efc5e8902",
+   "size": 128974
+  },
+  "vision/worker_wizard.py": {
+   "exec": false,
+   "sha256": "74e93c6bc466186fbdbef9fac2e34693a0987709f53e5cb23efefa45b5674e9b",
+   "size": 16817
+  },
+  "vr-bindings/README.md": {
+   "exec": false,
+   "sha256": "ab2573cdcd347c81ea9de41e7062d6d2bc1000345d9bbfc6673b3fc7929be632",
+   "size": 2994
+  },
+  "vr-bindings/chrome_frame_controller_dpad.json": {
+   "exec": false,
+   "sha256": "6b214c9affe7636a15920452ddef2d26cb614aef9d964bb566ef6ece3a4b9fd6",
+   "size": 16319
+  },
+  "vr-bindings/install-windows.ps1": {
+   "exec": false,
+   "sha256": "c8a9b14c43516e7352033882a30fdb06400ab6250bb3f0ae014582c0b2e69510",
+   "size": 3053
+  },
+  "vr_share.py": {
+   "exec": false,
+   "sha256": "66572153bbfd11fce1369b40e87188c5075658d4499845032f5654623bacc23d",
+   "size": 26166
+  },
+  "web_files/css/atrihord-compat.css": {
+   "exec": false,
+   "sha256": "f4f1e932ce82293dec6e7fa9499dbb3b0d5c71561e9fd0ce3091a66707010dbd",
+   "size": 2962
+  },
+  "web_files/css/atrihord.css": {
+   "exec": false,
+   "sha256": "69ce9fa9c16b91e1b9989df507c895799eb274cc73157db9ce21bf2d26bd37fb",
+   "size": 18445
+  },
+  "web_files/css/leaflet.css": {
+   "exec": false,
+   "sha256": "337bfca5cabd03b39815b2700febe2b3b7edf55921c59cd49f88ecb328212303",
+   "size": 14145
+  },
+  "web_files/css/main.css": {
+   "exec": false,
+   "sha256": "660db0c06061f393b56dafa6c4c60c5b85440a31ca9a88b545748b19bc881724",
+   "size": 91493
+  },
+  "web_files/css/media-next.css": {
+   "exec": false,
+   "sha256": "6ef5b0fe3ffc23a096e7e17def096bf4798fbba28e27afcc0d633f0f2440973c",
+   "size": 51581
+  },
+  "web_files/css/next-settings.css": {
+   "exec": false,
+   "sha256": "accd4ef8002affa5dc62726886dedc81409765c8d27e5a6fea1f0f4016d42310",
+   "size": 14429
+  },
+  "web_files/index.html": {
+   "exec": false,
+   "sha256": "cb3f1ac626008b65f9ef3ffc45862199151746394d700fa48c997aadfe3cc987",
+   "size": 297
+  },
+  "web_files/js/atrihord-user.js": {
+   "exec": false,
+   "sha256": "0da2adb8040cf6d938040a2ab11e37f31601416bcb1fa19727e27f2c9ec61cb2",
+   "size": 10724
+  },
+  "web_files/js/discovery-grid.js": {
+   "exec": false,
+   "sha256": "a69e211400e588d8d1720c1c8065b30cb980673202f78fc00f5047b6e5f2c49f",
+   "size": 5296
+  },
+  "web_files/js/face-name.js": {
+   "exec": false,
+   "sha256": "1dd9e16def00cb6ba8e6b44f7ddefd5a5176509e05392685e26cb9a7303f8f16",
+   "size": 9061
+  },
+  "web_files/js/gallery.js": {
+   "exec": false,
+   "sha256": "543a57f1c4f85c96dc800e1b15ca9d64cfe5696e910c3e803039ca5ee166b5a3",
+   "size": 8376
+  },
+  "web_files/js/image-search.js": {
+   "exec": false,
+   "sha256": "5eb4879895bedc59782d259ed6eccbdb9fe08c532227c69a4c8fb5179c0922c5",
+   "size": 8636
+  },
+  "web_files/js/media.js": {
+   "exec": false,
+   "sha256": "b876feb8b134aeb0723bacc395b7787cbcf7127d515155ae6c6f331112e028cc",
+   "size": 176252
+  },
+  "web_files/js/modules.js": {
+   "exec": false,
+   "sha256": "54917494213307dabd206e6ec2c2d391e2910f9dc8a1ff5768557808766597a9",
+   "size": 3688
+  },
+  "web_files/js/next-account.js": {
+   "exec": false,
+   "sha256": "2dbd43d7ea2620a579e8fab113e2b5b45ccb6e77d5962a7a696f2e09f9d44218",
+   "size": 4391
+  },
+  "web_files/js/next-explore.js": {
+   "exec": false,
+   "sha256": "936f3e6ae088e15319553424289e9a6bba9df498263b65c6867759988cb7a9a8",
+   "size": 5047
+  },
+  "web_files/js/next-map.js": {
+   "exec": false,
+   "sha256": "32cc07284be9e475f14866bea15dfeb6519f284c7e4c00170085c072527cb7d0",
+   "size": 5443
+  },
+  "web_files/js/next-select.js": {
+   "exec": false,
+   "sha256": "98693f011b6ca54da326bdfc5536239f56eada0b1ee995ae25ad87dd7fae7b17",
+   "size": 35681
+  },
+  "web_files/js/next-settings.js": {
+   "exec": false,
+   "sha256": "a406a6f16905c18d09be4e4c082881f88e874c3294463b2b59c9a22accc9cffe",
+   "size": 97102
+  },
+  "web_files/js/next-shell.js": {
+   "exec": false,
+   "sha256": "f7bfac7642d371a6a30d7c0c329661e62622659a70f50cd7f0b203a2282e8bc1",
+   "size": 46939
+  },
+  "web_files/js/next-timeline.js": {
+   "exec": false,
+   "sha256": "7742444445aa8f7e8ff23ce7b9802e1eec2a076a6a1c44574aaf1d91c9bf3638",
+   "size": 5497
+  },
+  "web_files/js/next-trash.js": {
+   "exec": false,
+   "sha256": "c0e81be993439e7ee9ceed0dbd4757e790cc777891048b2971fabe960dda8979",
+   "size": 17608
+  },
+  "web_files/js/next-upload.js": {
+   "exec": false,
+   "sha256": "812f95f54857b3b35cb72f7d2ca88b69374591c29f4c68ec0e52d6ddef9fe62a",
+   "size": 38395
+  },
+  "web_files/js/overlay-dismiss.js": {
+   "exec": false,
+   "sha256": "75bf1f143494fb963c0cc600fd4aa5932da5ec0b82cd956e9c5a15a5bfb95a37",
+   "size": 3227
+  },
+  "web_files/js/player-video.js": {
+   "exec": false,
+   "sha256": "59b31966c5ff898b5a712b28340d650eb96d4f95125f8def996226fef01cc714",
+   "size": 21251
+  },
+  "web_files/js/player.js": {
+   "exec": false,
+   "sha256": "533ed95d05f97ce8031a3226ed5e370aa98f8c1fee01645acebf312c7e3062e6",
+   "size": 65305
+  },
+  "web_files/js/public_share.js": {
+   "exec": false,
+   "sha256": "07ba0f6250783a0efd0c1cf694dacf613886f3c0a89f7afe3f99fcb1fa3b01ae",
+   "size": 24974
+  },
+  "web_files/js/rotate.js": {
+   "exec": false,
+   "sha256": "ffa39df3808253e16c209ddba30d36b9ef6be30cc3cf387dd5f3005dbf0422e4",
+   "size": 7225
+  },
+  "web_files/js/tracks-core.js": {
+   "exec": false,
+   "sha256": "118aea1006db21a7d9ea09a3c366035e0c7c88f64a432d14ff2eb4fb4335f6d0",
+   "size": 28383
+  },
+  "web_files/js/tracks.js": {
+   "exec": false,
+   "sha256": "d9c846e46d35b52e9be27a228de8a7b8aa37a90fa938f7773dd16b55bb15b576",
+   "size": 10068
+  },
+  "web_files/js/user-profile.js": {
+   "exec": false,
+   "sha256": "fe4cabca54af2045d4871a92dd5cc355350dce9c1b43f2f387d1480df6f5e2a7",
+   "size": 2077
+  },
+  "web_files/js/vendor/leaflet.js": {
+   "exec": false,
+   "sha256": "db49d009c841f5ca34a888c96511ae936fd9f5533e90d8b2c4d57596f4e5641a",
+   "size": 147552
+  },
+  "web_files/media.html": {
+   "exec": false,
+   "sha256": "1f449523c08bc840cc551f59dbd099ecc512f786ae45887d856703fa949f1599",
+   "size": 49929
+  },
+  "web_files/public_share.html": {
+   "exec": false,
+   "sha256": "776e840fdbe09f61bcc072386dffee370f6fcb7158c3215d0050e66a3ab610bd",
+   "size": 3298
+  },
+  "web_files/settings.html": {
+   "exec": false,
+   "sha256": "2eb825ecb1e488e4a58672dbdf761a28356f78edf84f591c61e9ebe5c8c2d5c7",
+   "size": 474
+  },
+  "worker_features.py": {
+   "exec": false,
+   "sha256": "b6cebd0a2b681956e27ce289c86e888f1abd50cc148b45860b752b79d79d11b2",
+   "size": 6882
+  },
+  "youtube_music_extractor.py": {
+   "exec": false,
+   "sha256": "e26bab6cc47495ba95c97944f48fd9c0902bb9351000a2dbcea5ce94f699c3b9",
+   "size": 26906
+  }
+ },
+ "format": 1,
+ "generated": "2026-12-25T20:53:19Z",
+ "system": [
+  {
+   "command": null,
+   "package": "python3-venv"
+  },
+  {
+   "command": "ffmpeg",
+   "package": "ffmpeg"
+  },
+  {
+   "command": "git",
+   "package": "git"
+  }
+ ],
+ "version": "1.1.0"
+}
