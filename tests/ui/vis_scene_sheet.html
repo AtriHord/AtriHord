@@ -44,7 +44,7 @@
   const BC = (window.butterchurn && window.butterchurn.default) || window.butterchurn;
   const q = new URLSearchParams(location.search);
   const W = +(q.get('w') || 480), H = +(q.get('h') || 270);
-  const NEW = ['Sky Burst', 'Jelly Drift', 'Contour Map', 'Circuit Traces', 'String Lights', 'Zen Garden', 'Wave Scales', 'Afterburner', 'Flight Deck', 'Convoy', 'Airlock', 'Wormhole Transit', 'Wormhole Mouth', 'Low Orbit'];
+  const NEW = ['Sky Burst', 'Jelly Drift', 'Contour Map', 'Circuit Traces', 'String Lights', 'Zen Garden', 'Wave Scales', 'Afterburner', 'Flight Deck', 'Convoy', 'Airlock', 'Wormhole Transit', 'Wormhole Mouth', 'Low Orbit', 'Mandelbrot Dive', 'Julia Bloom'];
   const only = q.get('new') ? NEW : (q.get('only') || '').split(',').filter(Boolean);
   VisDesign.use(q.get('scheme') || 'spectrum');
   const wanted = () => VisPresets.set(VisDesign).filter((s) => !only.length || only.some((o) => s.name.toLowerCase().includes(o.toLowerCase())));

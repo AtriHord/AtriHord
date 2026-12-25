@@ -446,6 +446,8 @@
     'Wormhole Transit':  'trance psy hard',
     'Wormhole Mouth':    'cinematic ambient trance',
     'Low Orbit':         'ambient cinematic synthwave',
+    'Mandelbrot Dive':   'psy trance techno',
+    'Julia Bloom':       'psy ambient trance',
   };
   const PENALTY = [0, 0.2, 0.4];
   const OWN = 'AtriHord - ';
