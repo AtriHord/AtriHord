@@ -19,6 +19,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.dont_write_bytecode = True
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -71,7 +72,10 @@ ORDER = list(SOURCES)
 FOUND = [True, "Found: NVIDIA GeForce, driver 575.", False]      # what the worker installer's check says, stood in
 iw.worker_check = lambda: tuple(FOUND)
 import install_storage as st
-DRIVES = [{"mount": "/", "free": 200e9, "kind": "ssd", "readonly": False}, {"mount": "/mnt/big", "free": 4e12, "kind": "hdd", "readonly": False}]
+BIG = os.path.join(TMP, "big")                      # stands in for a spinning disk of its own
+os.makedirs(BIG)
+DRIVES = [{"mount": "/", "free": 200e9, "kind": "ssd", "readonly": False}, {"mount": BIG, "free": 4e12, "kind": "hdd", "readonly": False}]
+st.running = lambda app: False
 real_drives, st.drives = st.drives, lambda *a, **k: list(DRIVES)
 KEEP = ("Where the data goes", ["enter"])
 
@@ -207,13 +211,30 @@ if os.name == "posix":
             os.symlink(os.path.join(SYS, "class", one), os.path.join(SYS, "all", name, "slaves", one))
         os.symlink(os.path.join(SYS, "all", name), os.path.join(SYS, "class", name))
     usage = lambda point: shutil._ntuple_diskusage(10, 5, 5)
-    got = {d["mount"]: d for d in real_drives(MOUNTS, os.path.join(SYS, "class"), False, usage)}
+    whole = real_drives(MOUNTS + "user /mnt/user fuse.shfs rw 0 0\n", os.path.join(SYS, "class"), False, usage)
+    got = {d["mount"]: d for d in whole if d["offer"]}
     check("the drives: local and network ones, not the system's own", sorted(got) == ["/", "/mnt/big", "/mnt/c", "/mnt/nas", "/mnt/ro disk", "/srv/lvm", "/srv/virtual"], sorted(got))
     check("... SSD and spinning disk from the block device", got["/"]["kind"] == "ssd" and got["/mnt/big"]["kind"] == "hdd" and got["/mnt/ro disk"]["readonly"], got)
     check("... unknown for network, Windows and virtual disks", [got[m]["kind"] for m in ("/mnt/nas", "/mnt/c", "/srv/virtual")] == ["unknown"] * 3, got)
     check("... a mapper stack is what its disks are, unknown when mixed or not found",
           [st.block_kind(n, os.path.join(SYS, "class")) for n in ("dm-0", "dm-1", "dm-9", "sdq1")] == ["hdd", "unknown", "unknown", "unknown"])
     check("... and on WSL nothing is told", {d["kind"] for d in real_drives(MOUNTS, os.path.join(SYS, "class"), True, usage)} == {"unknown"})
+    check("a mounted drive of a type it does not know is not listed, but a folder on it is not called unmounted",
+          "/mnt/user" not in "\n".join(st.drive_rows(whole)) and "Nothing is mounted" not in st.refuse("/app", "MEDIA_CACHE_DIR", "/mnt/user/x", {}, whole)
+          and "Nothing is mounted" in st.refuse("/app", "MEDIA_CACHE_DIR", "/mnt/other/x", {}, whole))
+
+
+    def dead(point):
+        if point == "/mnt/nas":
+            time.sleep(30)
+        return usage(point)
+
+
+    began = time.time()
+    slow = [{d["mount"]: d for d in real_drives(MOUNTS, os.path.join(SYS, "class"), False, dead)} for _ in range(3)][-1]
+    check("a network drive that does not answer is listed without its free space, and waited for once",
+          slow["/mnt/nas"]["free"] is None and slow["/"]["free"] and time.time() - began < 6 and "?" in "\n".join(st.drive_rows(list(slow.values()))), time.time() - began)
+    st.SILENT.clear()
 
     APP = os.path.join(TMP, "app")
     DATA = os.path.join(TMP, "data")
@@ -222,7 +243,8 @@ if os.name == "posix":
     there = st.mount_of
     better = st.recommend(APP, DRIVES)
     check("suggested only with both kinds: bulk on the spinning disk, fast on the SSD",
-          better == ("/mnt/big/atrihord", "/atrihord-fast") and st.recommend(APP, DRIVES[:1]) is None, better)
+          better and better[0] == BIG + "/atrihord" and better[1].endswith("/atrihord-fast") and st.recommend(APP, DRIVES[:1]) is None, better)
+    check("... and only folders that its own check lets through", not any(st.refuse(APP, "MEDIA_CACHE_DIR", b, {}, DRIVES) for b in better if b), better)
 
 
     def refused(key, path, everything=None, found=DRIVES[:1]):
@@ -237,10 +259,18 @@ if os.name == "posix":
                               ("a place where nothing is mounted", refused("library", "/mnt/nowhere/x"), "Nothing is mounted"),
                               ("a read only drive", refused("library", "/proc/x", found=[{"mount": "/proc", "kind": "ssd", "free": 1, "readonly": True}]), "read only"),
                               ("a file", refused("library", TMP + "/afile/x"), "is a file"),
+                              ("an unmounted place, however it is written",
+                               refused("library", st.chosen({"--library-dir": "//mnt/nowhere/x"}, [], APP)["library"]), "Nothing is mounted"),
+                              ("what a line of the env file ends at elsewhere", refused("library", DATA + "/a\x0cb"), "cannot be written"),
+                              ("a line separator", refused("library", DATA + "/a\u2028b"), "cannot be written"),
                               ("what the env file cannot hold", refused("library", DATA + "/a$b"), "cannot be written")):
         check("refused: %s" % what, words in said, said)
+    os.symlink("/mnt/nowhere", os.path.join(TMP, "shortcut"))
+    check("refused: a link to an unmounted place", "Nothing is mounted" in refused("library", TMP + "/shortcut/x"), refused("library", TMP + "/shortcut/x"))
     if os.geteuid():
         check("refused: a place only root can write, with the command", "sudo install -d" in refused("library", "/etc/atrihord"), refused("library", "/etc/atrihord"))
+        check("... but no command that would take over a folder that is there", "cannot write" in refused("library", "/etc") and "sudo" not in refused("library", "/etc"),
+              refused("library", "/etc"))
     check("the 3D cache may be inside the big files", refused("MEDIA_3D_CACHE", DATA + "/c/3d", {"MEDIA_CACHE_DIR": DATA + "/c"}) == "")
 
     put(os.path.join(APP, "atrihord.env"), "# mine\nMEDIA_PORT=9000\n#MEDIA_CACHE_DIR=/example\n")
@@ -265,7 +295,8 @@ if os.name == "posix":
     put(DATA + "/bulk/cache/b", "x")
     changes, lines, no = st.review(APP, {"library": DATA + "/other", "MEDIA_CACHE_DIR": DATA + "/other-cache"}, ["music"], DRIVES[:1])
     text = "\n".join(line for line, _ in lines)
-    check("changed: the files stay, and the plan says how to move them", not no and "stay there" in text and "mv %s/bulk/cache/* %s/other-cache/" % (DATA, DATA) in text, (no, text))
+    check("changed: the files stay, and the plan says how to move them",
+          not no and "stay there" in text and st.move_command(DATA + "/bulk/cache", DATA + "/other-cache") in text, (no, text))
     st.apply(APP, changes)
     check("... and they did stay", os.path.exists(DATA + "/bulk/library/a.jpg") and os.path.exists(DATA + "/bulk/cache/b"))
     st.apply(APP, {"library": "default", "MEDIA_CACHE_DIR": "default", "ai_data_dir": "default"})
@@ -276,7 +307,62 @@ if os.name == "posix":
     put(os.path.join(APP, "web_files", "downloads", "mine.jpg"), "x")
     no = st.review(APP, {"library": DATA + "/new"}, [], DRIVES[:1])[2]
     check("a library with files in the app folder is not linked over: move them first", len(no) == 1 and "Move them first" in no[0], no)
-    os.remove(os.path.join(APP, "web_files", "downloads", "mine.jpg"))
+    put(os.path.join(APP, "web_files", "downloads", ".hidden"), "x")
+    moved = subprocess.run(["bash", "-c", no[0].partition("run this again:  ")[2]])
+    check("... with a command that works as it is printed, hidden files too",
+          moved.returncode == 0 and {".hidden", "mine.jpg"} <= set(os.listdir(DATA + "/new")), os.listdir(DATA + "/new"))
+    check("... after which it is accepted", st.review(APP, {"library": DATA + "/new"}, [], DRIVES[:1])[2] == [])
+    os.symlink(DATA, os.path.join(APP, "web_files", "downloads", "linked"))
+    no = st.review(APP, {"library": DATA + "/new"}, [], DRIVES[:1])[2]
+    check("a link among the downloads counts as a file: it is refused before anything is installed", len(no) == 1 and "Move them first" in no[0], no)
+    os.remove(os.path.join(APP, "web_files", "downloads", "linked"))
+
+    # a folder that is set and gone; thumbnails; the 3D cache; MEDIA_AI_DIR; files with secrets
+    st.apply(APP, {"library": DATA + "/gone"})
+    os.rmdir(DATA + "/gone")
+    kept = st.review(APP, {}, [], DRIVES[:1])[1]
+    changes = st.review(APP, {"library": DATA + "/gone"}, [], DRIVES[:1])[0]
+    st.apply(APP, changes)
+    check("a chosen folder that is gone: the plan says so, and naming it again makes it", ("    is not there: is its drive mounted?", True) in kept
+          and os.path.isdir(DATA + "/gone") and os.readlink(os.path.join(APP, "web_files", "downloads")) == DATA + "/gone", (kept, changes))
+    st.apply(APP, {"library": "default"})
+    put(os.path.join(APP, "atrihord.env"), "")
+    put(os.path.join(APP, "media_thumb_cache", "ab", "1.jpg"), "x")
+    put(os.path.join(APP, "media_face_cache", "2.jpg"), "x")
+    text = "\n".join(line for line, _ in st.review(APP, {"MEDIA_PREVIEW_DIR": DATA + "/pv"}, [], DRIVES[:1])[1])
+    check("thumbnails and faces are moved to where the server looks for them", st.move_command(APP + "/media_thumb_cache", DATA + "/pv/thumbs") in text
+          and st.move_command(APP + "/media_face_cache", DATA + "/pv/faces") in text, text)
+    put(DATA + "/c1/ugoira/x", "x")
+    put(DATA + "/d1/x", "x")
+    put(os.path.join(APP, "atrihord.env"), "MEDIA_CACHE_DIR=%s/c1\nMEDIA_3D_CACHE=%s/d1\nMEDIA_AI_DIR=%s/oldai\nSECRET=1\n" % (DATA, DATA, DATA))
+    os.chmod(os.path.join(APP, "atrihord.env"), 0o600)
+    check("a MEDIA_AI_DIR set by hand is what holds now", st.current(APP)["ai_data_dir"] == DATA + "/oldai", st.current(APP))
+    changes, lines, no = st.review(APP, {"MEDIA_CACHE_DIR": "default"}, ["stereo3d"], DRIVES[:1])
+    check("the big files back to default: said that they are made again, no command", not no and any("makes them again" in t for t, _ in lines), (no, lines))
+    st.apply(APP, st.review(APP, {"MEDIA_CACHE_DIR": DATA + "/c2", "MEDIA_3D_CACHE": "default", "ai_data_dir": DATA + "/newai"}, ["stereo3d"], DRIVES[:1])[0])
+    env = open(os.path.join(APP, "atrihord.env")).read()
+    check("the 3D cache back to default beside a new cache folder: its folder is there", os.path.isdir(DATA + "/c2/3d") and "MEDIA_3D_CACHE" not in env, env)
+    check("... and MEDIA_AI_DIR follows the choice", "MEDIA_AI_DIR=%s/newai\n" % DATA in env and st.current(APP)["ai_data_dir"] == DATA + "/newai", env)
+    check("a private atrihord.env stays private", os.stat(os.path.join(APP, "atrihord.env")).st_mode & 0o777 == 0o600 and not os.path.exists(os.path.join(APP, "atrihord.env.part")))
+    modes, real_replace = [], os.replace
+    os.replace = lambda a, b: (modes.append(os.stat(a).st_mode & 0o777), (_ for _ in ()).throw(OSError("stopped")))
+    try:
+        st.write_env(APP, {"SECRET": "2"})
+    except OSError:
+        pass
+    os.replace = real_replace
+    check("... also the new one before it is in place, and none is left behind when that fails",
+          modes == [0o600] and not os.path.exists(os.path.join(APP, "atrihord.env.part")) and "SECRET=1" in open(os.path.join(APP, "atrihord.env")).read(), modes)
+    os.rename(os.path.join(APP, "atrihord.env"), DATA + "/real.env")
+    os.symlink(DATA + "/real.env", os.path.join(APP, "atrihord.env"))
+    st.write_env(APP, {"SECRET": "3"})
+    check("an atrihord.env that is a link stays one", os.path.islink(os.path.join(APP, "atrihord.env")) and "SECRET=3" in open(DATA + "/real.env").read())
+    os.remove(os.path.join(APP, "atrihord.env"))
+    st.running = lambda app: True
+    lines = st.review(APP, {"MEDIA_PREVIEW_DIR": DATA + "/pv2"}, [], DRIVES[:1])[1]
+    check("a server that runs is named in the plan, but only when something changes", any("stop it before" in t for t, _ in lines)
+          and not any("stop it before" in t for t, _ in st.review(APP, {}, [], DRIVES[:1])[1]), lines)
+    st.running = lambda app: False
     put(os.path.join(APP, "atrihord.env"), "MEDIA_LIBRARY_DIR=/old\n")
     st.apply(APP, {"library": DATA + "/new"})
     check("a MEDIA_LIBRARY_DIR set by hand stays the way", open(os.path.join(APP, "atrihord.env")).read() == "MEDIA_LIBRARY_DIR=%s/new\n" % DATA)

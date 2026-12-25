@@ -14,6 +14,7 @@ import os
 import shlex
 import shutil
 import sys
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # (key, option, label, kind, where under --bulk-dir/--fast-dir, the module it needs)
@@ -50,7 +51,8 @@ def library_path(app):
 def env_lines(app):
     try:
         with open(os.path.join(app, "atrihord.env"), encoding="utf-8") as fh:
-            return fh.read().splitlines()
+            text = fh.read().rstrip("\n")
+        return text.split("\n") if text else []     # as server.py reads it: only a line end ends a line
     except FileNotFoundError:
         return []
 
@@ -88,27 +90,50 @@ def current(app):
     if env.get("MEDIA_LIBRARY_DIR"):
         out["library"] = env["MEDIA_LIBRARY_DIR"]
     elif os.path.islink(library_path(app)):
-        out["library"] = os.readlink(library_path(app))
-    if read_config(app).get("ai_data_dir"):
-        out["ai_data_dir"] = read_config(app)["ai_data_dir"]
+        out["library"] = os.path.normpath(os.path.join(os.path.dirname(library_path(app)), os.readlink(library_path(app))))
+    ai = env.get("MEDIA_AI_DIR") or read_config(app).get("ai_data_dir")         # media_ai.py: the first of them holds
+    if ai:
+        out["ai_data_dir"] = ai
     return out
 
 
-def old_folder(app, key, now):
-    """Where this setting's files are today, or None when that is nothing a person could move."""
-    if now.get(key):
-        return now[key]
-    inside = {"library": library_path(app), "ai_data_dir": os.path.join(app, "ai_data"),
-              "MEDIA_PREVIEW_DIR": os.path.join(app, "media_thumb_cache"),
-              "MEDIA_MUSIC_ORIGINALS_DIR": os.path.join(os.path.dirname(app), "atrihord-music-originals")}
-    return inside.get(key)
+def places(app, key, values):
+    """The folders this setting's files are in when `values` ({key: folder or DEFAULT}) hold, always in one order.
+    None for the big rebuildable files without a folder of their own: those are in many places."""
+    folder = values.get(key, DEFAULT)
+    if folder != DEFAULT:
+        return [os.path.join(folder, "thumbs"), os.path.join(folder, "faces")] if key == "MEDIA_PREVIEW_DIR" else [folder]
+    if key == "MEDIA_3D_CACHE":
+        cache = values.get("MEDIA_CACHE_DIR", DEFAULT)
+        return [os.path.join(cache, "3d") if cache != DEFAULT else os.path.expanduser("~/.cache/atrihord-3d")]
+    return {"library": [library_path(app)], "ai_data_dir": [os.path.join(app, "ai_data")],
+            "MEDIA_PREVIEW_DIR": [os.path.join(app, "media_thumb_cache"), os.path.join(app, "media_face_cache")],
+            "MEDIA_MUSIC_ORIGINALS_DIR": [os.path.join(os.path.dirname(app), "atrihord-music-originals")]}.get(key)
 
 
 def has_files(path):
-    for _root, _dirs, files in os.walk(path):
-        if files:
+    """Is there anything under it that is not an empty folder? A link counts, and so does what cannot be looked into."""
+    if not os.path.isdir(path):
+        return False
+    closed = []
+    for root, dirs, files in os.walk(path, onerror=closed.append):
+        if files or any(os.path.islink(os.path.join(root, d)) for d in dirs):
             return True
-    return False
+    return bool(closed)
+
+
+def move_command(old, new):
+    """Everything in `old`, hidden files too, into `new`, which it makes."""
+    return "mkdir -p %s && find %s/ -mindepth 1 -maxdepth 1 -exec mv -t %s {} +" % (shlex.quote(new), shlex.quote(old), shlex.quote(new))
+
+
+def running(app):
+    """Is the server of this folder running?"""
+    try:
+        import safe_restart
+        return bool(safe_restart.server_pid(app))
+    except ImportError:
+        return False
 
 
 # -- the drives -----------------------------------------------------------------------------------------------------
@@ -118,7 +143,7 @@ ELSEWHERE = ("nfs", "nfs4", "cifs", "smb3", "9p", "fuseblk", "fuse.mergerfs", "f
 
 
 def mounts(text):
-    """[(device, mount point, type, read only)] of the places data can live, from /proc/mounts."""
+    """[(device, mount point, type, read only, is it a place to offer)] from /proc/mounts."""
     out, seen = [], {}
     for line in text.splitlines():
         parts = line.split()
@@ -126,9 +151,8 @@ def mounts(text):
             continue
         device, point, kind, flags = parts[:4]
         point = point.replace("\\040", " ").replace("\\011", "\t").replace("\\134", "\\")
-        if kind not in LOCAL + ELSEWHERE or point.startswith(("/boot", "/snap", "/usr/lib/wsl", "/mnt/wsl", "/init")):
-            continue
-        row = (device, point, kind, "ro" in flags.split(","))
+        offer = kind in LOCAL + ELSEWHERE and not point.startswith(("/boot", "/snap", "/usr/lib/wsl", "/mnt/wsl", "/init"))
+        row = (device, point, kind, "ro" in flags.split(","), offer)
         if point in seen:
             out[seen[point]] = row                  # mounted over: the last one is what is there
         else:
@@ -172,19 +196,42 @@ def drive_kind(device, kind, sys_block, wsl):
     return block_kind(os.path.basename(os.path.realpath(device)), sys_block)
 
 
+SILENT = set()                                      # mounts that did not answer: not asked a second time
+
+
+def free_space(point, usage, wait=2.0):
+    """The free bytes, or None. A network drive whose server is gone never answers, so nobody waits for it."""
+    if point in SILENT:
+        return None
+    got = []
+
+    def look():
+        try:
+            got.append(usage(point).free)
+        except OSError:
+            got.append(None)
+
+    thread = threading.Thread(target=look, daemon=True)
+    thread.start()
+    thread.join(wait)
+    if not got:
+        SILENT.add(point)
+        return None
+    return got[0]
+
+
 def drives(text=None, sys_block="/sys/class/block", wsl=None, usage=shutil.disk_usage):
-    """[{"mount", "free", "kind", "readonly"}] of this machine."""
+    """[{"mount", "free", "kind", "readonly", "offer"}] of this machine. "offer" is False for what is mounted but is no
+    drive this knows: it is not listed, but a folder on it is on something mounted all the same."""
     if text is None:
         text = sys_read("/proc/mounts") or ""
     if wsl is None:
         wsl = "microsoft" in (sys_read("/proc/sys/kernel/osrelease") or "").lower()
     out = []
-    for device, point, fstype, readonly in mounts(text):
-        try:
-            free = usage(point).free
-        except OSError:
-            continue
-        out.append({"mount": point, "free": free, "kind": drive_kind(device, fstype, sys_block, wsl), "readonly": readonly})
+    for device, point, fstype, readonly, offer in mounts(text):
+        free = free_space(point, usage) if offer else None
+        out.append({"mount": point, "free": free, "kind": drive_kind(device, fstype, sys_block, wsl) if free is not None else "unknown",
+                    "readonly": readonly, "offer": offer})
     return out
 
 
@@ -205,19 +252,32 @@ KIND = {"ssd": "SSD", "hdd": "spinning disk", "unknown": "unknown"}
 
 
 def drive_rows(found):
-    return ["%-28s %9s free   %s%s" % (d["mount"], size(d["free"]), KIND[d["kind"]], ", read only" if d["readonly"] else "")
-            for d in found]
+    return ["%-28s %9s free   %s%s" % (d["mount"], "?" if d["free"] is None else size(d["free"]), KIND[d["kind"]],
+                                       ", read only" if d["readonly"] else "")
+            for d in found if d.get("offer", True)]
 
 
 def recommend(app, found):
-    """(bulk folder, fast folder) when there are both a spinning disk and an SSD to write to, else None."""
+    """(bulk folder, fast folder) when there are both a spinning disk and an SSD, else None. Only folders this account
+    can make are named: "" for a drive where there is none."""
     slow = [d for d in found if d["kind"] == "hdd" and not d["readonly"]]
     fast = [d for d in found if d["kind"] == "ssd" and not d["readonly"]]
     if not slow or not fast:
         return None
     bulk = max(slow, key=lambda d: d["free"])
     quick = mount_of(app, fast) or max(fast, key=lambda d: d["free"])
-    return os.path.join(bulk["mount"], "atrihord"), os.path.join(quick["mount"], "atrihord-fast")
+
+    def place(drive, name, key):
+        home = os.path.expanduser("~")
+        for folder in (drive["mount"], home):
+            if folder == drive["mount"] or mount_of(os.path.realpath(home), found) is drive:
+                path = os.path.join(folder, name)
+                if not refuse(app, key, path, {}, found):
+                    return path
+        return ""
+
+    both = place(bulk, "atrihord", "MEDIA_CACHE_DIR"), place(quick, "atrihord-fast", "MEDIA_PREVIEW_DIR")
+    return both if any(both) else None
 
 
 # -- what was chosen ------------------------------------------------------------------------------------------------
@@ -231,8 +291,12 @@ def chosen(options, modules, app):
             out[key] = options[option]
         elif both and under:
             out[key] = DEFAULT if both == DEFAULT else os.path.join(both, under)
-    return {k: v if v == DEFAULT else os.path.normpath(os.path.expanduser(v)) if v.startswith(("/", "~")) else v
-            for k, v in out.items()}
+
+    def tidy(v):
+        v = os.path.normpath(os.path.expanduser(v))
+        return "/" + v.lstrip("/") if v.startswith("/") else v              # normpath keeps "//"
+
+    return {k: tidy(v) if v.startswith(("/", "~")) else v for k, v in out.items()}
 
 
 def within(path, folder):
@@ -251,8 +315,8 @@ def refuse(app, key, path, everything, found):
         return ""
     if not path.startswith("/"):
         return "%s is not an absolute path." % path
-    if any(c in path for c in "\n\r\t\"'\\$") or path != path.strip():
-        return "Quotes, backslashes and $ cannot be written to atrihord.env: choose another name."
+    if not path.isprintable() or any(c in path for c in "\"'\\$") or path != path.strip():
+        return "Quotes, backslashes, $ and invisible characters cannot be written to atrihord.env: choose another name."
     real = os.path.realpath(path)
     home = os.path.realpath(app)
     linked = os.path.realpath(library_path(app))
@@ -267,18 +331,17 @@ def refuse(app, key, path, everything, found):
         nested = (key == "MEDIA_3D_CACHE" and other == "MEDIA_CACHE_DIR") or (other == "MEDIA_3D_CACHE" and key == "MEDIA_CACHE_DIR")
         if (within(real, there) or within(there, real)) and not (nested and real != there):
             return "%s and the folder of \"%s\" are inside one another." % (path, next(s[2] for s in SETTINGS if s[0] == other))
-    parts = path.split("/")
-    if len(parts) > 2 and parts[1] in ("mnt", "media"):
-        mount = mount_of(real, found)
-        if mount is None or mount["mount"] == "/":
-            return "Nothing is mounted for %s: it would be written on the system disk." % path
     mount = mount_of(real, found)
+    if any(within(real, top) for top in ("/mnt", "/media", "/run/media")) and (mount is None or mount["mount"] in ("/", "/run")):
+        return "Nothing is mounted for %s: it would be written on the system disk." % path
     if mount and mount["readonly"]:
         return "%s is mounted read only." % mount["mount"]
     there = nearest(path)
     if not os.path.isdir(there):
         return "%s is a file, not a folder." % there
     if not os.access(there, os.W_OK | os.X_OK):
+        if os.path.lexists(path) or not os.access(there, os.X_OK):         # never a command that takes over what is there
+            return "This account cannot write to %s. Choose another folder, or a new one inside it." % there
         return ("This account cannot write to %s. Make the folder first:  sudo install -d -o \"$(id -un)\" -m 755 %s"
                 % (there, shlex.quote(path)))
     return ""
@@ -289,22 +352,25 @@ def review(app, wanted, modules, found):
     now = current(app)
     everything = dict(now)
     everything.update(wanted)
+    in_env = env_values(app)
     changes, lines, refused = {}, [], []
     for key, option, label, kind, _under, _module in usable(SETTINGS, modules):
         folder = everything.get(key, DEFAULT)
         shown = "in the app folder" if folder == DEFAULT else folder
         if key == "MEDIA_3D_CACHE" and folder == DEFAULT:      # it is never in the app folder: the module refuses that
-            cache = everything.get("MEDIA_CACHE_DIR", DEFAULT)
-            shown = "~/.cache/atrihord-3d" if cache == DEFAULT else os.path.join(cache, "3d")
+            shown = places(app, key, everything)[0]
         lines.append(("  %-26s %s" % (label, shown), False))
-        if key not in wanted or wanted[key] == now.get(key, DEFAULT):
+        gone = folder != DEFAULT and not os.path.isdir(folder)
+        if key not in wanted:
+            if gone:
+                lines.append(("    is not there: is its drive mounted?", True))
+            continue
+        if wanted[key] == now.get(key, DEFAULT) and not gone:
             continue
         wrong = refuse(app, key, wanted[key], everything, found)
-        old = old_folder(app, key, now)
-        if not wrong and key == "library" and "MEDIA_LIBRARY_DIR" not in env_values(app) and not os.path.islink(library_path(app)) \
+        if not wrong and key == "library" and not in_env.get("MEDIA_LIBRARY_DIR") and not os.path.islink(library_path(app)) \
                 and has_files(library_path(app)):
-            wrong = ("%s holds files. Move them first, then run this again:  mv %s/* %s/"
-                     % (library_path(app), shlex.quote(library_path(app)), shlex.quote(wanted[key])))
+            wrong = "%s holds files. Move them first, then run this again:  %s" % (library_path(app), move_command(library_path(app), wanted[key]))
         if wrong:
             refused.append("%s: %s" % (label, wrong))
             continue
@@ -318,22 +384,45 @@ def review(app, wanted, modules, found):
                 lines.append(("    %s is not empty" % new, True))
             if "stereo3d" in modules and key in ("MEDIA_CACHE_DIR", "MEDIA_3D_CACHE") and within(new, "/data2"):
                 lines.append(("    2D to 3D refuses a cache under /data2", True))
-        if old and has_files(old):
-            to = "the app folder" if new == DEFAULT else new
+        before, after = places(app, key, now) or [], places(app, key, everything) or []
+        for i, old in enumerate(before):
+            if not has_files(old):
+                continue
             lines.append(("    the files in %s stay there" % old, True))
-            lines.append(("    to move them, with AtriHord stopped:  mv %s/* %s/" % (shlex.quote(old), shlex.quote(to if new != DEFAULT else old_folder(app, key, {}))), True))
+            lines.append(("    to move them, with AtriHord stopped:  " + move_command(old, after[i]) if after
+                          else "    they are not needed: AtriHord makes them again", True))
+    if changes and running(app):
+        lines.append(("  AtriHord is running: stop it before you go on, or it works with some of the new folders at once and "
+                      "with the others only after a restart", True))
     return changes, lines, refused
 
 
 # -- writing it down --------------------------------------------------------------------------------------------------
 
 def replace_file(path, text):
+    """The file, or the one it is a link to, in one step. It may hold secrets, so nobody else can read the new one
+    before it has the old one's mode."""
+    path = os.path.realpath(path)
     part = path + ".part"
-    with open(part, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(text)
-    if os.path.exists(path):
-        shutil.copymode(path, part)
-    os.replace(part, path)
+    if os.path.lexists(part):
+        os.remove(part)
+    try:
+        with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        if os.path.exists(path):
+            was = os.stat(path)
+            if hasattr(os, "chown") and os.geteuid() == 0:
+                os.chown(part, was.st_uid, was.st_gid)
+            os.chmod(part, was.st_mode & 0o777)
+        else:
+            mask = os.umask(0)
+            os.umask(mask)
+            os.chmod(part, 0o666 & ~mask)
+        os.replace(part, path)
+    except BaseException:
+        if os.path.lexists(part):
+            os.remove(part)
+        raise
 
 
 def write_env(app, values):
@@ -355,7 +444,7 @@ def write_env(app, values):
 def set_library(app, folder):
     link = library_path(app)
     os.makedirs(os.path.dirname(link), exist_ok=True)
-    if "MEDIA_LIBRARY_DIR" in env_values(app):
+    if env_values(app).get("MEDIA_LIBRARY_DIR"):
         write_env(app, {"MEDIA_LIBRARY_DIR": None if folder == DEFAULT else folder})
         return
     if os.path.islink(link):
@@ -373,12 +462,13 @@ def apply(app, changes):
     for key, folder in changes.items():
         if folder != DEFAULT:
             os.makedirs(folder, exist_ok=True)
-    cache = changes.get("MEDIA_CACHE_DIR")
-    if cache and cache != DEFAULT and "MEDIA_3D_CACHE" not in current(app):
-        os.makedirs(os.path.join(cache, "3d"), exist_ok=True)          # the 2D to 3D module never makes its folder
+    if "MEDIA_CACHE_DIR" in changes or "MEDIA_3D_CACHE" in changes:    # the 2D to 3D module never makes its folder
+        os.makedirs(places(app, "MEDIA_3D_CACHE", dict(current(app), **changes))[0], exist_ok=True)
     if "library" in changes:
         set_library(app, changes["library"])
     env = {k: None if v == DEFAULT else v for k, v in changes.items() if k.startswith("MEDIA_")}
+    if "ai_data_dir" in changes and env_values(app).get("MEDIA_AI_DIR"):           # it holds before config.json does
+        env["MEDIA_AI_DIR"] = None if changes["ai_data_dir"] == DEFAULT else changes["ai_data_dir"]
     if env:
         write_env(app, env)
     if "ai_data_dir" in changes:
@@ -400,7 +490,7 @@ def ask(app, modules, say, read):
         say("  %s\n" % row)
     better = recommend(app, found)
     if better:
-        say("Suggested: bulk data on the spinning disk (%s), fast data on the SSD (%s).\n" % better)
+        say("Suggested: bulk data on the spinning disk%s, fast data on the SSD%s.\n" % tuple(" (%s)" % b if b else "" for b in better))
     out = []
     for kind, what, one in (("bulk", "Bulk data (downloads, big rebuildable files)", "library"),
                             ("fast", "Fast data (thumbnails, AI index)", "ai_data_dir")):
