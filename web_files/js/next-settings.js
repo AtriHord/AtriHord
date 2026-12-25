@@ -60,7 +60,8 @@ function h(tag, attrs, ...children) {
     else if (value === true) node.setAttribute(key, '');
     else node.setAttribute(key, String(value));
   }
-  for (const child of children.flat()) {
+  // Lists inside lists are taken apart all the way down: a list that reached String() showed as "[object HTMLElement]".
+  for (const child of children.flat(Infinity)) {
     if (child === null || child === undefined || child === false) continue;
     node.append(child.nodeType ? child : document.createTextNode(String(child)));
   }
@@ -121,7 +122,7 @@ function stat(label, value) {
 // Refills a box. replaceChildren() writes a null argument out as the text
 // "null" (h() skips it), and the cards leave optional parts as null.
 function fill(el, ...children) {
-  el.replaceChildren(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+  el.replaceChildren(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
 }
 
 function card(title, ...children) {

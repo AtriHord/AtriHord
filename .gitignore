@@ -17,6 +17,8 @@ venv_wsl/
 *.lock
 *.sqlite3
 *.sqlite3-*
+*.sqlite
+*.sqlite-*
 .DS_Store
 Thumbs.db
 
@@ -29,6 +31,12 @@ config.json
 # --- runtime state written by the server
 tasks.json
 tool_success.json
+tool_updates.json
+download_volume.json
+restart_status.json
+restart_request.json
+video_trim.json*
+ai_data/
 pixiv_follow_sync.json
 pixiv_follow_sync.settings.json
 pixiv_follow_sync.pause

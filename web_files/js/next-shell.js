@@ -163,6 +163,9 @@
     if (dest === 'map' && window.NextMap) window.NextMap.open();
     if (dest === 'trash' && window.NextTrash) window.NextTrash.open();
     if (dest === 'upload' && window.NextUpload) window.NextUpload.open();
+    // Recent is asked again each time it is opened: the list from when the page loaded does not know of a
+    // download that finished since, and showed "Nothing downloaded yet" beside a finished one.
+    if (dest === 'recent' && typeof resetRecentMedia === 'function') resetRecentMedia();
     openRegistered(dest);
     if (dest === 'settings') { settingsPage = window.NextSettings.resolve(settingsPage); window.NextSettings.open(settingsPage); }
     const state = { mediaPath: currentMediaPath, mediaRoot: currentMediaRoot, nextDest: dest, settingsPage };
