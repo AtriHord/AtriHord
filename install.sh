@@ -6,6 +6,8 @@
 #   ./install.sh --plain                 the same, asked line by line
 #   ./install.sh --modules visualizer    unattended: exactly these (comma-separated), or "all" / "none" / "default"
 #   ./install.sh --no-apt                skip the apt packages (python3-venv, ffmpeg, git; what modules need is only named)
+#   ./install.sh --worker / --no-worker  install the GPU worker on this machine too, or not, without asking.
+#                                        Without a terminal and without one of these: not.
 #
 # Modules can be added or removed later in Settings -> Server -> Modules, or with module_manager.py.
 set -euo pipefail
@@ -14,13 +16,16 @@ cd "$(dirname "$0")"
 MODULES="ask"
 APT=1
 PLAIN=0
+WORKER=ask
 while [ $# -gt 0 ]; do
   case "$1" in
     --modules) MODULES="${2:?--modules needs a list, all, none or default}"; shift 2 ;;
     --modules=*) MODULES="${1#*=}"; shift ;;
     --no-apt) APT=0; shift ;;
     --plain) PLAIN=1; shift ;;
-    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --worker) WORKER=1; shift ;;
+    --no-worker) WORKER=0; shift ;;
+    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -31,7 +36,7 @@ say() { printf '\n== %s\n' "$*"; }
 # not draw here (a small window, a dumb terminal), and the questions below are asked instead.
 if [ "$PLAIN" = 0 ] && [ "$MODULES" = ask ] && [ -t 0 ] && [ -t 1 ] && command -v python3 >/dev/null 2>&1; then
   rc=0
-  python3 -B install_wizard.py $([ "$APT" = 0 ] && echo --no-apt) || rc=$?
+  python3 -B install_wizard.py $([ "$APT" = 0 ] && echo --no-apt) $([ "$WORKER" = 1 ] && echo --worker) $([ "$WORKER" = 0 ] && echo --no-worker) || rc=$?
   [ "$rc" = 98 ] || exit "$rc"
 fi
 
@@ -61,6 +66,10 @@ for mid, m in mm.local_sources().items():
     print("\t".join([mid, "1" if m.get("install_default") else "0", m["name"], m["description"].replace("\t", " ")]))
 EOF
 )
+
+# --modules without --plain is unattended: the worker is not asked about then.
+ASK_WORKER=0
+if [ "$WORKER" = ask ] && [ -t 0 ] && { [ "$PLAIN" = 1 ] || [ "$MODULES" = ask ]; }; then ASK_WORKER=1; fi
 
 PICK=()
 if [ ${#ROWS[@]} -eq 0 ]; then
@@ -98,6 +107,18 @@ if [ ${#ROWS[@]} -gt 0 ]; then
   CLEAN=()
   for id in "${PICK[@]}"; do [ -n "$id" ] && CLEAN+=("$id"); done   # whiptail can leave an empty line
   PICK=("${CLEAN[@]+"${CLEAN[@]}"}")
+fi
+
+# The GPU worker here as well? Whether it can be is for its own installer to say (install_wizard.py asks it).
+if [ "$ASK_WORKER" = 1 ]; then
+  say "The GPU worker (tags, captions, faces, upscaling, Smooth motion, 2D to 3D)"
+  if found=$(python3 -B install_wizard.py --check-worker); then hint="Y/n"; def=y; else hint="y/N"; def=n; fi
+  printf '  %s\n' "$found"
+  read -r -p "  Install it on this machine too? [$hint] " ans </dev/tty || ans=""
+  case "${ans:-$def}" in [yY]*) WORKER=1 ;; *) WORKER=0 ;; esac
+fi
+
+if [ ${#ROWS[@]} -gt 0 ]; then
   if [ ${#PICK[@]} -gt 0 ]; then
     say "Installing modules: ${PICK[*]}"
     "$PY" module_manager.py install "${PICK[@]}"
@@ -117,3 +138,14 @@ Start a private trial (no login, localhost only):
     MEDIA_SINGLE_USER=me venv/bin/python server.py      ->  http://127.0.0.1:8000/
 For a real service with sign-in, Pixiv and the GPU vision worker see README.md.
 EOF
+
+if [ "$WORKER" = 1 ]; then
+  say "The GPU worker"
+  rc=0
+  python3 -B install_wizard.py --worker-plain $([ "$APT" = 0 ] && echo --no-apt) || rc=$?
+  case "$rc" in
+    0) say "AtriHord: installed. GPU worker: installed on this machine." ;;
+    3) say "AtriHord: installed. GPU worker: installed, but a feature failed its test." ;;
+    *) say "AtriHord: installed. GPU worker: not installed (exit code $rc). To try again: bash vision/install.sh"; exit "$rc" ;;
+  esac
+fi

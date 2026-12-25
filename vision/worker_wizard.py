@@ -29,14 +29,17 @@ def run(ins, args, term=None):
 
 
 class Wizard:
-    def __init__(self, ins, args, term):
+    def __init__(self, ins, args, term, wanted=()):
         self.ins, self.args, self.term = ins, args, term
+        self.say = print                            # the server's installer collects it, to print it at its own end
         self.cat = ins.fetch_models.catalogue()
         self.info = ins.look(args)
         ins.make_plan(args, self.info, [], None, None, self.cat)    # stops here, in plain words, where nothing can be installed
         self.default, self.accepted = ins.usual_features(args, self.info, self.cat)
         self.given = args.features is not None
         self.picked = ins.with_needs(ins.named_features(args, self.default)) if self.given else list(self.default)
+        if not self.given:                          # what the server's modules want from a worker is ticked as well
+            self.picked = ins.with_needs(self.picked + [f for f in wanted if f in ins.FEATURES])
         self.fresh = not (self.info["existing"] or {}).get("config")
         self.listen, self.hours, self.dll = args.listen, args.hours, args.dll or ""
         self.left_out, self.code, self.out = [], None, None
@@ -50,12 +53,12 @@ class Wizard:
             done = self.ui.walk([self.machine, self.features, self.licences, self.dll_file, self.server, self.when,
                                  self.plan, self.install], None)
         if not done or self.code is None:
-            print("Nothing was changed.")
+            self.say("Nothing was changed.")
             return 1
         ok = self.code in (0, 3)                    # 3: installed, but a feature failed its test
-        print("\n".join(self.out.last_part() if ok else self.out.text()[-40:]))
+        self.say("\n".join(self.out.last_part() if ok else self.out.text()[-40:]))
         if not ok:
-            print("\nThe install did not finish (exit code %d). Running it again goes on from where it stopped." % self.code)
+            self.say("\nThe install did not finish (exit code %d). Running it again goes on from where it stopped." % self.code)
         return self.code
 
     def title(self, feature):

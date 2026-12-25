@@ -5,6 +5,9 @@ install.sh starts this when somebody runs it at a terminal without saying which 
 on the machine, let the person tick the optional modules and show the plan; then install.sh itself runs in a pane,
 with the choice as its --modules option. So what is installed, and how, is in install.sh alone.
 
+It also asks whether the GPU worker goes on this machine too. If so, its own screens (vision/worker_wizard.py)
+follow once the server is installed. --check-worker and --worker-plain are that question's part of the line-by-line way.
+
 Exit code 98: no full screen can be drawn here; install.sh then asks line by line as it always did.
 The screens themselves are vision/console_ui.py, which the GPU worker's installer (vision/worker_wizard.py) uses too.
 """
@@ -56,9 +59,53 @@ def port_answers(port):
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+def worker_installer():
+    import installer                                # vision/installer.py, on the path since the top of this file
+    return installer
+
+
+def worker_check():
+    """(can the GPU worker be installed here, what to say about it, is one installed already). The answer is the
+    worker installer's own: it looks at this machine and makes its plan, which stops where nothing can be installed."""
+    try:
+        ins = worker_installer()
+        if getattr(os, "geteuid", lambda: 1)() == 0:
+            return False, "The worker installer does not run as root. Run vision/install.sh as your own account.", False
+        args = ins.parse([])
+        info = ins.look(args)
+        there = bool((info["existing"] or {}).get("config"))
+        try:
+            ins.make_plan(args, info, [], None, None, ins.fetch_models.catalogue())
+        except ins.Stop as exc:
+            return False, str(exc), there
+        return True, "Found: %s." % ", ".join("%s, driver %s" % (g["name"], g["driver"]) for g in info["gpus"]), there
+    except Exception as exc:                        # a machine the check cannot read: say so, the server still installs
+        return False, "This machine could not be looked at (%s: %s)." % (type(exc).__name__, exc), False
+
+
+def worker_arguments(no_apt, fresh):
+    """What the server's installer knows for the worker's: the server is on this machine, so a new worker listens on
+    127.0.0.1. One that is there keeps its address: it may serve another server as well."""
+    return (["--listen", "127.0.0.1"] if fresh else []) + (["--no-apt"] if no_apt else [])
+
+
+def worker_plain(no_apt):
+    """The worker's install, line by line, after the server's. -> its exit code."""
+    _ok, _said, there = worker_check()
+    args = worker_arguments(no_apt, not there) + ["--plain"] + ([] if sys.stdin.isatty() else ["--yes"])
+    return subprocess.call([sys.executable, "-B", os.path.join(HERE, "vision", "installer.py")] + args)
+
+
+WORKER_STATE = {"installed": "installed on this machine", "partly": "installed, but a feature failed its test",
+                "left": "not installed: you left its screens", "failed": "not installed: its installer did not finish"}
+
+
 class Wizard:
-    def __init__(self, term, no_apt=False, here=HERE):
+    def __init__(self, term, no_apt=False, here=HERE, worker=None):
         self.here, self.no_apt, self.script = here, no_apt, os.path.join(here, "install.sh")
+        self.term = term
+        self.worker, self.asked_worker = worker, worker is None      # True or False once answered; None before
+        self.worker_state, self.worker_said = None, []
         self.python_ok = sys.version_info[:2] >= NEEDS_PYTHON
         self.lacking = missing_packages()
         self.apt = bool(shutil.which("apt-get")) and not no_apt
@@ -88,11 +135,22 @@ class Wizard:
 
     def go(self):
         with self.ui:
-            done = self.ui.walk([self.machine, self.modules, self.plan, self.install, self.after], None)
+            done = self.ui.walk([self.machine, self.modules, self.gpu_worker, self.plan, self.install], None)
+        if done and self.code == 0:
+            if self.worker:
+                self.worker_state = self.install_worker()
+            with self.ui:
+                self.after(None)
         if not done or self.code is None:
             print("Nothing was changed.")
             return 1
         print("\n".join(self.out.last_part() if self.code == 0 else self.out.text()[-40:]))
+        if self.worker_state:
+            if self.worker_said:
+                print("\n== The GPU worker\n" + "\n".join(self.worker_said))
+            print("\nAtriHord: installed. GPU worker: %s." % WORKER_STATE[self.worker_state])
+            if self.worker_state in ("left", "failed"):
+                print("To install it later: bash vision/install.sh")
         if self.code:
             print("\nThe install did not finish (exit code %d). Running ./install.sh again goes on from where it stopped." % self.code)
         elif self.start:
@@ -192,8 +250,53 @@ class Wizard:
         self.picked = got
         return ui.NEXT
 
+    def gpu_worker(self, _):
+        self.ui.at = 1
+        if not self.asked_worker:
+            return ui.SKIP
+        self.ui.busy("The GPU worker", "Looking at the graphics card…")
+        ok, said, there = worker_check()
+        lines = ["The GPU worker does the graphics card's work: tags, captions, faces, upscaling, Smooth motion, 2D to 3D.", ""]
+        lines += [(line.strip(), "" if ok else "warn") for line in said.splitlines()]
+        if there:
+            lines.append("A worker is installed here already: this would update it.")
+        got = self.ui.menu("Install the GPU worker on this machine too?", lines, [
+            ("no", "No", "The worker can be installed later, here or on another machine, with vision/install.sh."),
+            ("yes", "Yes", "After AtriHord is installed, the worker's own screens ask for features, licences and hours.")],
+            ("yes" if ok else "no") if self.worker is None else "yes" if self.worker else "no")
+        if got in (ui.BACK, ui.QUIT):
+            return got
+        self.worker = got == "yes"
+        return ui.NEXT
+
+    def features_wanted(self):
+        """What the chosen modules want from a GPU worker."""
+        chosen = [m for mid, m in self.sources.items() if mid in self.picked]
+        return sorted({f for m in chosen for key in ("worker", "worker_extra") for f in m.get(key) or ()})
+
+    def install_worker(self):
+        """The worker's screens, on the same terminal. -> a key of WORKER_STATE; what they print is kept."""
+        import worker_wizard
+        ins = worker_installer()
+        try:
+            there = worker_check()[2]
+            args = ins.parse(worker_arguments(self.no_apt, not there))
+            wizard = worker_wizard.Wizard(ins, args, self.term, wanted=self.features_wanted())
+            wizard.say = self.worker_said.append
+            code = wizard.go()
+        except ins.Stop as exc:
+            self.worker_said.append(str(exc))
+            return "failed"
+        except Exception as exc:                    # the server is installed all the same: say what went wrong
+            self.worker_said.append("%s: %s" % (type(exc).__name__, exc))
+            return "failed"
+        if wizard.code is None:
+            return "left"
+        return "installed" if code == 0 else "partly" if code == 3 else "failed"
+
     def command(self):
-        return ["bash", self.script, "--plain", "--modules", ",".join(self.picked) or "none"] + (["--no-apt"] if self.no_apt else [])
+        return (["bash", self.script, "--plain", "--modules", ",".join(self.picked) or "none", "--no-worker"]
+                + (["--no-apt"] if self.no_apt else []))
 
     def plan(self, _):
         self.ui.at = 2
@@ -216,9 +319,13 @@ class Wizard:
         if self.lacking and self.apt:
             lines += ["  As root    " + " ".join(apt)]
         worker = sorted({f for m in chosen for f in m.get("worker") or ()})
+        lines.append("  GPU worker %s" % ("is installed on this machine after AtriHord; its own screens ask the rest" if self.worker
+                                          else "is not installed on this machine"))
         if worker:
-            lines.append(("  NOTE       %s work on the GPU worker (features: %s). Install it with vision/install.sh on the machine with the graphics card."
-                          % (", ".join(m["name"] for m in chosen if m.get("worker")), ", ".join(worker)), "warn"))
+            lines.append(("  NOTE       %s work on the GPU worker (features: %s). %s"
+                          % (", ".join(m["name"] for m in chosen if m.get("worker")), ", ".join(worker),
+                             "They are ticked on its screens." if self.worker else
+                             "Install it with vision/install.sh on the machine with the graphics card."), "warn"))
         if self.venv and server:
             lines.append(("  NOTE       a server that is running takes these modules at its next restart: venv/bin/python safe_restart.py", "warn"))
         lines += ["", "Nothing is changed before you choose Install."]
@@ -242,17 +349,25 @@ class Wizard:
         self.ui.at = 3
         if self.code != 0:
             return ui.SKIP
+        worker = []
+        if self.worker_state:
+            worker = ["AtriHord: installed.", "GPU worker: %s." % WORKER_STATE[self.worker_state]]
+            if self.worker_state in ("installed", "partly"):
+                worker.append("Its address and token are printed when you leave; enter them in Settings, Vision worker.")
+            else:
+                worker.append("To install it later: bash vision/install.sh")
+            worker.append("")
         try:
             port = int(os.environ.get("MEDIA_PORT") or 8000)
         except ValueError:
             port = 8000
         if port_answers(port):
-            self.ui.page("AtriHord is installed", [
+            self.ui.page("AtriHord is installed", worker + [
                 "Something already answers on port %d, so a server seems to run here." % port, "",
                 "It takes new modules with server code at its next restart:", "    venv/bin/python safe_restart.py"],
                 [("exit", "Leave the installer")], back=False, changed="The install is done.")
             return ui.NEXT
-        got = self.ui.menu("AtriHord is installed", ["What next?"], [
+        got = self.ui.menu("AtriHord is installed", worker + ["What next?"], [
             ("exit", "Leave the installer",
              "Start it later with: MEDIA_SINGLE_USER=me venv/bin/python server.py. For a service with sign-in see README.md."),
             ("start", "Start it now, as a private trial",
@@ -265,14 +380,21 @@ class Wizard:
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    unknown = [a for a in argv if a != "--no-apt"]
+    unknown = [a for a in argv if a not in ("--no-apt", "--worker", "--no-worker", "--check-worker", "--worker-plain")]
     if unknown:
-        sys.exit("install_wizard.py is started by install.sh; it only takes --no-apt, not %s" % " ".join(unknown))
+        sys.exit("install_wizard.py is started by install.sh; it takes no option %s" % " ".join(unknown))
+    if "--check-worker" in argv:
+        ok, said, _there = worker_check()
+        print(said)
+        return 0 if ok else 1
+    if "--worker-plain" in argv:
+        return worker_plain("--no-apt" in argv)
     try:
         term = ui.Terminal()
     except ui.NoConsole:
         return ui.NO_CONSOLE
-    return Wizard(term, "--no-apt" in argv).go()
+    return Wizard(term, "--no-apt" in argv,
+                  worker=True if "--worker" in argv else False if "--no-worker" in argv else None).go()
 
 
 if __name__ == "__main__":

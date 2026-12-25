@@ -35,6 +35,10 @@ choose the modules, shows the plan with the one command that needs root, and onl
 `sudo` asks for your password. `./install.sh --plain` asks the same line by line (it does so by itself where a full
 screen cannot be drawn). Unattended: `./install.sh --modules downloads,music` (or `all` / `none` / `default`).
 
+It also asks whether the GPU worker (below) goes on this machine, with yes as the answer only where the worker's own
+check finds a usable card. If so, the worker's screens follow once AtriHord is installed. `--worker` and `--no-worker`
+answer it without asking; without a terminal and without one of them the worker is not installed.
+
 Open <http://127.0.0.1:8000/>. The server binds to localhost only unless you set `MEDIA_BIND`.
 Downloaded files go to `web_files/downloads/`; more libraries can be added as "roots" in the settings page.
 `MEDIA_SINGLE_USER` treats **every** request as an admin: never use it on a machine others can reach.
