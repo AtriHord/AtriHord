@@ -85,6 +85,8 @@ UPDATES = {
     "none": {},
     "unpublished": {"unpublished": "9.1.0"},
     "offline": {"latest": None, "error": "The online repo could not be reached (timed out)"},
+    "norelease": {"latest": None, "no_release": True, "channel": "release"},
+    "ahead": {"latest": "1.0.9", "ahead": True, "channel": "release"},
     "newer": NEWER,
     "unsigned": dict(NEWER, **NO_SIGNATURE),
     "packages": dict(NEWER, change=dict(CHANGE, requirements=True, packages=["pyvips"], local=["web_files/css/app.css"], **LACKS)),
@@ -103,7 +105,7 @@ UPDATES = {
     "wentback": dict(NEWER, last={"action": "update", "version": "9.1.0", "from": VERSION, "ok": False,
                                   "error": "the server did not start with it", "at": time.time()}),
 }
-UPDATE = {"is": "none", "asked": 0}
+UPDATE = {"is": "none", "asked": 0, "channel": "release"}
 
 
 def update_answer():
@@ -117,7 +119,7 @@ def update_answer():
     base = {"version": VERSION, "running": VERSION, "commit": COMMIT, "kind": "files", "latest": VERSION, "update": False,
             "unpublished": None, "unsigned": None, "warning": core_update.UNSIGNED_WARNING, "error": None, "change": None,
             "progress": {"state": "idle"}, "waiting": None, "previous": None, "last": None, "supervised": True,
-            "restart": {"state": "idle"}}
+            "restart": {"state": "idle"}, "channel": UPDATE["channel"], "no_release": False, "ahead": False}
     return dict(base, **UPDATES[UPDATE["is"]])
 
 
@@ -221,6 +223,13 @@ class H(SimpleHTTPRequestHandler):
             return self._json(400, {"error": str(e)})
         return self._json(200, {"installed": got.get("version"), "pending": m.group(1) in mm.pending(),
                                 "overview": overview()})
+
+    def do_PUT(self):                    # the channel: "latest" has something newer, "release" nothing
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        if self.path != "/api/core/update":
+            return self._json(404, {"error": "not found"})
+        UPDATE.update({"is": "newer" if body["channel"] == "latest" else "ahead", "channel": body["channel"], "asked": 0, "plays": False})
+        return self._update()
 
     def do_DELETE(self):
         if self.path == "/api/core/update":

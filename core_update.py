@@ -11,6 +11,10 @@ What may be installed is named by one list, core.json in the root of the repo (t
 version, the commit it was made from, and size and hash of every file. It is signed with the key that signs the
 modules (module_manager.PUBKEY_HEX). From a list that is not signed nothing is installed without a person's yes.
 
+There are two channels, the same kind of list on two branches: "release" (the default) is what the maintainer released
+(tools/release.py --promote), "latest" is main, a new version with every push. An admin picks one in Settings; it is
+"core_update.channel" in config.json, and --channel asks another one just this time.
+
 An update has two halves:
 - fetch(), while the server runs: everything is downloaded and verified into core_update_files/ and nothing else
   changes. A folder without git downloads the files that differ from the commit the list names. A git checkout
@@ -54,6 +58,9 @@ SIG_NAME = LIST_NAME + ".sig"
 SYSTEM_FILE = "system_packages.txt"
 REPO = os.environ.get("MEDIA_MODULES_REPO", "AtriHord/AtriHord").strip()
 BRANCH = os.environ.get("MEDIA_MODULES_BRANCH", "main").strip()
+RELEASE_BRANCH = os.environ.get("MEDIA_RELEASE_BRANCH", "").strip() or "release"
+CHANNELS = {"release": RELEASE_BRANCH, "latest": BRANCH}       # the first is the default
+NO_RELEASE = "No release has been published yet"
 # <BASE_URL><branch or commit>/<path>. A mirror can stand in: the signature is what is trusted, not the host.
 BASE_URL = os.environ.get("MEDIA_CORE_URL", "").strip() or "https://raw.githubusercontent.com/%s/" % REPO
 
@@ -198,6 +205,16 @@ def disk_version():
 
 def version_tuple(v):
     return tuple(int(x) for x in v.split(".")) if VERSION_RE.fullmatch(v or "") else (0, 0, 0)
+
+
+def stored_channel():
+    """The channel an admin chose (config.json), else "release"."""
+    try:
+        with open(os.path.join(BASE_DIR, "config.json"), encoding="utf-8") as fh:
+            channel = json.load(fh)["core_update"]["channel"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return "release"
+    return channel if isinstance(channel, str) and channel in CHANNELS else "release"
 
 
 def is_git():
@@ -376,7 +393,7 @@ def system_command(missing):
 
 
 # ---- the repo ---------------------------------------------------------------------------------------------------
-_cache = {"at": 0.0, "found": None, "error": None}
+_cache = {}                           # channel: {"at", "found", "error"}
 
 
 def _get(ref, path, limit):
@@ -389,25 +406,32 @@ def _get(ref, path, limit):
     return data
 
 
-def check(force=False):
-    """{"raw", "sig", "list", "unsigned": None or what is wrong with the signature, "unpublished": a version that main
-    has and the list does not (yet)}, reused for CHECK_TTL seconds. Raises UpdateError."""
-    now = time.time()
-    if not force and now - _cache["at"] < CHECK_TTL:
-        if _cache["error"]:
-            raise UpdateError(_cache["error"])
-        if _cache["found"]:
-            return _cache["found"]
+def check(force=False, channel=None):
+    """{"channel", "at", "raw", "sig", "list": None while there is no release, "unsigned": None or what is wrong with
+    the signature, "unpublished": a version that main has and the list does not (yet)}, reused for CHECK_TTL seconds.
+    Raises UpdateError."""
+    channel = channel or stored_channel()
+    now, known = time.time(), _cache.get(channel)
+    if known and not force and now - known["at"] < CHECK_TTL:
+        if known["error"]:
+            raise UpdateError(known["error"])
+        return known["found"]
+    found, error = None, None
     try:
-        found = _check()
+        found = dict(_check(channel), channel=channel, at=now)
     except UpdateError as e:
-        _cache.update(at=now, found=None, error=str(e))
-        raise
+        error = str(e)
     except NET_ERRORS as e:
-        _cache.update(at=now, found=None, error="The online repo could not be reached (%s)" % e)
-        raise UpdateError(_cache["error"])
-    _cache.update(at=now, found=found, error=None)
+        error = "The online repo could not be reached (%s)" % e
+    _cache[channel] = {"at": now, "found": found, "error": error}
+    if error:
+        raise UpdateError(error)
     return found
+
+
+def newer(found):
+    """Whether the channel has a version above the one that is here."""
+    return bool(found["list"]) and version_tuple(found["list"]["version"]) > version_tuple(disk_version())
 
 
 def _get_or_none(ref, path, limit):
@@ -419,14 +443,17 @@ def _get_or_none(ref, path, limit):
         return None
 
 
-def _check():
+def _check(channel):
     import module_manager
-    head = _get_or_none(BRANCH, "VERSION", 100)
-    head = head.decode("utf-8", "replace").strip() if head else ""
-    raw = _get_or_none(BRANCH, LIST_NAME, MAX_LIST_BYTES)
+    branch, head = CHANNELS[channel], ""
+    if channel == "latest":                  # the other branch is moved to finished versions only
+        head = (_get_or_none(branch, "VERSION", 100) or b"").decode("utf-8", "replace").strip()
+    raw = _get_or_none(branch, LIST_NAME, MAX_LIST_BYTES)
+    if raw is None and channel == "release":
+        return {"raw": None, "sig": None, "list": None, "unsigned": None, "unpublished": None}
     if raw is None:
         raise UpdateError("The online repo has no file list (%s)" % LIST_NAME)
-    sig = _get_or_none(BRANCH, SIG_NAME, 1024)
+    sig = _get_or_none(branch, SIG_NAME, 1024)
     listing = parse_list(raw)
     return {"raw": raw, "sig": sig, "list": listing,
             "unsigned": module_manager.signature_fault(raw, sig.decode("ascii", "replace") if sig is not None else None),
@@ -511,9 +538,10 @@ def git_tree(commit):
 
 def _git_find(found):
     """Fetch, and return the commit that holds the verified list and exactly its files."""
+    source = CHANNELS[found["channel"]]
     branch = _git_line("symbolic-ref", "-q", "--short", "HEAD", ok=(0, 1))
     remote = (_git_line("config", "branch.%s.remote" % branch, ok=(0, 1)) if branch else "") or "origin"
-    _git("fetch", "--quiet", "--no-tags", remote, "refs/heads/" + BRANCH, timeout=900)
+    _git("fetch", "--quiet", "--no-tags", remote, "refs/heads/" + source, timeout=900)
     tip = _git_line("rev-parse", "FETCH_HEAD")
     # The commit that brought the list; on a merged branch that is not the one on main, so both are looked at.
     commits = []
@@ -533,7 +561,7 @@ def _git_find(found):
     for commit in holds:
         if _git_ancestor(head, commit):
             return head, commit
-    raise UpdateError("this git checkout has commits that %s does not have: update it with git" % BRANCH)
+    raise UpdateError("this git checkout has commits that %s does not have: update it with git" % source)
 
 
 # ---- Python packages --------------------------------------------------------------------------------------------
@@ -630,13 +658,13 @@ def _step(step, done=0, total=0):
     _progress(state="fetching", step=step, done=done, total=total)
 
 
-def fetch(unsigned_ok=False, version=None, by="", online=None, announced=False):
-    """Fetch and verify the newest version; the next start puts it in place. version: the one the person agreed to.
+def fetch(unsigned_ok=False, version=None, by="", online=None, announced=False, channel=None):
+    """Fetch and verify the newest version of the channel; the next start puts it in place. version: the one the person agreed to.
     unsigned_ok: the person read UNSIGNED_WARNING and said yes, this time. Returns what waits now."""
     if not announced and not fetch_starts():
         raise UpdateError("an update is being fetched already")
     try:
-        waiting = _fetch(unsigned_ok, version, by, online)
+        waiting = _fetch(unsigned_ok, version, by, online or check(force=True, channel=channel))
         _progress(state="idle")
         return waiting
     except Exception as e:                        # also a mistake in here: the server goes on as it is
@@ -646,12 +674,13 @@ def fetch(unsigned_ok=False, version=None, by="", online=None, announced=False):
         raise e if isinstance(e, UpdateError) else UpdateError(why)
 
 
-def _fetch(unsigned_ok, version, by, online):
-    found = online or check(force=True)
+def _fetch(unsigned_ok, version, by, found):
     listing = found["list"]
+    if not listing:
+        raise UpdateError(NO_RELEASE)
     if version and listing["version"] != version:
         raise Changed("the newest version is %s by now" % listing["version"])
-    if version_tuple(listing["version"]) <= version_tuple(disk_version()):
+    if not newer(found):
         raise UpdateError("%s is the newest version" % (disk_version() or "this"))
     if found["unsigned"] and not unsigned_ok:
         raise Unsigned(found["unsigned"])
@@ -1040,7 +1069,7 @@ _change_cache = {"key": None, "value": None}
 def _change(found):
     """What the newest version would change here."""
     listing = found["list"]
-    key = (_sha(found["raw"]), disk_version(), found is _cache["found"] and _cache["at"])
+    key = (_sha(found["raw"]), disk_version(), found["at"])
     if _change_cache["key"] == key:
         return _change_cache["value"]
     write, remove, local = plan(listing)
@@ -1064,20 +1093,26 @@ def _change(found):
     return value
 
 
-def status(force=False, online=True):
+def status(force=False, online=True, channel=None):
     """Everything Settings -> Update shows. online=False asks nobody and goes by the last answer of the repo."""
     st, now = _load(), disk_version()
-    out = {"version": now, "kind": "git" if is_git() else "files", "repo": REPO, "branch": BRANCH, "latest": None, "update": False,
+    out = {"version": now, "kind": "git" if is_git() else "files", "repo": REPO, "channel": channel or stored_channel(),
+           "latest": None, "update": False, "no_release": False, "ahead": False,
            "unpublished": None, "unsigned": None, "warning": UNSIGNED_WARNING, "error": None, "change": None,
            "progress": dict(progress), "waiting": None, "previous": None, "last": st.get("last"), "supervised": supervised()}
-    found = None if online or st.get("waiting") or progress["state"] == "fetching" else _cache["found"]
+    known = _cache.get(out["channel"]) or {}
+    found = None if online or st.get("waiting") or progress["state"] == "fetching" else known.get("found")
     if not online:
-        out["error"] = _cache["error"]
+        out["error"] = known.get("error")
     if online or found:
         try:
-            found = found or check(force)
-            out.update(latest=found["list"]["version"], unsigned=found["unsigned"], unpublished=found["unpublished"])
-            if version_tuple(out["latest"]) > version_tuple(now):
+            found = found or check(force, out["channel"])
+            if found["list"]:
+                out.update(latest=found["list"]["version"], unsigned=found["unsigned"], unpublished=found["unpublished"])
+                # Went from "latest" back to "release": nothing is offered until a release passes what runs here.
+                out["ahead"] = out["channel"] == "release" and version_tuple(now) > version_tuple(out["latest"])
+            out["no_release"] = not found["list"]
+            if newer(found):
                 missing = system_missing(found["list"]["system"])
                 out.update(change=dict(_change(found), missing=missing, command=system_command(missing)), update=True)
         except (UpdateError, OSError) as e:
@@ -1161,8 +1196,10 @@ def _main(argv):
     ap = argparse.ArgumentParser(prog="core_update.py", description="Updates of AtriHord itself.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status", help="what is installed, what waits, how the last update went")
-    sub.add_parser("check", help="look for a newer version")
+    look = sub.add_parser("check", help="look for a newer version")
     p = sub.add_parser("fetch", help="fetch the newest version; the next start of the server puts it in place")
+    for q in (look, p):
+        q.add_argument("--channel", choices=list(CHANNELS), help="this time from here (default: the one chosen in Settings)")
     p.add_argument("--unsigned", action="store_true", help="also from a file list that the maintainer's key did not sign")
     sub.add_parser("back", help="put the previous version back at the next start")
     sub.add_parser("discard", help="forget what waits for the next start")
@@ -1177,12 +1214,11 @@ def _main(argv):
             if instead:
                 raise UpdateError("AtriHord's folder belongs to another account. Use this instead:\n    " + instead)
         if a.cmd == "fetch":
-            found = check(force=True)
-            w = fetch(unsigned_ok=_yes(found, a.unsigned), online=found) \
-                if version_tuple(found["list"]["version"]) > version_tuple(disk_version()) else None
-            if not w:
-                print("%s is the newest version" % disk_version())
+            found = check(force=True, channel=a.channel)
+            if not newer(found):
+                print("no newer version" if found["list"] else NO_RELEASE)
                 return 0
+            w = fetch(unsigned_ok=_yes(found, a.unsigned), online=found)
             print("%s is fetched (%d files)%s" % (w["version"], w["files"], ", not verified" if w["unsigned"] else ""))
             missing = system_missing(w["system"])
             print("It waits for system packages: python3 core_update.py setup" if missing else NEXT)
@@ -1193,8 +1229,13 @@ def _main(argv):
         if a.cmd == "discard":
             print("discarded" if discard() else "nothing waits")
             return 0
-        s = status(force=a.cmd == "check", online=a.cmd == "check")
+        s = status(force=a.cmd == "check", online=a.cmd == "check", channel=getattr(a, "channel", None))
         print("installed  %s" % (s["version"] or "unknown"))
+        print("channel    %s" % s["channel"])
+        if s["no_release"]:
+            print("           " + NO_RELEASE)
+        if s["ahead"]:
+            print("           newer than the last release: nothing is offered until a release passes it")
         if s["latest"]:
             print("newest     %s%s" % (s["latest"], ", not signed" if s["unsigned"] else ""))
         if s["unpublished"]:

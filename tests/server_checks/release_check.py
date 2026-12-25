@@ -221,6 +221,52 @@ try:
     rc, said = tool(runner("--depth", "1", "--no-local"), "release.py")
     check("without the history it refuses to guess", rc != 0 and "history" in said, said)
 
+    # ---- releases: the branch that is moved by hand
+    def promote(*args, folder=None):
+        return tool(folder or runner(), "release.py", "--promote", *args)
+
+    def released():
+        return git(HUB, "rev-parse", "-q", "--verify", "refs/heads/release", ok=False)
+    git(ME, "fetch", "-q", "origin")
+    git(ME, "reset", "-q", "--hard", "origin/main")
+    push("a fix after that", **{"server.py": "x = 10\n"})
+    rc, said = promote("--push")
+    check("a commit without a list of its own is not released", rc != 0 and "no file list" in said and not released(), said)
+    action()
+    first, version = tip(), at("VERSION")
+    rc, said = promote()
+    check("promote shows what it would release, and that it is not signed", rc == 0 and version in said and "NOT SIGNED" in said
+          and "nothing is pushed" in said and not released(), said)
+    rc, said = promote("--push")
+    check("... with --push the branch is there, at that commit of main", rc == 0 and released() == first and tip() == first, said)
+    rc, said = promote("--push")
+    check("... the same again changes nothing", rc == 0 and "already" in said and released() == first, said)
+    start = push("one more", **{"server.py": "x = 11\n"})
+    action()
+    check("a push to main and its run leave the release where it is", released() == first and tip() != start)
+    middle, middle_version = tip(), at("VERSION")
+    git(ME, "pull", "-q", "--ff-only", "origin", "main")
+    tool(ME, "publish_core.py", "--key", KEY_FILE)
+    push("Sign it")
+    middle_signed = tip()
+    push("and more", **{"server.py": "x = 12\n"})
+    action()
+    put("server.py", "not committed\n")
+    rc, said = promote(middle_version, "--push", folder=ME)
+    check("an earlier version by its number: the signed commit of it, whatever this checkout has", rc == 0 and "NOT SIGNED" not in said
+          and "signed" in said and released() == middle_signed != middle, (said, released()))
+    git(ME, "checkout", "-q", "server.py")
+    rc, said = promote(version, "--push")
+    check("back to an older version: refused, a release only moves forward", rc != 0 and "forward" in said and released() == middle_signed, said)
+    rc, said = promote("9.9.9", "--push")
+    check("a version that never was", rc != 0 and "9.9.9" in said and released() == middle_signed, said)
+    rc, said = promote("--push")
+    check("the next one follows", rc == 0 and released() == tip(), said)
+    lone = git(HUB, "commit-tree", "main^{tree}", "-m", "somebody else's")
+    git(HUB, "update-ref", "refs/heads/release", lone)
+    rc, said = promote("--push")
+    check("something of its own on the branch: not a fast-forward, refused", rc != 0 and "forward" in said and released() == lone, said)
+
     # ---- the workflow file
     with open(beside(".github/workflows/release.yml"), encoding="utf-8") as f:
         text = f.read()

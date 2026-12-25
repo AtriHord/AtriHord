@@ -5,8 +5,9 @@
     python3 tools/publish_core.py --unsigned                  # without the key: every install from it shows a warning
     python3 tools/publish_core.py --check                     # is the list of HEAD one that servers can install from?
 
-On GitHub every push to main is released without a signature (tools/release.py). To sign what is there: pull, run this
-with --key, commit core.json and core.json.sig, push. The next push of something else is released unsigned again.
+On GitHub every push to main becomes a version without a signature (tools/release.py). To sign what is there: pull, run this
+with --key, commit core.json and core.json.sig, push. The next push of something else is a version without a signature
+again; servers on the channel "Release" get what tools/release.py --promote picks.
 
 A release is two commits: the one that raises VERSION, then this tool and a commit of core.json (and core.json.sig).
 The list describes the commit it is made on, HEAD, by its id: servers download the files from there. So both commits

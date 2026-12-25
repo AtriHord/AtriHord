@@ -165,7 +165,7 @@ def files_of(folder):
     for root, dirs, names in os.walk(folder):
         dirs[:] = [d for d in dirs if d not in (".git", "core_update_files", "__pycache__")]
         for n in names:
-            if n != "core_update_state.json":
+            if n not in ("core_update_state.json", "config.json"):
                 rel = os.path.relpath(os.path.join(root, n), folder).replace(os.sep, "/")
                 out[rel] = get(os.path.join(root, n))
     return out
@@ -176,8 +176,11 @@ def tree(ref):
             for p in git(PROJECT, "ls-tree", "-r", "--name-only", ref).decode().split()}
 
 
+LATEST = '{"core_update": {"channel": "latest"}}'
+
+
 def install(name, ref=None, clone=False):
-    """A server's folder of its own, and a core_update that works on it."""
+    """A server's folder of its own, on the channel "latest", and a core_update that works on it."""
     folder = os.path.join(TMP, name)
     if clone:
         git(TMP, "clone", "-q", "-c", "core.autocrlf=false", PROJECT, folder)
@@ -185,6 +188,7 @@ def install(name, ref=None, clone=False):
     else:
         for path, text in tree(ref or BASE_COMMIT).items():
             put(folder + "/" + path, text)
+    put(folder + "/config.json", LATEST)
     spec = importlib.util.spec_from_file_location("core_update_" + re.sub(r"\W", "_", name), beside("core_update.py"))
     cu = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cu)
@@ -587,14 +591,13 @@ why = refused(lambda: cu.fetch(unsigned_ok=True), cu.UpdateError)
 check("a list that is not the one in git is not matched to a commit", why and "no commit with exactly" in why, why)
 ANSWERS.clear()
 
-put(folder + "/config.json", "{}")
 cu.fetch(unsigned_ok=True)
 check("a checkout is fetched, and nothing in it changes", head() == BASE_COMMIT and not git(folder, "status", "--porcelain", "-uno"))
 cu.at_start()
 check("the next start goes forward to the commit of the list, not to where main is", head() == LIST and len(cu.again) == 1
       and get(folder + "/web_files/page.html") == "four", head())
 check("... still on its branch, clean, and with the server's own files", git(folder, "symbolic-ref", "--short", "HEAD").strip() == b"main"
-      and not git(folder, "status", "--porcelain", "-uno") and get(folder + "/config.json") == "{}")
+      and not git(folder, "status", "--porcelain", "-uno") and get(folder + "/config.json") == LATEST)
 started(cu)
 check("... and back is offered", cu.status(online=False)["previous"] == "1.0.0")
 git(folder, "commit", "-q", "--allow-empty", "-m", "mine")
@@ -625,6 +628,58 @@ cu.at_start()
 check("the lock of somebody else's git stays theirs", get(folder + "/.git/index.lock") == "somebody commits" and head() == BASE_COMMIT)
 os.remove(folder + "/.git/index.lock")
 
+# ---- the channel "release": the same lists, on the branch of the releases ----------------------------------------------
+folder, cu = install("channels")
+co, git_cu = install("channels clone", clone=True)
+new = json.loads(get(PROJECT + "/core.json"))["version"]
+for text in (None, "{}", "[]", "no json", '{"core_update": 5}', '{"core_update": {"channel": "nightly"}}', '{"core_update": {"channel": ["latest"]}}'):
+    os.remove(folder + "/config.json") if text is None else put(folder + "/config.json", text)
+    if cu.stored_channel() != "release":
+        check("no channel chosen: release", False, text)
+check("the channel is release unless an admin chose the other", cu.stored_channel() == "release" and git_cu.stored_channel() == "latest")
+put(co + "/config.json", "{}")
+before = files_of(folder)
+s = cu.status(force=True)
+check("no release yet: said so, nothing is offered, and it is no error", s["channel"] == "release" and s["no_release"] and not s["update"]
+      and not s["error"] and s["latest"] is None and s["change"] is None, s)
+check("... nor is there anything to fetch", refused(lambda: cu.fetch(unsigned_ok=True), cu.UpdateError) == cu.NO_RELEASE)
+s = cu.status(force=True, channel="latest")
+check("... while the other channel has something, asked just this time", s["update"] and s["latest"] == new and s["channel"] == "latest"
+      and cu.stored_channel() == "release", s)
+check("each channel has an answer of its own to reuse", cu.status()["no_release"] and cu.status(channel="latest")["update"])
+
+git(PROJECT, "branch", "release", UNSIGNED_110)
+s = cu.status(force=True)
+check("a release: that version is offered, not the later one of main", s["update"] and s["latest"] == "1.1.0" and s["unsigned"]
+      and not s["no_release"] and not s["ahead"], s)
+check("... with the same warning", refused(cu.fetch, cu.Unsigned))
+check("fetching goes by the channel too", cu.fetch(unsigned_ok=True)["version"] == "1.1.0")
+cu.at_start()
+started(cu)
+check("... and installs exactly the release", files_of(folder) == tree("release"))
+s = cu.status(force=True)
+check("on the release: nothing newer", not s["update"] and not s["ahead"] and s["latest"] == "1.1.0", s)
+git_cu.fetch(unsigned_ok=True)
+git_cu.at_start()
+started(git_cu)
+check("a checkout goes forward to the commit of the release", git(co, "rev-parse", "HEAD").decode().strip() == UNSIGNED_110
+      and not git(co, "status", "--porcelain", "-uno"))
+
+put(folder + "/config.json", LATEST)
+cu.fetch(unsigned_ok=True)
+cu.at_start()
+started(cu)
+put(folder + "/config.json", "{}")
+s = cu.status(force=True)
+check("from latest back to release: nothing is offered, and the status says that this server is ahead", s["version"] == new
+      and s["ahead"] and not s["update"] and s["latest"] == "1.1.0", s)
+check("... an older release is never fetched", "newest" in (refused(lambda: cu.fetch(unsigned_ok=True), cu.UpdateError) or ""))
+git(PROJECT, "branch", "-f", "release", LIST)
+s = cu.status(force=True)
+check("... until the release is this version", not s["ahead"] and not s["update"] and s["latest"] == new, s)
+s = git_cu.status(force=True)
+check("the next release is offered", s["update"] and s["latest"] == new, s)
+
 # ---- the tool after a rebase ----------------------------------------------------------------------------------------
 d = json.loads(get(PROJECT + "/core.json"))
 put(PROJECT + "/core.json", json.dumps(dict(d, commit="ab" * 20)))
@@ -642,6 +697,8 @@ if os.name != "nt":
         return subprocess.run([sys.executable, *args], cwd=folder, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL,
                               timeout=120)
 
+    r = run("core_update.py", "check", "--channel", "release")
+    check("command line: --channel asks the other one", r.returncode == 0 and "channel    release" in r.stdout, r.stdout + r.stderr)
     r = run("core_update.py", "fetch")
     check("command line: without --unsigned nothing is fetched, and the warning is shown", r.returncode == 1 and "Proceed at your own risk" in r.stderr
           and "--unsigned" in r.stderr, r.stderr)

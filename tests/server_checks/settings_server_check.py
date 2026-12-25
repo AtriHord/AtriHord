@@ -177,7 +177,7 @@ fields = [f["key"] for s in data["schema"] if s["id"] == "image_processing" for 
 check("the rules that trash without review stand where they were, with what was saved", data["values"]["auto_trash_reasons"] == ["photo on pixiv"]
       and fields[fields.index("auto_trash_reasons") - 1:][:3] == ["indexer.prep_workers", "auto_trash_reasons", "dimensions_backfill.enabled"], fields)
 #        a setting nobody can reach is a setting that was lost: everything in config.json has a field, but for
-#        the GPU setting (its own section and routes) and what only a restart can change (Configuration)
+#        the GPU setting and the update channel (own sections and routes) and what only a restart can change (Configuration)
 def leaves(node, prefix=""):
     for k, v in node.items():
         if isinstance(v, dict) and k != "pipeline_wait_seconds":
@@ -188,7 +188,7 @@ def leaves(node, prefix=""):
 
 in_page = {f["key"] for s in data["schema"] for f in s["fields"]}
 lost = [k for k in leaves(json.load(open(os.path.join(tmp, "config.json"), encoding="utf-8")))
-        if k not in in_page and not k.startswith("gpu.") and k != "ai_data_dir"]
+        if k not in in_page and not k.startswith(("gpu.", "core_update.")) and k != "ai_data_dir"]
 check("every config.json setting has a field", not lost, lost)
 lost = [k for k in ns["INDEXER_DEFAULTS"] if "indexer." + k not in in_page]
 check("every indexer setting has a field", not lost, lost)

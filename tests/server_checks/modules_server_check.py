@@ -454,13 +454,30 @@ try:
             slow.wait(10)
         return {"core.json": json.dumps(listing).encode(), **new}.get(path) or (_ for _ in ()).throw(OSError("404"))
     core_update._get = web_get
-    core_update._get_or_none = lambda ref, path, limit: None if path.endswith(".sig") else web_get(ref, path, limit)
+    core_update._get_or_none = lambda ref, path, limit: None if path.endswith(".sig") or ref == "release" else web_get(ref, path, limit)
     c, ns = boot()
+    config = os.path.join(core_update.BASE_DIR, "config.json")
+
+    def write_json(path, data, indent=None):
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+    ns.update(CONFIG_FILE=config, _settings_write_lock=threading.Lock(), _atomic_json_write=write_json)
+    ns["CONFIG"]["other"] = 1
     U = "/api/core/update"
     USER["who"] = guest
     check("updates of AtriHord are for admins", {c.get(U).status_code, c.post(U, json={}).status_code, c.delete(U).status_code,
-                                                 c.post("/api/core/back", json={}).status_code} == {403})
+                                                 c.put(U, json={"channel": "latest"}).status_code, c.post("/api/core/back", json={}).status_code} == {403})
     USER["who"] = admin
+    s = c.get(U + "?refresh=1").get_json()
+    check("the channel is release at first; without a release nothing is offered", s["channel"] == "release" and s["no_release"]
+          and not s["update"] and not s["error"], s)
+    check("... nor started", c.post(U, json={"unsigned_ok": True}).status_code == 409 and core_update.progress["state"] == "idle")
+    check("a channel that is none", {c.put(U, json=b).status_code for b in ({"channel": "nightly"}, {"channel": ["latest"]}, {}, [])} == {400}
+          and not os.path.exists(config))
+    r = c.put(U, json={"channel": "latest"})
+    check("the other channel: stored, and asked at once", r.status_code == 200 and r.get_json()["channel"] == "latest" and r.get_json()["update"]
+          and json.load(open(config)) == ns["CONFIG"] and ns["CONFIG"]["other"] == 1
+          and ns["CONFIG"]["core_update"] == {"channel": "latest"}, r.get_data(as_text=True))
     s = c.get(U + "?refresh=1").get_json()
     check("the status: what runs, what is newer, what it changes", s["running"] == APP_VERSION and s["latest"] == "1.1.0" and s["update"]
           and s["change"]["files"] == 2 and s["restart"]["state"] == "idle", s)
@@ -473,6 +490,7 @@ try:
     r = c.post(U, json={"version": "1.1.0", "when": "now", "unsigned_ok": True})
     check("with the yes it is fetched in the background", r.status_code == 202 and r.get_json()["progress"]["state"] == "fetching",
           r.get_data(as_text=True))
+    check("... the channel stays meanwhile", c.put(U, json={"channel": "release"}).status_code == 409)
     check("... only once at a time", c.post(U, json={"unsigned_ok": True}).status_code == 409 and not ns["RESTART"].asked)
 
     def fetched():
@@ -498,6 +516,8 @@ try:
     fetched()
     s = c.get(U + "?online=0").get_json()
     check("a system package is missing: it waits without a restart", s["waiting"]["missing"] == ["libx"] and ns["RESTART"].state == "idle", s)
+    check("... nor is the channel changed under it", c.put(U, json={"channel": "release"}).status_code == 409
+          and core_update.stored_channel() == "latest")
     check("... and cannot be started", c.post(U, json={"version": "1.1.0"}).status_code == 409 and ns["RESTART"].state == "idle")
     core_update.system_missing = lambda entries: []
     check("it is there now: only the restart is asked for", c.post(U, json={"version": "1.1.0"}).status_code == 202
