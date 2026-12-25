@@ -796,7 +796,100 @@ shader_body {
   ${STAR_TAIL(C, 'uv.x', '0.25 + 0.3 * uv.y')}
 }`;
 
-  const PHASES = (b, k) => `a.g1 = (a.g1 + ${b} + ${b} * a.q29 + ${k} * a.ke) % 6283.1853; a.g2 = (a.g2 + ${b} + ${b} * a.q27 + ${k} * a.se) % 6283.1853; a.g3 = (a.g3 + ${b} + ${b} * a.q28 + ${k} * 0.8 * a.he) % 6283.1853; a.q11 = a.g1; a.q14 = a.g2; a.q17 = a.g3;`;
+  // The two fractal scenes count how long z -> z * z + c takes to leave. fzEsc for one point: x = the count, made
+  // smooth; y = how far the point is from the set; z = 1 inside the set; w = how close z came to 0. A point that
+  // has not left when the count ends is inside the set if its orbit has settled (dv: how much it still depends on
+  // where it began), and counts as on the edge if not.
+  // fzShade lights it: rings around the set, each 2.2 times as far from it as the one before, that run outward with
+  // the low end (q11); bands of the count that run toward the set with the mids (q14); and the edge of the set as a
+  // fine line for the highs, with a glint that runs along it (q17). `fw` is how much the count changes from one
+  // pixel to the next: where that is more than a band, the bands give way to their average instead of turning to
+  // grain. The levels change the brightness only a little: the music shows in how everything moves.
+  // FZ_VIEW: the kick pulls the middle of the picture closer, the snare twists it (q30), and the low end sets it
+  // swaying (q13); it leaves the place to look up in `w`.
+  const ESCAPE = `
+vec4 fzEsc(vec2 z, vec2 c, vec2 dv, float one, float n) {
+  float m2 = dot(z, z), clo = 1e9, cnt = 0.0;
+  for (int i = 0; i < 340; i++) {
+    if (cnt >= n || m2 > 65536.0) break;
+    dv = 2.0 * vec2(z.x * dv.x - z.y * dv.y, z.x * dv.y + z.y * dv.x) + vec2(one, 0.0);
+    z = vec2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + c;
+    m2 = dot(z, z);
+    clo = min(clo, m2);
+    cnt += 1.0;
+  }
+  if (m2 <= 65536.0) return vec4(n, 0.0, step(dot(dv, dv), mix(1.0, 1e14, one)), sqrt(clo));   // still here: inside, or (dv large) on the edge
+  float lz = 0.5 * log(m2);
+  return vec4(cnt + 1.0 - log2(lz), sqrt(m2) * lz / max(length(dv), 1e-12), 0.0, sqrt(clo));
+}
+vec3 fzShade(vec4 e, float fw, float dn) {
+  if (e.z > 0.5) return vec3(0.035 + 0.12 * q29 + 0.05 * q10, 0.0, 0.0);
+  float soft = 1.0 / (1.0 + 0.4 * fw * fw);
+  float ring = 0.5 + 0.5 * cos(8.0 * log(dn + 1e-6) - q11), bm = 0.5 + 0.5 * cos(${TAU * 0.13} * e.x - q14);
+  float edge = exp(-dn / (0.0035 + 0.004 * q28));
+  return vec3(mix(0.375, ring * ring, smoothstep(0.003, 0.03, dn)) * (0.11 + 0.36 * q29) + exp(-dn / 0.05) * (0.05 + 0.15 * q29 + 0.1 * q10),
+              mix(0.3125, bm * bm * bm, soft) * (0.08 + 0.4 * q27 + 0.15 * q15) + edge * mix(0.5, bm, soft) * (0.08 + 0.25 * q27),
+              (edge * (0.75 + 0.25 * soft * cos(${TAU * 0.31} * e.x + q17)) + 0.25 * exp(-dn / 0.02)) * (0.25 + 0.4 * q28 + 0.25 * q16));
+}`;
+  const FZ_VIEW = `float r2 = dot(p, p);
+  vec2 w = p * (1.0 - 0.09 * q10 * exp(-2.5 * r2)) + 0.012 * (0.3 + q29) * vec2(sin(6.0 * p.y + q13), cos(6.0 * p.x + 0.7 * q13));
+  float sa = q12 + q30 * exp(-2.0 * r2);
+  w = vec2(cos(sa) * w.x - sin(sa) * w.y, sin(sa) * w.x + cos(sa) * w.y);`;
+
+  // -- Mandelbrot Dive: a flight into the Mandelbrot set. It starts with the whole set in view and goes down toward
+  //    one spot on its edge, deeper than 3000 times; how fast follows the music, and every kick drives it on. At
+  //    the bottom the next dive, to another spot, fades in from the top. q1, q2: the middle of the picture in the
+  //    set; q3: how much of it the shorter side shows; q4: how long to count. q5, q6, q7, q18: the same for the
+  //    dive that fades in, q19: how far it has. The picture turns slowly with the mids (q12).
+  const mandelComp = (C) => `
+${ESCAPE}
+vec4 mbAt(vec2 c, float n) {                                                 // the two large bodies of the set need no counting
+  float cq = (c.x - 0.25) * (c.x - 0.25) + c.y * c.y;
+  if (cq * (cq + c.x - 0.25) < 0.25 * c.y * c.y || (c.x + 1.0) * (c.x + 1.0) + c.y * c.y < 0.0625) return vec4(n, 0.0, 1.0, 1.0);
+  return fzEsc(vec2(0.0), c, vec2(0.0), 1.0, n);
+}
+shader_body {
+  ${P}
+  ${FZ_VIEW}
+  vec4 ea = mbAt(vec2(q1, q2) + w * q3, q4);
+  vec3 ch = fzShade(ea, fwidth(ea.x), ea.y / q3);
+  if (q19 > 0.001) {
+    vec4 eb = mbAt(vec2(q5, q6) + w * q7, q18);
+    ch = mix(ch, fzShade(eb, fwidth(eb.x), eb.y / q7), smoothstep(0.0, 1.0, q19));
+  }
+  ${tail(C, '1.0 - exp(-2.5 * r2)', '0.3')}
+}`;
+
+  // -- Julia Bloom: the Julia set of a point c that walks around the heart of the Mandelbrot set, a little outside
+  //    its edge (q1, q2), so the figure keeps changing its number of arms; how fast it changes follows the music,
+  //    and every kick drives it on. The low end draws c inward, across the edge, which closes the figure into one
+  //    piece; its inside then shows how close each point came to the middle (mids).
+  const juliaComp = (C) => `
+${ESCAPE}
+shader_body {
+  ${P}
+  ${FZ_VIEW}
+  vec4 e = fzEsc(w * q3, vec2(q1, q2), vec2(1.0, 0.0), 0.0, 180.0);
+  vec3 ch = fzShade(e, fwidth(e.x), e.y / q3);
+  ch.g += e.z * exp(-5.0 * e.w) * (0.1 + 0.5 * q27);
+  ${tail(C, '1.0 - exp(-2.5 * r2)', '0.3')}
+}`;
+
+  // the view of the fractal scenes: it turns with the mids (q12), sways with the low end (q13), and every snare
+  // twists it to the other side (q30)
+  const FZ_MOVE = [
+    'a.rl = (a.rl + (0.0004 + 0.0016 * a.q27) * 60 * a.dt) % 6.2831853; a.q12 = a.rl;',
+    'a.av = (a.av + (0.004 + 0.03 * Math.min(1.5, a.energy)) * 60 * a.dt) % 6283.1853; a.q13 = a.av;',
+    'if (a.snare) { a.sd = -a.sd; a.sv = 0.22 * a.sd; } a.sv *= 0.93; a.lean += (a.sv - a.lean) * 0.15; a.q30 = a.lean;',
+  ];
+  // where the dives go: spots on the edge of the set around which it looks the same at every depth (Misiurewicz
+  // points), so the picture stays rich all the way down: spirals, a star of four arms, a pinwheel, a star of three,
+  // a field of spirals, a star of five, a chain of spirals
+  const DIVES = [[-0.77568377, 0.13646737], [0.3663629834227644, 0.5915337732614452], [0.3721377054495765, 0.0903982331581729], [-0.1010963638456222, 0.9562865108091415],
+    [-0.7994163080266389, 0.1827254826313044], [-0.5622026215230372, 0.6428171490727753], [0.0005697777730443, 0.7514647407619403]];
+  const DIVE_X = '[' + DIVES.map((d) => d[0]).join(', ') + ']', DIVE_Y = '[' + DIVES.map((d) => d[1]).join(', ') + ']';
+
+  const PHASES = (b, k) => `a.g1 =(a.g1 + ${b} + ${b} * a.q29 + ${k} * a.ke) % 6283.1853; a.g2 = (a.g2 + ${b} + ${b} * a.q27 + ${k} * a.se) % 6283.1853; a.g3 = (a.g3 + ${b} + ${b} * a.q28 + ${k} * 0.8 * a.he) % 6283.1853; a.q11 = a.g1; a.q14 = a.g2; a.q17 = a.g3;`;
 
   function build(D) {
     const C = (n) => D.vec3(n);
@@ -891,6 +984,26 @@ shader_body {
         'if (a.kick) { a.sd = -a.sd; a.sv = 0.03 * a.sd; } a.sv *= 0.98; a.lean += (a.sv - a.lean) * 0.06; a.q30 = a.lean;',
         'a.g3 = (a.g3 + 0.004 + 0.006 * a.q28 + 0.03 * a.he) % 64; a.q17 = a.g3;',
       ]),
+      scene('Mandelbrot Dive', mandelComp, 'a.zd=0;a.ti=0;a.rl=0;a.av=0;a.g1=0;a.g2=0;a.g3=0;a.sv=0;a.lean=0;a.sd=1;', [
+        DT,
+        // how deep the dive is (zd: every 1 is 2.7 times closer): slow without music, faster with it, driven on by the kick
+        'a.zd += (0.0005 + 0.002 * Math.min(1.5, a.energy) + 0.014 * a.ke) * 60 * a.dt;',
+        `if (a.zd >= 8.5) { a.zd -= 7.8; a.ti = (a.ti + 1) % ${DIVES.length}; }`,
+        `a.tx = ${DIVE_X}[a.ti]; a.ty = ${DIVE_Y}[a.ti]; a.zk = Math.exp(-1.7 * a.zd);`,
+        'a.q1 = a.tx - (0.6 + a.tx) * a.zk; a.q2 = a.ty - a.ty * a.zk; a.q3 = 2.6 * Math.exp(-a.zd); a.q4 = 80 + 30 * a.zd;',
+        // the next dive fades in over the last 0.7 of this one
+        `a.zb = Math.max(0, a.zd - 7.8); a.ux = ${DIVE_X}[(a.ti + 1) % ${DIVES.length}]; a.uy = ${DIVE_Y}[(a.ti + 1) % ${DIVES.length}]; a.zk = Math.exp(-1.7 * a.zb);`,
+        'a.q5 = a.ux - (0.6 + a.ux) * a.zk; a.q6 = a.uy - a.uy * a.zk; a.q7 = 2.6 * Math.exp(-a.zb); a.q18 = 80 + 30 * a.zb; a.q19 = Math.min(1, a.zb / 0.7);',
+        PHASES('0.02', '0.3'),
+      ].concat(FZ_MOVE)),
+      scene('Julia Bloom', juliaComp, 'a.th=0;a.lw=0;a.rl=0;a.av=0;a.g1=0;a.g2=0;a.g3=0;a.sv=0;a.lean=0;a.sd=1;', [
+        DT,
+        // c walks around the set (th), drawn inward by the low end (lw)
+        'a.th = (a.th + (0.0004 + 0.002 * Math.min(1.5, a.energy) + 0.01 * a.ke) * 60 * a.dt) % 6.2831853;',
+        'a.lw += (a.q29 - a.lw) * 0.05; a.cr = 1.05 - 0.07 * a.lw;',
+        'a.q1 = a.cr * (0.5 * Math.cos(a.th) - 0.25 * Math.cos(2 * a.th)); a.q2 = a.cr * (0.5 * Math.sin(a.th) - 0.25 * Math.sin(2 * a.th)); a.q3 = 2.7;',
+        PHASES('0.02', '0.3'),
+      ].concat(FZ_MOVE)),
     ];
   }
 
@@ -910,5 +1023,7 @@ shader_body {
     'Wormhole Transit': '2026-12-24 15:40',
     'Wormhole Mouth': '2026-12-24 15:40',
     'Low Orbit': '2026-12-24 15:40',
+    'Mandelbrot Dive': '2026-12-24 18:40',
+    'Julia Bloom': '2026-12-24 18:40',
   });
 })();
