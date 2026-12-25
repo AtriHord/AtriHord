@@ -1,7 +1,7 @@
 {
   "id": "music",
   "name": "Music",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "The library's songs as a music page, at /music or on a host name of its own: playlists, artists, radios, a genre map, shared music links, and the background work behind it (loudness, tempo, duplicate songs, better covers).",
   "install_default": true,
   "hosts": {

@@ -1,7 +1,7 @@
 {
   "id": "upscale",
   "name": "Live upscaling",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Makes a picture or a song's cover that somebody keeps looking at larger on the vision worker, so that it stays sharp when zoomed in, also on shared links and for the artwork of the watch site. The copies are kept in a cache of their own.",
   "install_default": true,
   "worker": [

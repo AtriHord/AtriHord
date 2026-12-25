@@ -156,7 +156,7 @@
     const p = document.createElement("p");
     p.className = "nx-trash-empty";
     if (!batches.length) {
-      p.textContent = "The trash is empty. Files you delete wait here until you delete them for good.";
+      p.textContent = "The trash is empty.";
     } else if (query.trim()) {
       p.textContent = "No batch holds a file with that name in this view.";
     } else {

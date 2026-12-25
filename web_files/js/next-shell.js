@@ -501,7 +501,7 @@
         const none = document.createElement('p');
         none.className = 'shares-summary';
         none.textContent = live.length || expired.length || removed.length ? 'No share matches.'
-          : 'No active share links - use Share in the viewer\'s menu or right-click any file or folder.';
+          : 'No active share links - right-click a file or folder to share it.';
         grid.appendChild(none);
       }
     }

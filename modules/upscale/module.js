@@ -5,7 +5,7 @@ window.AtriModules = window.AtriModules || {};
 window.AtriModules.upscale = {
   id: 'upscale',
   name: 'Live upscaling',
-  version: '1.0.1',
+  version: '1.0.2',
   files: [],
   entry: null,
 };

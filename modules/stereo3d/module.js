@@ -5,7 +5,7 @@ window.AtriModules = window.AtriModules || {};
 window.AtriModules.stereo3d = {
   id: 'stereo3d',
   name: '2D to 3D',
-  version: '1.0.0',
+  version: '1.0.2',
   files: [],
   entry: null,
 };

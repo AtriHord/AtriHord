@@ -27,8 +27,8 @@
         <button type="button" id="rdClose" class="btn btn-quiet">Back to files</button>
       </div>
       <div class="rd-note">
-        Which downloaded files go and which stay. <b>Nothing on this page deletes a file</b>: you see what a rule would do
-        before you save it, and saving only changes what the next Rescan of the review queue suggests.
+        Which downloaded files go and which stay. <b>Nothing on this page deletes a file</b>: saving only changes what
+        the next Rescan of the review queue suggests.
       </div>
       <div id="rdNotice" class="rd-notice" role="status" hidden></div>
       <div class="rd-box"><div class="rd-cols">

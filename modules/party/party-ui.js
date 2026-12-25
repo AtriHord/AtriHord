@@ -224,7 +224,7 @@
         const mine = hosted.filter((r) => r.unit === unit);
         return [
           endedNote ? h("p", { class: "party-note", text: endedNote }) : null,
-          h("p", { class: "party-help", text: "Start a room and send its invite link. Whoever opens it follows along in sync; you decide what signed-in members may do." }),
+          h("p", { class: "party-help", text: "Whoever opens the invite link follows along in sync; you decide what signed-in members may do." }),
           mine.map((r) => h("div", { class: "party-hosted" },
             h("span", { class: "party-help", text: "You already host a room" + (r.title ? ": " + r.title : "") }),
             h("button", { type: "button", class: "party-btn", disabled: busy, onclick: () => join(r.token) }, "Rejoin it"))),

@@ -18,8 +18,7 @@ document.getElementById('peopleCard').insertAdjacentHTML('beforebegin', `<div id
       <!-- Said out loud, on the screen where it matters: this is a proposal
            list and the machine has not touched anything. -->
       <div class="media-search-note">
-        Nothing here has been deleted. Each file is a guess that it does not
-        match the profile it came from — <b>Keep</b> dismisses it for good,
+        Nothing here has been deleted. <b>Keep</b> dismisses a file for good,
         <b>Delete</b> moves it to the trash and bans it from coming back.
       </div>
       <div class="review-filter">
