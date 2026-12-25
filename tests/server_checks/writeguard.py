@@ -120,7 +120,9 @@ def _guarded_connect(database, *args, **kwargs):
     name = os.fsdecode(database) if isinstance(database, (str, bytes, os.PathLike)) else ""
     if name.startswith("file:"):
         target, _, query = name[5:].partition("?")
-        if "mode=ro" not in query and _live(target):
+        # file::memory:?cache=shared and file:name?mode=memory are databases in memory, not files in the working folder
+        in_memory = target == ":memory:" or "mode=memory" in query
+        if "mode=ro" not in query and not in_memory and _live(target):
             _refuse("sqlite3.connect", target)
     elif name and name != ":memory:" and _live(name):
         _refuse("sqlite3.connect", name)

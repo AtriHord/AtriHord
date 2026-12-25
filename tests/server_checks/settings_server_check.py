@@ -258,7 +258,10 @@ ns["MODULES"] = parts["downloads"].host
 status, data = call("settings_stats", "/api/settings/stats")
 check("GET stats", status == 200 and "pipelines" in data and "volume_24h_bytes" in data and "dimensions" in data
       and "signed_in" in (data.get("youtube_cookies") or {}) and data["task_statuses"] == {}
-      and data["pipelines"]["youtube"] == {"queued": 0, "rate_mbps": 0.0, "session_total_mb": 0.0, "weekly_usage": 0},
+      # weekly_usage comes from the copy of the live pipeline_usage.json, so only its kind is known here
+      and {k: v for k, v in data["pipelines"]["youtube"].items() if k != "weekly_usage"}
+      == {"queued": 0, "rate_mbps": 0.0, "session_total_mb": 0.0}
+      and isinstance(data["pipelines"]["youtube"].get("weekly_usage"), (int, float)),
       data if status != 200 else sorted(data))
 
 shutil.rmtree(tmp, ignore_errors=True)
