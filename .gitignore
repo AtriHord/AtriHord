@@ -35,6 +35,8 @@ tool_updates.json
 download_volume.json
 restart_status.json
 restart_request.json
+core_update_state.json
+core_update_files/
 video_trim.json*
 ai_data/
 pixiv_follow_sync.json

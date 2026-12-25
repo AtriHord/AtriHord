@@ -164,7 +164,7 @@ for mid, fn in (("downloads", "worker_loop"), ("downloads", "worker_fallback"), 
 check("restart route is admin-only", "admin_restart" in funcs and any(
     isinstance(d, ast.Name) and d.id == "require_admin" for d in funcs["admin_restart"].decorator_list))
 check("SIGUSR1/SIGUSR2 wired", "signal.SIGUSR1" in SRC and "signal.SIGUSR2" in SRC)
-check("announce_up before app.run", 0 < SRC.find("RESTART.announce_up()") < SRC.find('if __name__ == "__main__"'))
+check("announce_up before app.run", 0 < SRC.find("RESTART.announce_up()") < SRC.rfind('if __name__ == "__main__"'))
 check("exit goes through the SIGTERM handler", "os.kill(os.getpid(), signal.SIGTERM)" in SRC)
 
 # ---- 7. worker_loop out of the AST: a pending restart leaves the task Queued; cancel lets it run

@@ -14,6 +14,9 @@ No module code runs here. A module with server code waits for a restart, like on
 /stub/sign?none (the list has no signature), ?wrong (one that is not the key's) or ?ok plays an online list that is
 not signed: the page warns, and every install from it asks first.
 
+Settings -> Update shows made-up answers of /api/core/update: /stub/update?<state> picks one of UPDATES below, and
+the buttons play the way through them (fetching, waiting for the restart, gone, back as the new version).
+
 The GPU worker is a made-up answer; /stub/worker?ok (has everything), ?none (lacks everything), ?dll, or a state of
 server.py's worker_call (?not_configured, ?unavailable, ?unreachable, ?refused) changes it.
 """
@@ -23,10 +26,12 @@ import os
 import re
 import sys
 import tempfile
+import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 sys.path.insert(0, ROOT)
+import core_update  # noqa: E402
 import module_manager as mm  # noqa: E402
 import worker_features  # noqa: E402
 
@@ -69,6 +74,53 @@ def worker_answer(state):
     return {"state": "ok", "data": {"features": {f: {"ok": not lacks, "missing": lacks} for f in worker_features.catalogue()}}}
 
 
+# What server.py says of an update of AtriHord itself, by the name of the state. The words are core_update.py's.
+CHANGE = {"files": 42, "requirements": False, "packages": [], "local": [], "problem": None, "missing": [], "command": None}
+NEWER = {"latest": "9.1.0", "update": True, "change": CHANGE}
+WAITS = {"action": "update", "version": "9.1.0", "files": 42, "unsigned": None, "packages": [], "missing": [], "command": None}
+LACKS = {"missing": ["libvips-tools"], "command": "sudo apt-get install --no-remove -- libvips-tools"}
+DRAINS = {"state": "draining", "seconds_left": 1140, "waiting_on": [{"what": "downloads", "items": ["pixiv: 12345"], "count": 1}]}
+NO_SIGNATURE = {"unsigned": "it has no signature"}
+UPDATES = {
+    "none": {},
+    "unpublished": {"unpublished": "9.1.0"},
+    "offline": {"latest": None, "error": "The online repo could not be reached (timed out)"},
+    "newer": NEWER,
+    "unsigned": dict(NEWER, **NO_SIGNATURE),
+    "packages": dict(NEWER, change=dict(CHANGE, requirements=True, packages=["pyvips"], local=["web_files/css/app.css"], **LACKS)),
+    "git": dict(NEWER, kind="git", change=dict(CHANGE, problem="this git checkout has changes that are not committed (server.py): "
+                                                               "update it with git")),
+    "byhand": dict(NEWER, supervised=False),
+    "fetching": dict(NEWER, progress={"state": "fetching", "step": "Downloading", "done": 12, "total": 42}),
+    "failed": dict(NEWER, progress={"state": "failed", "error": "server.py is not the file the list names"}),
+    "waits": dict(NEWER, waiting=WAITS),
+    "lacks": dict(NEWER, waiting=dict(WAITS, **LACKS)),
+    "drains": dict(NEWER, waiting=WAITS, restart=DRAINS),
+    "exits": dict(NEWER, waiting=WAITS, restart={"state": "exiting"}),
+    "done": {"running": "9.1.0", "version": "9.1.0", "latest": "9.1.0", "previous": VERSION,
+             "last": {"action": "update", "version": "9.1.0", "from": VERSION, "ok": True, "error": None, "at": time.time(),
+                      "unsigned": "it has no signature"}},
+    "wentback": dict(NEWER, last={"action": "update", "version": "9.1.0", "from": VERSION, "ok": False,
+                                  "error": "the server did not start with it", "at": time.time()}),
+}
+UPDATE = {"is": "none", "asked": 0}
+
+
+def update_answer():
+    # a started update goes on by itself, a step every few times the page asks
+    played = ("fetching", "drains", "exits", "gone", "done")
+    if UPDATE.get("plays"):
+        UPDATE["asked"] += 1
+        UPDATE["is"] = played[min(UPDATE["asked"] // 2, len(played) - 1)]
+    if UPDATE["is"] == "gone":
+        return None
+    base = {"version": VERSION, "running": VERSION, "commit": COMMIT, "kind": "files", "latest": VERSION, "update": False,
+            "unpublished": None, "unsigned": None, "warning": core_update.UNSIGNED_WARNING, "error": None, "change": None,
+            "progress": {"state": "idle"}, "waiting": None, "previous": None, "last": None, "supervised": True,
+            "restart": {"state": "idle"}}
+    return dict(base, **UPDATES[UPDATE["is"]])
+
+
 class H(SimpleHTTPRequestHandler):
     def __init__(self, *a, **k):
         super().__init__(*a, directory=os.path.join(ROOT, "web_files"), **k)
@@ -92,7 +144,18 @@ class H(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _update(self):
+        answer = update_answer()
+        if answer is None:
+            return self.connection.close()               # the server is gone
+        return self._json(200, answer)
+
     def do_GET(self):
+        if self.path.startswith("/api/core/update"):
+            return self._update()
+        if self.path.startswith("/stub/update?"):
+            UPDATE.update({"is": self.path.split("?", 1)[1], "asked": 0, "plays": False})
+            return self._json(200, UPDATE)
         if self.path == "/api/me":                       # the page opens Settings for an admin only
             return self._json(200, {"username": "alice", "role": "admin", "version": VERSION, "commit": COMMIT})
         if self.path == "/api/settings/environment":     # Configuration: the shape of server.py's answer, made up
@@ -131,6 +194,12 @@ class H(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
+        if self.path in ("/api/core/update", "/api/core/back"):
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+            if UPDATES[UPDATE["is"]].get("unsigned") and body.get("unsigned_ok") is not True:
+                return self._json(409, {"error": "The file list is not properly signed", "unsigned": "it has no signature"})
+            UPDATE.update(asked=0, plays=True)
+            return self._update()
         retry = re.fullmatch(r"/api/modules/([^/]+)/setup", self.path)
         if retry:
             try:
@@ -154,6 +223,9 @@ class H(SimpleHTTPRequestHandler):
                                 "overview": overview()})
 
     def do_DELETE(self):
+        if self.path == "/api/core/update":
+            UPDATE.update({"is": "newer", "asked": 0, "plays": False})
+            return self._update()
         m = re.fullmatch(r"/api/modules/([^/]+)", self.path)
         if not m:
             return self._json(404, {"error": "not found"})

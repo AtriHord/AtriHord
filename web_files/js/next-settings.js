@@ -23,6 +23,7 @@ const SECTIONS = [
   { id: 'vision-worker', title: 'Vision worker', group: 'AI and GPU', about: 'Address, state' },
   { id: 'image-processing', title: 'Image processing', group: 'AI and GPU', about: 'Indexer passes, measuring' },
   { id: 'character-blacklist', title: 'Character blacklist', group: 'AI and GPU', about: 'Characters kept out' },
+  { id: 'update', title: 'Update', group: 'Server', about: 'The version of AtriHord' },
   { id: 'modules', title: 'Modules', group: 'Server', about: 'Optional features' },
   { id: 'environment', title: 'Configuration', group: 'Server', about: 'Addresses and folders set outside' },
 ];
@@ -1353,6 +1354,145 @@ async function renderEnvironment(view) {
       h('dd', {}, it.value ? h('span', { class: 'settings-env-value' }, it.value) : h('span', { class: 'settings-help' }, `Not set: ${it.unset}`))]))));
 }
 
+// Updates of AtriHord itself (core_update.py). The server fetches the new version while it runs and puts it in place
+// when it restarts, so this page asks for the state until the server is back.
+async function renderUpdate(view) {
+  const box = card('AtriHord', h('p', { class: 'settings-help' }, 'Loading…'));
+  view.append(box);
+  const URL = '/api/core/update';
+  let ran = null;                 // the version that ran when this page was opened
+  let busy = false;               // a request of a button is on its way
+  const help = (...text) => h('p', { class: 'settings-help' }, ...text);
+  const send = async (method, url, body) => {
+    busy = true;
+    box.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    try { return await api(method, url, body); } finally { busy = false; }
+  };
+  const again = async () => {
+    try { draw(await api('GET', `${URL}?online=0`)); } catch (e) { box.querySelectorAll('button').forEach((b) => { b.disabled = false; }); }
+  };
+  let gone = false;               // the server did not answer: it restarts
+  const notDone = async (err, method = 'POST') => {
+    // No answer at all: the restart that was asked for came before it. The poll below looks when the server is back.
+    if (!err.status && method === 'POST') { gone = true; draw(shown, true); return; }
+    toast(`Not done: ${err.message}`, 'error');
+    await again();
+  };
+  // The words of core_update.UNSIGNED_WARNING come with the answer. They are asked about every time.
+  const start = async (s, version, when) => {
+    const now = when === 'now' ? 'Running downloads are cut off and start over.' : '';
+    let why = s.waiting ? null : s.unsigned;
+    for (;;) {
+      const ask = [why ? s.warning : '', [`Update to ${version}${when === 'now' ? ' now' : ''}?`, now].filter(Boolean).join(' ')];
+      if ((why || now) && !window.confirm(ask.filter(Boolean).join('\n\n'))) return;
+      try {
+        draw(await send('POST', URL, { version, when, unsigned_ok: !!why }));
+      } catch (err) {
+        // The list lost its signature after this page read it: ask now, then send it again.
+        if (!why && err.status === 409 && err.data && err.data.unsigned) { why = err.data.unsigned; continue; }
+        await notDone(err);
+      }
+      return;
+    }
+  };
+  const act = (method, url, body, question) => async () => {
+    if (question && !window.confirm(question)) return;
+    try { draw(await send(method, url, body)); } catch (err) { await notDone(err, method); }
+  };
+  const button = (text, onclick, cls = 'btn') => h('button', { type: 'button', class: cls, onclick }, text);
+  const commandLine = (missing, command) => h('div', { class: 'settings-warning' },
+    `This computer lacks ${missing.join(', ')}. `, command ? 'Type this on the host, in a terminal:' : 'Install it on the host first.',
+    command ? h('div', {}, h('code', { style: 'user-select: all; overflow-wrap: anywhere; color: var(--ink)' }, command)) : null);
+
+  const draw = (s, away) => {
+    if (ran === null) ran = s.running;
+    // Another version answers: its page files are other ones too.
+    if (s.running !== ran) { window.location.reload(); return; }
+    const p = s.progress;
+    const w = s.waiting;
+    const c = s.change;
+    const restart = s.restart || {};
+    const restarting = restart.state === 'draining' || restart.state === 'exiting';
+    const fetching = p.state === 'fetching';
+    const goal = w ? w.version : s.latest;
+    const verb = w && w.action === 'back' ? 'Go back to' : 'Update to';
+    const buttons = [];
+    if (away) {
+      // nothing to press until the server answers
+    } else if (fetching) {
+      buttons.push(button('Cancel', act('DELETE', URL)));
+    } else if (w) {
+      if (w.missing.length) buttons.push(button('Check again', again));
+      else if (!restarting) buttons.push(button('Restart when idle', act('POST', URL, { version: w.version, when: 'safe' })));
+      if (!w.missing.length && restart.state !== 'exiting') {
+        buttons.push(button('Restart now', act('POST', URL, { version: w.version, when: 'now' }, 'Restart now? Running downloads are cut off and start over.')));
+      }
+      if (restart.state !== 'exiting') buttons.push(button('Discard', act('DELETE', URL)));
+    } else {
+      if (s.update && !c.problem) {
+        buttons.push(button('Update when idle', () => start(s, s.latest, 'safe')), button('Update now', () => start(s, s.latest, 'now')));
+      }
+      buttons.push(button('Check for updates', act('GET', `${URL}?refresh=1`)));
+    }
+    const waitsOn = (restart.waiting_on || []).flatMap((x) => x.items || [x.what]);
+    fill(box, h('h3', {}, 'AtriHord'),
+      h('p', {}, 'This server runs ', h('strong', {}, s.running || 'an unknown version'), s.commit ? ` (commit ${s.commit}).` : '.'),
+      s.last && !s.last.ok ? h('p', { class: 'settings-error' },
+        `${s.last.action === 'back' ? 'Going back' : 'The update'} to ${s.last.version} failed ${fmtAgo(s.last.at)}: ${s.last.error}.`) : null,
+      s.last && s.last.ok ? help(`${s.last.action === 'back' ? 'Went back' : 'Updated'} from ${s.last.from} ${fmtAgo(s.last.at)}.`,
+        s.last.unsigned ? ' Its file list was not signed.' : '') : null,
+      away ? help(h('strong', {}, 'The server is restarting.'), s.supervised ? '' : ' If nothing starts it again, start it by hand.')
+        : fetching ? help(h('strong', {}, `${p.step}${p.total ? ` (${p.done} of ${p.total})` : ''}…`))
+        : w ? [
+          h('p', {}, h('strong', {}, `${w.version} ${w.missing.length ? 'is fetched, but cannot start yet.' : 'starts with the next restart.'}`)),
+          w.missing.length ? commandLine(w.missing, w.command) : null,
+          restarting && !w.missing.length ? help(waitsOn.length ? `The restart waits for: ${waitsOn.slice(0, 5).join(', ')}` : 'Restarting…',
+            restart.seconds_left ? ` (at most ${fmtDuration(restart.seconds_left)}).` : '') : null,
+        ] : [
+          p.state === 'failed' ? h('p', { class: 'settings-error' }, `Not updated: ${p.error}.`) : null,
+          s.error ? h('p', { class: 'settings-error' }, `${s.error}.`)
+            : s.update ? h('p', {}, h('strong', {}, `${s.latest} is available.`), ` It changes ${c.files} file${c.files === 1 ? '' : 's'}`,
+              c.packages.length ? ` and adds Python packages: ${c.packages.join(', ')}.` : c.requirements ? ' and Python packages.' : '.')
+            : s.latest ? help('No newer version.') : null,
+          s.unpublished ? help(`${s.unpublished} is not released yet.`) : null,
+          s.update && c.problem ? h('p', { class: 'settings-warning' }, `Not possible here: ${c.problem}.`) : null,
+          s.update && c.local.length ? h('p', { class: 'settings-warning' },
+            `Changed on this server, and replaced by the update: ${c.local.slice(0, 5).join(', ')}${c.local.length > 5 ? ` and ${c.local.length - 5} more` : ''}.`) : null,
+          s.update && c.missing.length ? commandLine(c.missing, c.command) : null,
+          s.update && s.unsigned ? h('div', { class: 'settings-alert', role: 'alert' }, s.warning) : null,
+        ],
+      !away && !s.supervised && (w || s.update || s.previous) ? h('p', { class: 'settings-warning' },
+        'This server was not started by systemd: it stops for the restart, and somebody has to start it again.') : null,
+      buttons.some((b) => b.textContent.endsWith('when idle')) ? help('"When idle" waits up to 20 minutes for running downloads and conversions.') : null,
+      h('div', { class: 'settings-row-actions' }, buttons),
+      s.previous && !w && !fetching && !away ? h('div', { class: 'settings-field' },
+        h('p', { class: 'settings-label' }, 'Previous version'),
+        h('div', { class: 'settings-control' }, button(`Go back to ${s.previous}`, act('POST', '/api/core/back', { when: 'safe' },
+          `Go back to ${s.previous}? The server restarts once it is idle.`)))) : null);
+    shown = s;
+  };
+  let shown = null;
+  draw(await api('GET', URL));
+  const looks = (s) => JSON.stringify([s.running, s.progress, s.waiting, s.restart.state, s.restart.waiting_on, s.restart.seconds_left]);
+  const poll = () => setTimeout(async () => {
+    if (!box.isConnected) return;               // another section was opened
+    const s = shown;
+    // Also while something waits and no restart is asked for yet: that follows a moment after the fetch.
+    const moving = gone || s.progress.state === 'fetching' || (s.waiting && !s.waiting.missing.length);
+    if (moving && !busy) {
+      try {
+        const now = await api('GET', `${URL}?online=0`);
+        if (!busy && (gone || looks(now) !== looks(shown))) draw(now);      // the same again would take the focus off a button
+        gone = false;
+      } catch (err) {
+        if (!err.status) { gone = true; draw(s, true); }
+      }
+    }
+    poll();
+  }, 1500);
+  poll();
+}
+
 // What it needs from the GPU worker (worker_features.py): named before it is installed, afterwards what is there.
 function moduleWorker(w, there) {
   if (!w) return [];
@@ -1504,10 +1644,7 @@ async function renderModules(view) {
     });
     const refresh = h('button', { type: 'button', class: 'btn', text: 'Check the online repo again' });
     refresh.addEventListener('click', reload(refresh, '/api/modules?refresh=1'));
-    const core = ov.core || {};
     fill(box, h('h3', {}, 'Modules'),
-      core.version ? h('p', { class: 'settings-help' }, 'This server runs AtriHord ', h('strong', {}, core.version),
-        core.commit ? ` (commit ${core.commit}).` : '.') : null,
       h('p', { class: 'settings-help' },
         'Optional features, added for everyone on this server. One marked as server code starts with the next restart. ',
         'Online modules come from ', h('code', {}, `${ov.repo} (${ov.branch})`),
@@ -1542,6 +1679,7 @@ const RENDERERS = {
   'character-blacklist': renderCharacterBlacklist,
   gpu: renderGpu,
   'vision-worker': renderVisionWorker,
+  update: renderUpdate,
   modules: renderModules,
   environment: renderEnvironment,
 };
