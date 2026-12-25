@@ -244,6 +244,9 @@ def load_config():
 CONFIG = load_config()
 
 # Ensure download subdirectories exist
+if os.path.islink(DOWNLOADS_DIR) and not os.path.isdir(DOWNLOADS_DIR):      # install.sh makes that link
+    sys.exit("[Error] The downloads folder is not there: %s is a link to %s. Is its drive mounted? To use another "
+             "folder: ./install.sh --library-dir FOLDER" % (DOWNLOADS_DIR, os.readlink(DOWNLOADS_DIR)))
 for category in ALL_CATEGORIES:
     os.makedirs(os.path.join(DOWNLOADS_DIR, category), exist_ok=True)
 
@@ -6346,10 +6349,26 @@ def _gpu_worker_call(method, body):
         return {"state": "unreachable" if explicit else "not_configured", "error": str(exc)[:200]}
 
 
+def _save_config():
+    """CONFIG into config.json (hold _settings_write_lock). The folder of the AI index is not set here but by
+    install.sh, which may have written it since this server started: what the file says about it is kept."""
+    try:
+        with open(CONFIG_FILE, encoding="utf-8") as fh:
+            there = json.load(fh)
+    except (OSError, ValueError):
+        there = None
+    if isinstance(there, dict):
+        if media_ai.DATA_DIR_KEY in there:
+            CONFIG[media_ai.DATA_DIR_KEY] = there[media_ai.DATA_DIR_KEY]
+        else:
+            CONFIG.pop(media_ai.DATA_DIR_KEY, None)
+    _atomic_json_write(CONFIG_FILE, CONFIG, indent=4)
+
+
 def _gpu_save(value):
     with _settings_write_lock:
         CONFIG["gpu"] = value
-        _atomic_json_write(CONFIG_FILE, CONFIG, indent=4)
+        _save_config()
 
 
 def _gpu_changed():
@@ -8567,7 +8586,7 @@ def put_settings():
                     node[parts[-1]].update(value)     # a per-site map: only the sites sent
                 else:
                     node[parts[-1]] = value
-            _atomic_json_write(CONFIG_FILE, CONFIG, indent=4)
+            _save_config()
     if "indexer.worker" in clean or "indexer.token" in clean:      # another worker, or a way in: ask it afresh
         _gpu_changed()
         GPU.sync()

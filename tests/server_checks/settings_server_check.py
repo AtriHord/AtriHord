@@ -224,6 +224,24 @@ check("indexer_config.json written, worker untouched", indexer.get("pass_budget_
       {k: indexer.get(k) for k in ("pass_budget_s", "worker", "pipeline")})
 check("auto_trash_reasons() follows config", parts["review"].names["auto_trash_reasons"]() == ("no subject",))
 
+load("_gpu_save")
+# install.sh writes the folder of the AI index into config.json, also while a server runs that knows nothing of it yet.
+conf = os.path.join(tmp, "config.json")
+for folder in ("/fast/ai", None):
+    there = json.load(open(conf, encoding="utf-8"))
+    there.pop("ai_data_dir", None)
+    if folder:
+        there["ai_data_dir"] = folder
+    with open(conf, "w", encoding="utf-8") as fh:
+        json.dump(there, fh)
+    for way in ("a setting", "the GPU setting"):
+        if way == "a setting":
+            call("put_settings", "/api/settings", "PUT", {"values": {"live_upscale.view_seconds": 7.5}})
+        else:
+            resolve(lambda: ns["_gpu_save"](ns["CONFIG"].get("gpu")))
+        check("saving %s keeps what install.sh wrote meanwhile (AI index: %s)" % (way, folder or "back in the app folder"),
+              json.load(open(conf, encoding="utf-8")).get("ai_data_dir") == folder)
+
 snapshot = open(os.path.join(tmp, "config.json")).read()
 bad = {"live_upscale.view_seconds": 0, "indexer.pipeline": ["tags", "tags"], "youtube_playlist_sleep.min_seconds": 500,
        "youtube_playlist_sleep.max_seconds": 100, "bogus": 1, "live_upscale.photo_tags": ["ok_tag", "bad tag<b>"],
