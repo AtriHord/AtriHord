@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The installer of the GPU worker (vision/install.sh, installer.py, fetch_models.py, selftest.py), without a GPU.
+"""The installer of the GPU worker (vision/install.sh, installer.py, worker_wizard.py, fetch_models.py, selftest.py),
+without a GPU.
 
     python3 tests/vision/install_check.py            everything (about half a minute; needs Linux or WSL)
 
@@ -329,6 +330,26 @@ with open(TMP + "/lossless one.dll", "w") as fh:
     fh.write("dll")
 START = "import sys; sys.path.insert(0, %r); import installer as i; i.SYS = %r; i.ENV_GB = {'worker': 0, 'stereo': 0}\n" \
         "try: sys.exit(i.main(sys.argv[1:]))\nexcept (i.Stop, i.fetch_models.FetchError) as e: sys.exit('error: %%s' %% e)"
+# The full-screen installer on the stand-in terminal (console_ui.Scripted). argv: the script as JSON, where the screens
+# it saw go, then the installer's options. In the script a list is keys for a screen, a string is typed to the command.
+SCREENS = """import sys, json
+sys.path.insert(0, %r)
+import installer as i, worker_wizard as w, console_ui as ui
+i.SYS = %r
+i.ENV_GB = {'worker': 0, 'stereo': 0}
+term = ui.Scripted(json.loads(sys.argv[1]), cols=120, rows=60, patience=150)
+try:
+    wizard = w.Wizard(i, i.parse(sys.argv[3:]), term)
+    wizard.base = [sys.executable, '-B', '-c', %r]
+    code = wizard.go()
+except (i.Stop, i.fetch_models.FetchError) as e:
+    print('error: %%s' %% e)
+    code = 1
+finally:
+    with open(sys.argv[2], 'w') as fh:
+        json.dump([[text, rows] for text, rows in term.seen], fh)
+sys.exit(code)
+"""
 
 
 class Machine:
@@ -366,15 +387,59 @@ class Machine:
         self.text = r.stdout.decode()
         return r.returncode
 
+    def screens(self, script, *args):
+        """The full-screen installer, on the stand-in terminal: script is [[text on the screen, keys], ...].
+        -> the exit code. self.text is what it printed once the screens were gone, self.seen the screens the
+        script waited for, as text."""
+        env = {"PATH": self.dir + "/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": self.dir + "/home", "FAKE": self.dir, "FAKES": FAKES,
+               "REAL_PYTHON": os.path.realpath(sys.executable), "PYTHONDONTWRITEBYTECODE": "1", "LANG": "C.UTF-8"}
+        start = START % (SRC, self.dir + "/sys")
+        r = subprocess.run([sys.executable, "-B", "-c", SCREENS % (SRC, self.dir + "/sys", start), json.dumps(script), self.dir + "/seen.json",
+                            "--prefix", self.prefix, "--port", str(self.port)] + list(args),
+                           env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=200)
+        self.text = r.stdout.decode()
+        self.seen = ["\n".join(rows) for _, rows in json.loads(self.get("seen.json") or "[]")]
+        return r.returncode
+
+    def typed(self, steps, *args, term="xterm-256color"):
+        """The installer in a real terminal, 100 x 30: steps is [(text to wait for, bytes to type)]. self.text is
+        everything it wrote, escape codes and all."""
+        import fcntl, pty, select, struct, termios, time
+        pid, fd = pty.fork()
+        if not pid:
+            os.environ.update(PATH=self.dir + "/bin:/usr/sbin:/usr/bin:/sbin:/bin", HOME=self.dir + "/home", FAKE=self.dir, FAKES=FAKES,
+                              REAL_PYTHON=os.path.realpath(sys.executable), PYTHONDONTWRITEBYTECODE="1", LANG="C.UTF-8", TERM=term)
+            cmd = [sys.executable, "-B", "-c", "import time; time.sleep(0.3)\n" + START % (SRC, self.dir + "/sys"),
+                   "--prefix", self.prefix, "--port", str(self.port)] + list(args)
+            os.execv(cmd[0], cmd)
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+        self.text, steps, until = "", list(steps), time.time() + 60
+        while time.time() < until:
+            if select.select([fd], [], [], 0.2)[0]:
+                try:
+                    got = os.read(fd, 65536)
+                except OSError:
+                    break
+                if not got:
+                    break
+                self.text += got.decode("utf-8", "replace")
+            if steps and steps[0][0] in self.text:
+                os.write(fd, steps.pop(0)[1])
+        else:
+            os.kill(pid, 9)                                             # it still waits for something nobody types
+            self.text += "\n(stopped by the check: it did not end)"
+        return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+
     def talk(self, answers, *args):
-        """The same at a terminal: each [question] gets the first answer whose text it holds, else Enter."""
+        """The same at a terminal, asked line by line: each [question] gets the first answer whose text it holds,
+        else Enter."""
         import pty
         pid, fd = pty.fork()
         if not pid:
             os.environ.update(PATH=self.dir + "/bin:/usr/sbin:/usr/bin:/sbin:/bin", HOME=self.dir + "/home", FAKE=self.dir, FAKES=FAKES,
                               REAL_PYTHON=os.path.realpath(sys.executable), PYTHONDONTWRITEBYTECODE="1", LANG="C.UTF-8")
             out = os.open(self.dir + "/tee", os.O_WRONLY | os.O_CREAT, 0o600) if "tee" in answers else None
-            cmd = [sys.executable, "-B", "-c", START % (SRC, self.dir + "/sys"), "--prefix", self.prefix, "--port", str(self.port)] + list(args)
+            cmd = [sys.executable, "-B", "-c", START % (SRC, self.dir + "/sys"), "--prefix", self.prefix, "--port", str(self.port), "--plain"] + list(args)
             if out is not None:                             # as with `install.sh --show-token | tee log`
                 os.dup2(out, 1)
             os.execv(cmd[0], cmd)
@@ -524,6 +589,85 @@ try:
     m = machine("declined")
     rc = m.talk({"Faces": "y", "non-commercial": "n", "Go ahead": "n"})
     check("a licence that is declined leaves the feature out", "left out: Faces" in m.text and re.search(r"Features +tags, names, captions, upscale\n", m.text), m.text)
+
+    # --- at a terminal, on the full screen (worker_wizard.py)
+    NO_CALLS = r"^(sudo|apt-get|useradd|install|pip|venv|git)"
+    QUIT = ["right", "right", "enter"]                                  # the plan's third button
+    m = machine("screen")
+    rc = m.screens([["a new install", ["enter"]], ["What should this machine do", ["enter"]], ["Where does the AtriHord server run", ["enter"]],
+                    ["When may it work", ["enter"]], ["Nothing is changed before", QUIT]])
+    plan = m.seen[-1] if m.seen else ""
+    check("full screen: the machine, the questions and the plan are shown; leaving at the plan changes nothing",
+          rc == 1 and "Nothing was changed" in m.text and not os.listdir(m.dir + "/opt") and not re.search(NO_CALLS, m.get("calls"), re.M)
+          and "NVIDIA GeForce RTX 5060, 8151 MB, driver 595.71.05" in m.seen[0], m.text + m.get("calls"))
+    check("... the plan is the installer's own, with every root command",
+          re.search(r"Features +tags, names, captions, upscale\n", plan) and "sudo useradd --system" in plan and "Listens on   127.0.0.1" in plan
+          and "at any time" in plan and "sudo asks for your password on the next screen" in plan, plan)
+    rc = m.screens([["a new install", ["enter"]],
+                    ["What should this machine do", ["down", "down", "down", "space", "enter"]],          # Faces as well
+                    ["A licence to accept", ["right", "enter"]],
+                    ["Where does the AtriHord server run", ["down", "enter"]],
+                    ["This machine's address", ["ctrl-u"] + list("127.0.0.1") + ["enter"]],
+                    ["When may it work", ["down", "enter"]],
+                    ["From when to when", ["ctrl-u"] + list("23:00-07:00") + ["enter"]],
+                    ["Nothing is changed before", ["enter"]],
+                    ["Finished.", "\r"]])
+    cfg, settings = m.config(), json.loads(m.get("opt/worker/.install/settings.json") or "{}")
+    check("full screen: a whole install, with what was ticked and typed", rc == 0 and settings.get("features") == ["tags", "names", "captions", "faces", "upscale"]
+          and cfg.get("windows") == [{"start": "23:00", "end": "07:00"}] and cfg.get("host") == "127.0.0.1", m.text + "\n".join(m.seen[-1:]))
+    check("... the licence was shown and accepted, and this machine's address suggested",
+          "InsightFace buffalo_l is for NON-COMMERCIAL use only" in m.seen[2] and "> 192.168.7.20" in m.seen[4] and "172.17" not in m.seen[4], m.seen[2:5])
+    check("... the plan listed the feature, the address, the hours and the root commands",
+          re.search(r"Features +tags, names, captions, faces, upscale\n", m.seen[7]) and "Library work 23:00-07:00" in m.seen[7] and "sudo useradd" in m.seen[7], m.seen[7])
+    check("... the steps ticked off in the pane, and it ended there", "ok  Done" in m.seen[8] and "Finished." in m.seen[8], m.seen[8])
+    check("... the address and the token are printed once the screens are gone, as plain text",
+          m.text.startswith("== Done") and "Address  http://127.0.0.1:%d" % m.port in m.text and m.text.count(cfg["token"]) == 1 and "\x1b" not in m.text, m.text)
+    rc = m.screens([["an update of what is there", ["enter"]], ["What should this machine do", ["enter"]],
+                    ["Nothing is changed before", ["enter"]], ["Finished.", "\r"]])
+    check("full screen: an update asks neither for the address, the hours nor the licence again",
+          rc == 0 and len(m.seen) == 4 and "[x] Faces" in m.seen[1] and m.config()["token"] == cfg["token"], m.text)
+    m = machine("screen-declined")
+    rc = m.screens([["a new install", ["enter"]], ["What should this machine do", ["down", "down", "down", "space", "enter"]],
+                    ["A licence to accept", ["enter"]], ["Where does the AtriHord server run", ["enter"]], ["When may it work", ["enter"]],
+                    ["Nothing is changed before", QUIT]])
+    check("full screen: a licence that is not accepted leaves the feature out, and the plan says so",
+          rc == 1 and re.search(r"Features +tags, names, captions, upscale\n", m.seen[-1]) and "Left out, because the licence was not accepted: Faces" in m.seen[-1], m.seen[-1:])
+    m = machine("screen-given")
+    rc = m.screens([["a new install", ["enter"]], ["Where does the AtriHord server run", ["enter"]], ["When may it work", ["enter"]],
+                    ["Nothing is changed before", QUIT]], "--features", "tags")
+    check("full screen: what an option already says is not asked", rc == 1 and len(m.seen) == 4 and re.search(r"Features +tags\n", m.seen[-1]), m.seen[-1:])
+    m = machine("screen-needs")
+    rc = m.screens([["a new install", ["enter"]], ["What should this machine do", ["end", "space"]], ["Ticked as well, because it is needed: Smooth motion, 2D to 3D", ["up", "up", "space"]],
+                    ["Unticked as well, because it needs this: 2D to 3D, 2D to 3D for pictures", ["q"]], ["Leave the installer?", ["l"]]])
+    check("full screen: a feature takes what it needs with it, and what needs it goes with it", rc == 1 and len(m.seen) == 5, m.text)
+    m = machine("screen-wsl", wsl=True)
+    rc = m.screens([["a new install", ["enter"]], ["What should this machine do", ["end", "space"]], ["Does not work under WSL", ["q"]], ["Leave the installer?", ["l"]]])
+    check("full screen: under WSL Smooth motion and 2D to 3D cannot be ticked", rc == 1 and "(WSL)" in m.seen[0] and "[-] 2D to 3D for pictures" in m.seen[2], m.seen[2:3])
+    m = machine("screen-olddriver", gpus="NVIDIA GeForce RTX 3060, 540.10, 12288, 8.6\n")
+    rc = m.screens([["a new install", ["enter"]], ["What should this machine do", ["down"] * 7 + ["space", "enter"]], ["Where is lsfg-vk.dll", ["enter"]],
+                    ["Where does the AtriHord server run", ["enter"]], ["When may it work", ["enter"]],
+                    ["This cannot be installed as chosen", ["enter"]], ["When may it work", ["q"]], ["Leave the installer?", ["l"]]])
+    check("full screen: what the installer refuses is shown in its words, with the way back",
+          rc == 1 and "driver 540.10 is too old, this needs 570 or newer" in m.seen[5] and "Without it Smooth motion is installed but does not work" in m.seen[2], m.seen[5:6])
+    m = machine("screen-nodriver", gpus="")
+    check("full screen: no driver stops before any screen", m.screens([]) == 1 and "never installs drivers" in m.text and m.seen == [], m.text)
+    m = machine("typed")
+    rc = m.typed([("a new install", b"q"), ("Leave the installer?", b"l")])
+    check("a terminal gets the full screen, and gets itself back", rc == 1 and "\x1b[?1049h" in m.text and "Nothing was changed." in m.text.split("\x1b[?1049l")[-1], m.text[-300:])
+    ONLY_GO = ("--features", "tags", "--listen", "127.0.0.1", "--hours", "any")
+    rc = m.typed([("Go ahead?", b"n\n")], *ONLY_GO, term="dumb")
+    check("... one that cannot place text is asked line by line", rc == 1 and "\x1b[" not in m.text and "Nothing was changed" in m.text, m.text[-300:])
+    rc = m.typed([("Go ahead?", b"n\n")], "--plain", *ONLY_GO)
+    check("... and so is --plain", rc == 1 and "\x1b[" not in m.text and "Nothing was changed" in m.text, m.text[-300:])
+    rc = m.typed([("Listen there all the same?", b"n\n")], "--features", "tags", "--listen", "8.8.8.8")
+    check("... and a public address, which has a question the screens do not ask", rc == 1 and "\x1b[?1049h" not in m.text and "PUBLIC address" in m.text, m.text[-300:])
+
+    m = machine("screen-nodll")
+    rc = m.screens([["a new install", ["enter"]], ["What should this machine do", ["down"] * 7 + ["space", "enter"]], ["Where is lsfg-vk.dll", ["enter"]],
+                    ["Where does the AtriHord server run", ["enter"]], ["When may it work", ["enter"]], ["Nothing is changed before", ["enter"]],
+                    ["Installed, but not everything works yet", "\r"]])
+    check("full screen: installed with a feature that waits is not called an error, and the address and token still follow",
+          rc == 3 and "error" not in m.seen[-1] and "waits for lsfg-vk.dll" in m.seen[-1] and m.text.count(m.config()["token"]) == 1, m.text + "\n".join(m.seen[-1:]))
 
     # --- an install made by hand, like the owner's: user unit, own .venv, own settings
     m = machine("byhand")

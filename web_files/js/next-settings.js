@@ -1464,7 +1464,10 @@ async function renderModules(view) {
     });
     const refresh = h('button', { type: 'button', class: 'btn', text: 'Check the online repo again' });
     refresh.addEventListener('click', reload(refresh, '/api/modules?refresh=1'));
+    const core = ov.core || {};
     fill(box, h('h3', {}, 'Modules'),
+      core.version ? h('p', { class: 'settings-help' }, 'This server runs AtriHord ', h('strong', {}, core.version),
+        core.commit ? ` (commit ${core.commit}).` : '.') : null,
       h('p', { class: 'settings-help' },
         'Optional features, added for everyone on this server. One marked as server code starts with the next restart. ',
         'Online modules come from ', h('code', {}, `${ov.repo} (${ov.branch})`),

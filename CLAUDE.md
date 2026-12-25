@@ -106,13 +106,25 @@ waits and its old version keeps running (check: `module_setup_check.py`). What a
 is `"worker"` / `"worker_extra"` in `module.json`, with the feature ids of `vision/features.json`; Settings shows
 which of them the worker has (`GET /v1/features` there) and the `vision/install.sh --features ...` line for the GPU
 machine (`worker_features.py`, check `worker_features_check.py`; the installer's own check is
-`tests/vision/install_check.py`). The signed online list is `modules/index2.json`; `modules/index.json`
+`tests/vision/install_check.py`). Both installers are full-screen at a terminal: the screens (`install_wizard.py`
+for `install.sh`, `vision/worker_wizard.py` for `vision/installer.py`, both on `vision/console_ui.py`, standard
+library only) just collect answers and then run the installer itself with them as options, in a pane with a
+terminal of its own, so what is installed and how stays in `install.sh` and `installer.py` alone; a new question
+needs an option there first, then a screen. `--plain` asks line by line, as does a terminal that cannot draw.
+Checks: `tests/vision/console_ui_check.py`, `install_wizard_check.py`. The signed online list is `modules/index2.json`; `modules/index.json`
 is the same without modules that have server code, for older installs (`tools/publish_modules.py` writes both).
 A list that is not signed is read and marked (`index["unsigned"]`), and an install from it needs a person's yes to
 a warning every time: `install_online(..., unsigned_ok=True)`, which only the Settings dialog (`"unsigned": true`,
 else 409) and the CLI's `--unsigned` or typed yes may pass; never pass it from code that nobody asked.
 Design and phases: `SERVER_MODULES_PLAN.md`. Checks: `module_host_check.py`, `modules_server_check.py`,
 `module_manager_check.py`.
+
+## Version
+
+`VERSION` (one line) is the server's version; `read_version` in `server.py` reads it once at start, with the commit
+from `.git` when there is one, and `/api/me` hands both to the pages (`nxVersion` in `media.html`, top left). Raise
+it in the commit that changes what the server does: the last number for a fix, the middle one for a feature. Check:
+`version_check.py`.
 
 ## Settings and the GPU
 

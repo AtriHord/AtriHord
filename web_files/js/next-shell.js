@@ -63,8 +63,18 @@
   // (a guest, or an answer that never came).
   const roleReady = fetch('/api/me', { cache: 'no-store' })
     .then((r) => (r.ok ? r.json() : null))
-    .then((me) => !!(me && me.role === 'admin'))
+    .then((me) => { showVersion(me); return !!(me && me.role === 'admin'); })
     .catch(() => false);
+
+  // The same answer names the server's version: small beside the name, top left. The commit, where the server
+  // knows one, is in the tooltip (and in Settings, Server, Modules, which a phone has too).
+  function showVersion(me) {
+    const el = document.getElementById('nxVersion');
+    if (!el || !me || !me.version) return;
+    el.textContent = me.version;
+    el.title = `AtriHord ${me.version}` + (me.commit ? `, commit ${me.commit}` : '');
+    el.hidden = false;
+  }
 
   // Some views are the admin's (`admin`: Review, Training and Check of the review module; owner, 2026-11-01).
   // A guest who arrives with ?view=review in the URL (a bookmark, a link, Back) gets the folders, and the

@@ -17,6 +17,7 @@ not signed: the page warns, and every install from it asks first.
 The GPU worker is a made-up answer; /stub/worker?ok (has everything), ?none (lacks everything), ?dll, or a state of
 server.py's worker_call (?not_configured, ?unavailable, ?unreachable, ?refused) changes it.
 """
+import ast
 import json
 import os
 import re
@@ -39,9 +40,18 @@ mm.BASE_URL = "http://127.0.0.1:%d/modules-src/" % PORT
 mm.SOURCE_DIR = sys.argv[2] if len(sys.argv) > 2 else os.path.join(TMP, "no-checkout")   # else: no local modules/
 
 
+# The version as the real server reads it: read_version, taken out of server.py, on this checkout.
+with open(os.path.join(ROOT, "server.py"), encoding="utf-8") as f:
+    _reader = next(n for n in ast.parse(f.read()).body if isinstance(n, ast.FunctionDef) and n.name == "read_version")
+_space = {"os": os, "re": re}
+exec(compile(ast.Module(body=[_reader], type_ignores=[]), "server.py", "exec"), _space)
+VERSION, COMMIT = _space["read_version"](ROOT)
+
+
 def overview():
     ov = mm.overview(online=True)
     ov["restart_needed"] = sorted(mid for mid in mm.pending() if not mm.held_back(mid))
+    ov["core"] = {"version": VERSION, "commit": COMMIT}
     return worker_features.add(ov, lambda: worker_answer(WORKER["is"]))
 
 
@@ -84,7 +94,7 @@ class H(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/api/me":                       # the page opens Settings for an admin only
-            return self._json(200, {"username": "alice", "role": "admin"})
+            return self._json(200, {"username": "alice", "role": "admin", "version": VERSION, "commit": COMMIT})
         if self.path == "/api/settings":
             return self._json(200, {"schema": {}, "values": {}, "server_time": "--"})
         if self.path.startswith("/api/modules"):

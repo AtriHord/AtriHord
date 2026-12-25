@@ -57,6 +57,16 @@ body.next-ui {
   white-space: nowrap;
 }
 .nx-logo { width: 28px; height: 28px; flex: none; }
+/* The server's version, small beside the name. */
+.nx-brand-version {
+  margin-left: -4px;
+  padding-top: 3px;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
 .nx-logo rect { fill: var(--accent); }
 .nx-logo path { fill: #fff; }
 
@@ -905,7 +915,7 @@ body.next-ui #mediaPreviewModal .media-info-list a { color: var(--accent-hover);
   }
   .nx-topbar { grid-template-columns: auto minmax(0, 1fr) auto; }
   .nx-brand { padding: 0 6px 0 12px; }
-  .nx-brand-name { display: none; }
+  .nx-brand-name, .nx-brand-version { display: none; }
   .nx-search-wrap { padding: 0 4px; max-width: none; }
   .nx-search-wrap .media-suggest { left: 4px; right: 4px; }
   .nx-top-actions { padding: 0 10px 0 4px; gap: 0; }
