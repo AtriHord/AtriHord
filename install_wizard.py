@@ -125,10 +125,9 @@ class Wizard:
             lines.append("  Modules   installed now: %s" % ", ".join("%s %s" % (self.name(mid), m.get("version", "")) for mid, m in self.installed.items()))
         if self.broken:
             lines.append(("  Modules   cannot be listed (%s)" % self.broken, "warn"))
-        lines += ["", "This installs AtriHord in this folder: the Python environment in venv/, its packages, and the optional "
-                  "modules you choose. Nothing outside this folder is changed, except system packages that are missing; "
-                  "the plan shows the command for them before anything starts.",
-                  "", "Running it again is safe: it adds what is missing. ./install.sh --plain asks line by line instead."]
+        lines += ["", "This installs AtriHord in this folder: venv/, its packages and the modules you choose. Nothing outside "
+                  "it is changed, except missing system packages, which the plan shows first.",
+                  "", "Running it again is safe: it adds what is missing."]
         if not self.python_ok or ("python3-venv" in self.lacking and not self.apt and not self.venv):
             self.ui.page("This machine", lines + ["", ("It cannot be installed here before that is put right.", "bad")],
                          [("quit", "Quit")], back=False)
@@ -218,7 +217,7 @@ class Wizard:
             lines.append(("  NOTE       a server that is running takes these modules at its next restart: venv/bin/python safe_restart.py", "warn"))
         lines += ["", "Nothing is changed before you choose Install."]
         if self.lacking and self.apt:
-            lines.append("sudo asks for your password on the next screen. You type it there; it goes to sudo and is not kept.")
+            lines.append("sudo asks for your password on the next screen; it is not kept.")
         shown = [line if isinstance(line, tuple) else (line, "accent" if line.startswith("  As root") else "") for line in lines]
         got = self.ui.page("The plan", shown, [("go", "Install"), ("back", "Back"), ("quit", "Quit")])
         if got == "go":
