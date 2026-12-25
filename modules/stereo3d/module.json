@@ -1,7 +1,7 @@
 {
   "id": "stereo3d",
   "name": "2D to 3D",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Turns videos and pictures of the library into side-by-side 3D (plus a depth map) on the vision worker, on request, for favourites or for whole folders, and keeps them in a cache of their own. Watched in the VR viewer.",
   "install_default": true,
   "worker": [

@@ -5675,8 +5675,8 @@
     if (queryIsEmpty(q)) {
       setMain(el('h1', { class: 'mu-h1', text: 'Search' }), bar,
         el('div', { class: 'mu-empty', text: LIB.searchReady
-          ? 'Type in the box above - songs, artists, albums, playlists and styles, as you type. Add genre, category and BPM chips to narrow it down: "bpm:120-130" or "genre:house" work as shortcuts.'
-          : 'Type in the box above - songs, artists, albums, playlists and styles, as you type.' }));
+          ? 'Search songs, artists, albums, playlists and styles. Genre, category and BPM chips narrow it down.'
+          : 'Search songs, artists, albums, playlists and styles.' }));
       return;
     }
     if (hasCriteria(q)) { viewCriteria(q, bar); return; }

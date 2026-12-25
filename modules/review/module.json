@@ -1,7 +1,7 @@
 {
   "id": "review",
   "name": "Review queue",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Finds downloaded files that do not fit the account they came from and lists them for you to keep or delete; rules you trust can move their finds to the trash without asking. Your answers show how good the rules are, and stay when the module is removed.",
   "install_default": true,
   "worker": [

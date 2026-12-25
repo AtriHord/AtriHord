@@ -551,7 +551,7 @@ async function toggleUpscaleView() {
   up.showing = toOriginal ? 'original' : 'upscaled';
   paintUpscaleChip(up.data);
   setPreviewEnhancement('upscale', toOriginal
-    ? { note: `Showing the original ${up.cover ? 'cover' : 'file'} - the ${upscaleScaleLabel(up.data)}× upscale is one click away (the chip)` }
+    ? { note: `Showing the original ${up.cover ? 'cover' : 'file'}, not the ${upscaleScaleLabel(up.data)}× upscale` }
     : upscaleDetails(up.data, up.f));
 }
 

@@ -62,10 +62,9 @@ FIELDS = [
     {"key": "stereo3d.permanent_folders", "type": "lines",
      "label": "Permanent 3D folders",
      "help": "One folder per line, as the info panel names it (Downloads / youtube/Some channel), or just "
-             "the path to count it in every library. Every video and picture in these folders and their "
-             "subfolders is converted in the background, newest first, behind your own requests, and is "
-             "never evicted - so the cache size above has to hold them. New files are picked up within "
-             "the hour."},
+             "the path to count it in every library. Everything in these folders and their subfolders "
+             "is converted in the background, behind your own requests, and is never evicted - so the "
+             "cache size above has to hold it."},
     {"key": "stereo3d.view_auto", "type": "bool", "label": "Convert what is viewed in VR",
      "help": "Opening a picture or video in the VR app that has no 3D version queues it ahead of manual "
              "requests and favourites; the next visit is 3D. The 2D site never does this."},

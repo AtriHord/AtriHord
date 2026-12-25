@@ -587,7 +587,7 @@ async function loadShares() {
     ? `${active.length} active share link${active.length === 1 ? '' : 's'}`
       + (pools ? `, ${pools} of them pool${pools === 1 ? '' : 's'}` : '')
       + (expired ? ` · ${expired} expired` : '') + '.'
-    : 'No active share links - right-click any file or folder to share it.';
+    : 'No active share links.';
   listEl.replaceChildren(summary);
   if (viewerIsAdmin) {
     const link = document.createElement('a');

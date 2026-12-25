@@ -8224,12 +8224,10 @@ SETTINGS_SCHEMA = [
         {"key": "image_dedup.enabled", "type": "bool",
          "label": "Keep one copy of a picture saved twice", "danger": True,
          "help": "After each download, a picture that is byte-for-byte the same as one already in the "
-                 "library is stored once: a copy in another folder becomes a link to the same file (every "
-                 "name stays where it is), and a second name for it in the same folder - an account that "
-                 "posted it again - goes to the trash with a ban, the oldest staying (restorable; a "
-                 "restored name is left alone from then on). Look-alikes (resized, re-compressed) are not "
-                 "touched. The whole library is covered by a pass started from the admin API "
-                 "(POST /api/images/dedup, a dry run unless told otherwise)."},
+                 "library is stored once: a copy in another folder becomes a link to the same file, and a "
+                 "second name in the same folder goes to the trash with a ban (restorable), the oldest "
+                 "staying. Look-alikes (resized, re-compressed) are not touched. For the whole library: "
+                 "POST /api/images/dedup (a dry run unless told otherwise)."},
     ]},
     {"id": "image_processing", "title": "Image processing", "fields": [
         {"key": "indexer.pipeline", "type": "passes", "options": list(INDEXER_PASSES),
