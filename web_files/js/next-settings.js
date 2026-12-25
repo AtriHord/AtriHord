@@ -798,9 +798,46 @@ function stereoCard(st) {
   return card('3D conversion', ...parts);
 }
 
+// How to get a worker: the facts are those of vision/install.sh and README "Vision worker (GPU)". The worker
+// never calls this server (the server calls it), so the installer asks for the worker's address, not this one's.
+function workerInstallBody(repo) {
+  const commands = `git clone https://github.com/${repo}.git atrihord && cd atrihord\nbash vision/install.sh`;
+  return [
+    h('p', { class: 'settings-help' }, 'On the machine with the NVIDIA card: Ubuntu or Debian with NVIDIA’s driver installed. '
+      + 'WSL2 works, without Smooth motion and 2D to 3D.'),
+    h('pre', { class: 'settings-cmd' }, commands),
+    h('button', { type: 'button', class: 'settings-mini', onclick: async () => {
+      try { await navigator.clipboard.writeText(commands); toast('Commands copied'); }
+      catch (e) { toast('Copy failed - select it by hand', 'error'); }
+    } }, 'Copy'),
+    h('ol', { class: 'settings-steps' },
+      h('li', {}, 'The installer asks which features you want and where this server runs. '
+        + 'If that is another machine, give the worker’s own address, one this server can reach.'),
+      h('li', {}, 'It shows its plan before it changes anything.'),
+      h('li', {}, 'At the end it shows an address and a token. Enter both on this page and save. ',
+        h('code', {}, 'bash vision/install.sh --show-token'), ' shows them again.')),
+    h('p', { class: 'settings-help' }, h('a', { href: `https://github.com/${repo}#vision-worker-gpu`, target: '_blank', rel: 'noopener' },
+      'Everything else: README, Vision worker')),
+  ];
+}
+
 async function renderVisionWorker(view) {
   const box = h('div', {}, h('p', { class: 'settings-help' }, 'Loading…'));
-  view.append(schemaForm('vision_worker'), box, card('On the worker itself',
+  const form = schemaForm('vision_worker');
+  let install = null, connected = null;
+  // On top and open while no worker answers, folded away below once one does. Placed again only when that changes,
+  // so that the five-second refresh does not take away a selection or close what was opened.
+  function placeInstall(ok, repo) {
+    if (ok === connected) return;
+    connected = ok;
+    if (install) install.remove();
+    const title = 'Install the worker';
+    install = ok
+      ? h('details', { class: 'settings-card' }, h('summary', {}, title), ...workerInstallBody(repo))
+      : card(title, ...workerInstallBody(repo));
+    if (ok) box.after(install); else form.before(install);
+  }
+  view.append(form, box, card('On the worker itself',
     h('p', { class: 'settings-help' },
       'Processing hours, memory limits, model folders and the tagger are set in ', h('code', {}, 'vision_config.json'),
       ' on the machine with the GPU, next to the worker. They cannot be changed from here. Which GPU does what is under ',
@@ -809,10 +846,12 @@ async function renderVisionWorker(view) {
     try {
       const d = await api('GET', '/api/media/worker-status');
       const now = Date.now() / 1000;
+      placeInstall((d.worker || {}).state === 'ok', d.repo || 'AtriHord/AtriHord');
       fill(box, indexerCard(d.indexer || {}, now), workerCard(d.worker || {}, d.tagging),
         d.stereo ? stereoCard(d.stereo) : null);      // the 3D module's part
     } catch (err) {
       fill(box, h('p', { class: 'settings-error' }, err.message));
+      if (connected === null) placeInstall(false, 'AtriHord/AtriHord');
     }
   }
   await load();

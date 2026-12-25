@@ -199,6 +199,7 @@ st, d = get()
 check("a bare install still answers (200)", st == 200, st)
 check("... no indexer has reported", d["indexer"]["seen"] is False and d["indexer"]["state"] == "stopped", d["indexer"])
 check("... no worker is configured", d["worker"]["state"] == "not_configured", d["worker"])
+check("... and it names the repository the worker installer comes from", d["repo"] == ns["module_manager"].REPO, d.get("repo"))
 check("... 3D: the worker and the queue are absent, not an error",
       d["stereo"]["worker"]["state"] == "not_configured" and d["stereo"]["queue"]["state"] == "none"
       and isinstance(d["stereo"]["enabled"], bool), d["stereo"])
