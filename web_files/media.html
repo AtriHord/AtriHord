@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/css/main.css">
   <!-- The redesign: scoped to body.next-ui, loaded after main.css, which stays untouched. -->
   <link rel="stylesheet" href="/css/leaflet.css?v=1">
-  <link rel="stylesheet" href="/css/media-next.css?v=19">
+  <link rel="stylesheet" href="/css/media-next.css?v=20">
   <!-- Optional modules add their styles here (server.py module_page_html; watch together's party.css). -->
   <!--modules:head-->
   <link rel="stylesheet" href="/css/next-settings.css?v=2">
@@ -21,6 +21,8 @@
     <a href="/media.html" class="nx-brand" id="nxBrand" aria-label="AtriHord, back to the folders">
       <svg class="nx-logo" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="2.5" width="19" height="19" rx="5.5"/><path d="M10 8v8l6-4z"/></svg>
       <span class="nx-brand-name">AtriHord</span>
+      <!-- The server's version, from /api/me (next-shell.js); the commit is in its tooltip and in Settings. -->
+      <span class="nx-brand-version" id="nxVersion" hidden></span>
     </a>
     <div class="nx-search-wrap">
     <div class="media-search-bar">
@@ -626,8 +628,8 @@
   <script src="/js/next-map.js?v=1"></script>
   <script src="/js/next-upload.js?v=1"></script>
   <script src="/js/next-account.js?v=1"></script>
-  <script src="/js/next-settings.js?v=6"></script>
-  <script src="/js/next-shell.js?v=19"></script>
+  <script src="/js/next-settings.js?v=7"></script>
+  <script src="/js/next-shell.js?v=20"></script>
   <script src="/js/atrihord-user.js" defer></script>
 </body>
 </html>

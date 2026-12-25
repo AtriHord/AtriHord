@@ -70,7 +70,12 @@ class Wizard:
         self.picked = [mid for mid, m in self.sources.items() if "error" not in m
                        and (mid in self.installed or (first and m.get("install_default")))]
         self.code, self.out, self.start = None, None, False
-        self.ui = ui.Console(term, "AtriHord installer")
+        try:
+            with open(os.path.join(here, "VERSION"), encoding="utf-8") as fh:
+                version = fh.readline().strip()[:32]
+        except (OSError, UnicodeDecodeError):
+            version = ""
+        self.ui = ui.Console(term, "AtriHord %s installer" % version if version else "AtriHord installer")
         self.ui.trail = STAGES
 
     def go(self):

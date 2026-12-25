@@ -186,6 +186,12 @@ Environment (see `deploy/atrihord.env.example`): `MEDIA_BIND`, `MEDIA_PORT`, `ME
 `MEDIA_VISION_WORKER`, `MEDIA_LIBRARY_DIR`, `MEDIA_CACHE_DIR`, `MEDIA_PREVIEW_DIR`, `MEDIA_3D_CACHE` (stored media, big rebuildable media, thumbnails; the interpolation cache is set on the vision worker with `interp_cache_dir`). Everything else is in the settings page and stored in `config.json`,
 `roots.json`, `users.json` (all git-ignored).
 
+## Version
+
+`VERSION` holds the server's version. The main page shows it at the top left beside the name (the tooltip adds the
+commit when the folder is a git checkout), and so do Settings → Server → Modules, the installer's title and the
+server's first log line. `GET /api/me` returns both as `version` and `commit`.
+
 ## Layout
 
 `server.py` (Flask app) and the Python files it imports (`media_*`, `youtube_*`, ...), `web_files/` (HTML/JS/CSS; the

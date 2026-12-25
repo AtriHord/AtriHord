@@ -52,6 +52,46 @@ BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 WEB_FILES_DIR = os.path.join(BASE_DIR, "web_files")
 
 
+def read_version(base):
+    """(version, commit) of the code in this folder: the first line of its VERSION file, and the commit that is
+    checked out when the folder is a git checkout (read from .git; git is not run). Each is "" where it cannot be
+    told: a folder that was copied into place has no commit."""
+    def first_line(path):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                return fh.readline().strip()
+        except (OSError, UnicodeDecodeError):
+            return ""
+
+    version = first_line(os.path.join(base, "VERSION"))
+    if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.+-]{0,31}", version):
+        version = ""
+    git = os.path.join(base, ".git")
+    if os.path.isfile(git):                         # a worktree or submodule: the file names the real folder
+        named = first_line(git)
+        git = os.path.normpath(os.path.join(base, named[7:].strip())) if named.startswith("gitdir:") else ""
+    commit = first_line(os.path.join(git, "HEAD")) if git else ""
+    if commit.startswith("ref:"):
+        ref, commit = commit[4:].strip(), ""
+        shared = first_line(os.path.join(git, "commondir"))          # a worktree keeps its branches there
+        if re.fullmatch(r"refs/[\w./-]+", ref) and ".." not in ref:
+            for root in [git] + ([os.path.normpath(os.path.join(git, shared))] if shared else []):
+                commit = first_line(os.path.join(root, *ref.split("/")))
+                if not commit:
+                    try:
+                        with open(os.path.join(root, "packed-refs"), encoding="utf-8") as fh:
+                            commit = next((line.split()[0] for line in fh if line.rstrip().endswith(" " + ref)), "")
+                    except (OSError, UnicodeDecodeError):
+                        pass
+                if commit:
+                    break
+    return version, commit[:7] if re.fullmatch(r"[0-9a-f]{40,64}", commit) else ""
+
+
+# Read once, at start: what runs is the code that was here then, not what a later git pull put next to it.
+APP_VERSION, APP_COMMIT = read_version(BASE_DIR)
+
+
 def _load_env_file():
     """Settings can live in atrihord.env next to server.py (KEY=value lines, # comments) instead of the service
     unit. A variable that is already set in the real environment wins."""
@@ -1644,7 +1684,8 @@ def get_me():
     groups = [g.strip() for g in
               (request.headers.get("Remote-Groups") or "").split(",") if g.strip()]
     return jsonify({"username": user["username"], "user": user["username"],
-                    "role": user.get("role", "admin"), "groups": groups})
+                    "role": user.get("role", "admin"), "groups": groups,
+                    "version": APP_VERSION, "commit": APP_COMMIT})      # shown next to the name, top left
 
 @app.route("/api/users", methods=["GET"])
 @require_admin
@@ -7985,6 +8026,7 @@ def modules_overview_now():
             row["leaves"] = ""
             print(f"[Warning] module {row['id']}: what it leaves behind: {e}", flush=True)
     ov["restart_needed"] = sorted(mid for mid, st in state.items() if st["restart"])
+    ov["core"] = {"version": APP_VERSION, "commit": APP_COMMIT}
     return worker_features.add(ov, lambda: worker_call("/v1/features"))
 
 
@@ -10907,4 +10949,5 @@ if __name__ == "__main__":
         sys.exit("MEDIA_SINGLE_USER switches the login off, so MEDIA_BIND must stay on 127.0.0.1 (it is %r)." % _bind)
     MODULES.start()             # the modules' on_start hooks: only the real server runs them (watch together's
                                 # rooms come back from disk here)
+    print("[AtriHord] version %s%s" % (APP_VERSION or "unknown", " (commit %s)" % APP_COMMIT if APP_COMMIT else ""), flush=True)
     app.run(host=_bind, port=int(os.environ.get("MEDIA_PORT", "8000")), debug=False)
