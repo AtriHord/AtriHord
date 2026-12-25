@@ -67,8 +67,13 @@ after a cut is `server/redo.py`; check `interp_server_check.py`; plain playback,
 are core, `web_files/js/player-video.js`, check `tests/ui/player_video_ui_check.py`), live upscaling
 `modules/upscale/` (checks `upscale_module_check.py`, `cover_server_check.py`, `shareup_server_check.py`; the watch
 module's artwork job asks it through `upscale.artwork`, `upscale.busy`, `upscale.lacks`), the review
-queue and the automatic trash pass `modules/review/` (rules in its `server/media_review.py`; checks `review_check.py`,
-`tests/ui/review_ui_check.py`; without it nothing is trashed automatically). A module's page view on the media page
+queue and the automatic trash pass `modules/review/` (rules are data: `server/rules.py` evaluates them,
+`server/builtin_rules.py` has the ones it comes with, the owner's are in `module_review_rules.json`, written only by
+the rule designer, `/media.html?view=rules`; without that file `auto_trash_reasons` in `config.json` says which trash
+by themselves. The automatic pass never takes favourites, shared files or files somebody decided on (`may_trash`),
+and "trash automatically" is only switched on by its own route after a dry run was looked at. Checks
+`review_check.py`, `tests/ui/review_ui_check.py`, `tests/ui/rules_ui_check.py`; without the module nothing is
+trashed automatically). A module's page view on the media page
 registers with `registerPageView(name, view)` in `media.js`, which `next-shell.js` reads (how: `modules/README.md`).
 The watch site is `modules/watch/` (checks `watch_check.py`, `watch_metadata_check.py`, `watch_skip_check.py`). A module
 page can be a site: `"hosts": {"watch": "watch.html"}` in `module.json` makes it the front page of the hosts in the

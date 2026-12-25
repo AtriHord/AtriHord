@@ -235,7 +235,7 @@ both.
 | S7 **built** | Auto-removal: `modules/review/` (`server/__init__.py`, `server/media_review.py`: the review queue, the automatic pass, the training queue, "Check my answers", the account profiles, the label export, the setting; `review.js`, `review.css`). `media.js` got a registry, `registerPageView`, for the views and destinations of modules | first module with views inside the media page; the rules themselves are unchanged |
 | Downloads **built** | `modules/downloads/` (`server/__init__.py`: the queue, the workers per site, the commands, rate limits, cookie files, the playlist sync of the music page; `server/tool_updater.py`; `server/youtube_music_hook.py` and `server/youtube_rate_limit_guard.py`, which yt-dlp runs; `downloads.js`, `downloads.css`, `music-sync.js`). What the library does with new files stays in the core: `library_intake()` in `server.py`, which then announces `download.finished`. It provides `downloads.queue`, `downloads.tasks`, `downloads.busy`, `downloads.items_last_minutes` and `downloads.stats` | the owner asked for it after the six; the defaults of its settings stay in the core, because the rate limit guard reads `config.json` itself |
 | Sync **built** | The library's sync with pixiv: `modules/sync/` (`server/follow.py` and `server/tags.py`, before the programs `pixiv_follow_sync.py` and `pixiv_tag_sync.py` with systemd units of their own; `runner.py`, `limits.py` with the defaults, `settings.py` with what the page can change of them and how far, `pixiv.py` and `pixiv_helper.py`, `downloads.py`; `settings-sync.js`). The server runs both as threads; requests go through one helper process | first module that `requires` another (`downloads`: `downloads.queue`, `downloads.tasks`); nothing of `server.py` moves |
-| S8 | Auto-removal: generalized rules and the rule designer | new work, own design, see below |
+| S8 **built** | Auto-removal: rules as data and the rule designer: `modules/review/` 1.1.0 (`server/rules.py` what a rule is and how it is asked, `server/files.py` what the server knows about files, `server/builtin_rules.py` the ones it comes with, `server/rule_store.py` the rule file, `server/designer.py` dry run, "why" and "trash automatically"; `rules.js`, `rules.css`) | new work; nothing outside the module changes |
 | S9 **built** | The watch site: `modules/watch/` (routes, `watch_library.py`, `watch_metadata.py`, `watch_skip.py`; `watch.html` with its script and style; `settings-watch.js`). Core additions: `hosts` (a site's own host names, a setting, and the short path `/watch`), `<!--module:id-->` pieces and `data-site` links in core pages, several sign-in sites, a warning when an old page hides a module's | the first whole site as a module; the music site needs the same additions. `chromaprint.py` (split out of `song_merge.py`) stays in the core, both use it |
 | S10 **built** | The music site: `modules/music/` (routes and fourteen files that were next to `server.py`: catalogue, listening, loudness, tempo, genre map, song covers, song merge, Beat Saber levels; `companion.py` for the Spatial app; the music, genre map, share and merge pages; `settings-music.js`). Before it, on its own: `cover_frames.py` and `music_names.py` split out for the downloader, and the core, Party and upscaling ask for `music.catalog`, `music.catalog_now`, `music.sources`, `music.cover_response`, `music.share_preview` instead of reaching into its code. Core additions: `share_pages`; `after` of a settings section may name several | the largest part of `server.py`; uses the site pieces of S9 |
 
@@ -282,6 +282,14 @@ in the AI database stay where they are, as does what is in the trash. Without th
 queue and Check my answers on the media page (`?view=review` opens the folder), no such setting,
 `/api/media/review*`, `/api/media/training*`, `/api/media/labels*` and `/api/media/profiles*` are a 404 (a POST a 405),
 and nothing is trashed automatically.
+
+**Deploying S8.** Only the module changes: `venv/bin/python module_manager.py install review`, then a safe restart. The checks need
+`tests/server_checks/review_rules_before.py` next to `review_check.py`. Nobody has to do anything in the designer: until the first save
+there the rules and the setting are as before, except that the automatic pass leaves favourites and shared files in the queue.
+Going back to 1.0.0 works as long as nobody has saved in the designer (the new column `labels.facts` in the AI database does not
+disturb it). **After a save, first set `auto_trash_reasons` in `config.json` to `[]`** (not: remove the key, that means its two
+defaults): 1.0.0 goes by it again and trashes whatever waits in the queue under those reasons, also what a changed rule put
+there. Deleting `module_review_rules.json` under 1.1.0 is safe: the pass asks the rules again about each file.
 
 **Deploying S9.** The watch site is no longer part of `server.py`. On the host, before the safe restart that brings the
 new `server.py`: `venv/bin/python module_manager.py install watch`, and `install party` again (1.0.1: an invite to a watch
@@ -366,14 +374,27 @@ downloads its songs, and downloads store music as before.
 
 The review queue with its ten suggestion rules (`modules/review/server/media_review.py`, WHAT_BELONGS_WHERE.md) and the
 automatic trash pass for the rules that are trusted (`/api/media/review/auto`, thread `auto-trash`) moved into a
-module unchanged (S7). S8 is what the owner asked for on top, still to be designed:
+module unchanged (S7). S8 is what the owner asked for on top:
 
-- **Generalized rules.** Today the ten reasons are code, tied to Twitter/pixiv artist and cosplayer profiles. A rule
-  becomes data: `when` (conditions over tag scores, profile shape, source, media kind, face count, dimensions,
-  duplicates), `unless`, `reason`. The ten current rules become the default set.
-- **The rule designer.** Pick conditions, see live how many files match, a sample of what would go and what would
-  stay, and precision/recall against the answered training labels before the rule is saved.
-- Unchanged: "suggestions fire on evidence being present, never absent", and only trusted rules trash by themselves.
+- **A rule is data** (`server/rules.py`): `when` (all or any of its conditions; an entry may be one group of conditions, no
+  deeper), `unless` (groups, each an exception) and an outcome: `keep`, `suggest` or `trash`. The conditions are over 24 facts
+  (`FACTS`: where a file is from, tags and what else is in the picture, measurements, what people did with it). Rules that keep are
+  asked first, then the others in their order; the first that applies decides.
+- **Not known is not "no".** A fact the server does not have of a file (no face pass yet, length not measured) makes a condition
+  unknown, through `not` and the groups too, and a rule applies only when it certainly does.
+- **The ten reasons are eleven built-in rules** (`server/builtin_rules.py`; one reason is said by two). `review_rules_before.py`
+  next to the check is the code as it was; `review_check.py` compares the two.
+- **The rule file** is `module_review_rules.json` next to `server.py`, written only by a save in the designer. Without it the built-in
+  rules apply and `auto_trash_reasons` in `config.json` says which trash by themselves; with it the settings field only shows. A
+  file that is not well formed is refused whole and what was in force stays (at start: `module_review_rules_good.json`).
+  A change of the format: raise `VERSION` in `server/rule_store.py` and add the step to `UPGRADES`.
+- **What no rule can do**: the automatic pass never takes a file somebody decided on, anybody's favourite, or what a working
+  share link reaches (`may_trash`); the last two are new. They wait in the queue instead. An unreadable list of shares stops the pass.
+- **"Trash automatically" is a step of its own** (`POST /api/media/rules/<id>/arm`, never part of a save): it needs a dry run of
+  exactly the saved rules in the last hour whose list of files was opened, and the number of files the person saw. A save that could
+  make such a rule catch more (its conditions, a rule in front of it, a rule that keeps) puts it back to "suggest" and says so.
+- **The designer** is the page view `rules` (`/media.html?view=rules`, admins). A dry run (`designer.py`) writes nothing. The library is read
+  once in the background (thread `review-library`) and stays in memory until 20 minutes after the last question.
 
 ## Decisions (owner, 2026-12-24)
 
@@ -426,8 +447,12 @@ Still open, with recommendations:
   Chrome, with the Smooth motion module (it really plays, from segments ffmpeg makes) and without it.
 - `python tests/server_checks/review_check.py <staged server.py>`: the review module (or, on a `server.py` from before the
   move, the sections there) on real AI tables: every route and rule, the automatic pass, the setting, and a server without it.
+  Also the general rules: the built-in ones against the code before them (`review_rules_before.py`), every fact, the
+  dry run, the rule file, "trash automatically" and the protections against every outcome.
 - `py -3 tests/ui/review_ui_check.py`: its three views in headless Chrome, wide and as the phone's deck, for a guest, on a
   server without the module, and `registerPageView` with a made-up module. `--tree DIR --looks FILE` compares two checkouts.
+- `python tests/ui/rules_ui_check.py`: the rule designer in headless Chrome on the module's real server part and a made-up library
+  of 1,000 files (needs Flask and numpy). `--serve` only starts that server, to look at the page by hand.
 - `py -3 tests/server_checks/module_manager_check.py`: now also the two lists, an online install of server code, a
   tampered server file, a `module.json` that disagrees with the signed index, and what `publish_modules.py` writes.
 - `python tests/server_checks/module_setup_check.py`: what a module needs on the host. The packages part needs a Python that
