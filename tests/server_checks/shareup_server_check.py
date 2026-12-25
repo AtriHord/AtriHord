@@ -22,6 +22,8 @@ SERVER = sys.argv[1]
 STAGE = os.path.dirname(os.path.abspath(SERVER))
 sys.path.insert(0, BASE)
 sys.path.insert(0, STAGE)
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 tmp = tempfile.mkdtemp(prefix="shareup_check_")
 store = os.path.join(tmp, "ai")
 os.makedirs(store)
@@ -83,34 +85,28 @@ os.makedirs(os.path.join(lib, "private"))
 os.makedirs(cache)
 ns["CONFIG_FILE"] = os.path.join(tmp, "config.json")
 ns["USERS_FILE"] = os.path.join(tmp, "users.json")
-ns["UPSCALE_COVER_STORE"] = os.path.join(tmp, "upscale_covers.json")
 signed_in = {"user": {"username": "alice", "role": "admin"}}
 ns["get_authenticated_user"] = lambda: signed_in["user"]
 for name in ("BASE_DIR", "CONFIG", "DEFAULT_CONFIG", "app", "_read_roots_unlocked", "_read_users_unlocked",
-             "SETTINGS_SCHEMA", "UPSCALE_PHOTO_MODELS", "UPSCALE_MODEL_LABELS", "upscale_settings", "plan_upscale",
-             "_run_upscale", "_upscale_worker_loop", "media_upscale", "media_upscaled_file", "upscale_answer",
-             # _run_upscale runs on the upscale thread, where a missing name is
-             # not loaded on demand - everything it calls must be here.
-             "parse_grain_header", "GRAIN_INFO_KEYS", "film_grain_hint",
-             "public_share_upscale_config", "public_share_upscale", "public_share_upscaled", "share_upscale_enabled",
-             "find_share", "find_share_including_expired", "share_expired", "share_root_of", "path_allowed_by_share",
-             "_touch_upscale", "_upscale_entries", "_save_upscale_index", "vision_worker_address",
-             "UpscaleLimitError", "note_worker_upscale_limit", "UPSCALE_MIN_SCALE", "UPSCALE_QUEUE_MAX",
-             "_upscale_cv", "_upscale_queue", "_upscale_jobs", "_upscale_index", "choose_upscale_model",
-             "upscale_model_from", "photo_upscale_model", "UPSCALE_CAPTION_PHOTO", "UPSCALE_CAPTION_ART",
-             "UPSCALE_CAPTION_COSTUME", "UPSCALE_EXTS", "classify_media_type", "MEDIA_EXTENSIONS",
-             "PUBLIC_SHARE_ASSETS", "GUEST_ALLOWED_FILES", "DEFAULT_ROOT_ID"):
+             "SETTINGS_SCHEMA", "find_share", "find_share_including_expired", "share_expired", "share_root_of",
+             "path_allowed_by_share", "vision_worker_address", "DEFAULT_WORKER_URL", "classify_media_type", "MEDIA_EXTENSIONS",
+             "guest_script_ok", "DEFAULT_ROOT_ID"):
     if name not in ns:
         load(name)
+# Live upscaling is an optional module (modules/upscale), loaded the way the server does: `up` is its namespace, `ns` the
+# server's. No worker answers what it has here, so nothing is refused for that (upscale_module_check.py has those).
+part = module_part.load_beside(SERVER, "upscale", ns, load, tmp,
+                             worker_call=lambda path, timeout=3: {"state": "unavailable", "error": ""})
+up = part.names
 app = ns["app"]
 R = "downloads"
 # The real traversal guard, over a temp root.
 ns["get_root"] = lambda root_id: {"id": root_id, "path": lib} if root_id == R else None
 load("resolve_media_path")
-ns["root_visible_to"] = lambda user, root: True
-ns["media_dimensions_map"] = lambda: {}
-ns["worker_upscale_limit_px"] = lambda refresh=False: 256_000_000
-ns["upscale_cache_dir"] = lambda: cache
+up["root_visible_to"] = lambda user, root: True
+up["media_dimensions_map"] = lambda: {}
+up["worker_upscale_limit_px"] = lambda refresh=False: 256_000_000
+up["upscale_cache_dir"] = lambda: cache
 ns["CONFIG"]["live_upscale"] = {"enabled": True, "max_output_megapixels": 64, "max_factor": 4}
 now = time.time()
 SHARES = [
@@ -153,12 +149,12 @@ def fake_urlopen(req, timeout=None):
 
 real_urlopen = urllib.request.urlopen
 urllib.request.urlopen = fake_urlopen
-threading.Thread(target=ns["_upscale_worker_loop"], daemon=True).start()
+threading.Thread(target=up["_upscale_worker_loop"], daemon=True).start()
 
 
 def call(fn, path, *args, method="GET", body=None):
     with app.test_request_context(path, method=method, json=body):
-        rv = resolve(lambda: ns[fn](*args))
+        rv = resolve(lambda: (up if fn in up else ns)[fn](*args))
     if isinstance(rv, tuple):
         resp, status = rv[0], rv[1]
     else:
@@ -200,8 +196,8 @@ try:
           and next(f for f in fields if f["key"] == "live_upscale.shares")["type"] == "bool", keys[:3])
 
     # ------------------------------------------------------------ static files
-    check("upscale.js is a public share asset", "js/upscale.js" in ns["PUBLIC_SHARE_ASSETS"])
-    check("... and a guest may load it on the library page", "js/upscale.js" in ns["GUEST_ALLOWED_FILES"])
+    check("upscale.js is a public share asset", "js/modules/upscale/upscale.js" in part.host.public_files())
+    check("... and a guest may load it on the library page", ns["guest_script_ok"]("js/modules/upscale/upscale.js"))
 
     # ------------------------------------------------------------ config
     status, data = call("public_share_upscale_config", "/api/public/share/folderTok/upscale/config", "folderTok")
@@ -233,7 +229,7 @@ try:
     for tok in ("expiredTok", "revokedTok", "nopeTok"):
         status, data = ask(tok, "shared/one.png")
         check(f"{tok}: 404", status == 404, (status, data))
-    check("... and no job was queued by any of them", calls == [] and not ns["_upscale_jobs"], ns["_upscale_jobs"])
+    check("... and no job was queued by any of them", calls == [] and not up["_upscale_jobs"], up["_upscale_jobs"])
 
     # ------------------------------------------------------------ the upscale itself
     status, data = ask("folderTok", "shared/one.png", check_only=True)
@@ -256,7 +252,7 @@ try:
     signed_in["user"] = {"username": "alice", "role": "admin"}
     status, data = call("media_upscale", "/api/media/upscale", method="POST",
                         body={"root": R, "path": "shared/one.png", "need_w": 600, "need_h": 400, "check_only": True})
-    made = int(ns["_upscale_entries"]()[key]["created"])
+    made = int(up["_upscale_entries"]()[key]["created"])
     check("the library finds the same copy, on its own route - the url naming when it was made (a copy made "
           "again under the same key must not come from the browser's cache)", data.get("status") == "ready"
           and data.get("url") == f"/api/media/upscaled?key={key}&v={made}" and made > 0, (data, made))

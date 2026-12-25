@@ -14,7 +14,7 @@ see [`vr-bindings/README.md`](vr-bindings/README.md).
 ## What you need
 
 * Linux (Debian/Ubuntu tested; WSL2 works), Python 3.10+, `ffmpeg`, `git`.
-* For YouTube: [deno](https://deno.com) on `PATH` (yt-dlp's challenge solver).
+* For YouTube downloads (the optional module "Downloads"): [deno](https://deno.com) on `PATH` (yt-dlp's challenge solver).
 * A reverse proxy for sign-in when anyone but you can reach it (below), or `MEDIA_SINGLE_USER` for a private trial.
 * Optional: a machine with an NVIDIA GPU for the vision worker.
 
@@ -30,7 +30,9 @@ MEDIA_SINGLE_USER=me venv/bin/python server.py
 `venv/bin/pip install -r requirements.txt`) and then offers the **optional modules** (for now the music
 visualizer). Unattended: `./install.sh --modules visualizer` (or `all` / `none`). Modules can be added, updated
 or removed later in Settings → Server → Modules, from the signed list in the online repo, or with
-`python3 module_manager.py list|install|update|remove` (see `modules/README.md`).
+`python3 module_manager.py list|install|update|remove` (see `modules/README.md`). A module that needs something from
+root says so there; `python3 module_manager.py setup` shows it and asks before it uses `sudo`. The server itself never
+does: do not give its account a sudo rule, because the code of every installed module runs as that account.
 
 Open <http://127.0.0.1:8000/>. The server binds to localhost only unless you set `MEDIA_BIND`.
 Downloaded files go to `web_files/downloads/`; more libraries can be added as "roots" in the settings page.
@@ -58,23 +60,57 @@ a per-user API token (`X-API-Key`; create it with `api_token.py`).
 3. Put Caddy in front: `deploy/Caddyfile.example` (forward auth to Authelia, public share links let through) and
    the Authelia rule in `deploy/authelia-access-control.example.yml`.
 
+**The watch site** is at `/watch`, and it is the front page of every host whose name begins with `watch.`. Settings →
+Watch → Addresses changes that: any host name can be its front page, also on another domain, and `watch.*` can be
+deleted. For a new address set up its DNS name, add it to the reverse proxy and to Authelia's rule (the examples show
+where), and set `MEDIA_PUBLIC_URL` so that the sites link to each other. On another domain Authelia needs a sign-in site
+in that domain, which goes into `MEDIA_AUTH_URL` behind the first one; people sign in there once more, and what their
+browser keeps (volume, theme, player settings) starts afresh. A new address shows only a different front page: the whole
+library can be reached on every host, for whoever may see it.
+
 Anything that can reach port 8000 directly can forge the headers if its address is in `MEDIA_PROXY_IPS`: keep the
 server on `127.0.0.1` (or a private network) and list only the proxy.
 
 ## Vision worker (GPU)
 
+On the machine with the NVIDIA card (Ubuntu or Debian, the driver already installed; WSL2 works too, without smooth
+motion and 3D), from a checkout of this repository:
+
 ```bash
-python3 -m venv vision-venv
-vision-venv/bin/pip install torch            # pick the build for your GPU: https://pytorch.org
-vision-venv/bin/pip install -r requirements-vision.txt
-vision-venv/bin/python vision/vision_worker.py
+bash vision/install.sh --dry-run    # looks at the machine and shows the plan; changes nothing
+bash vision/install.sh              # asks what you want, then installs it
 ```
 
-It listens on 127.0.0.1:8410. To serve another machine set `MEDIA_VISION_HOST=0.0.0.0` **and** a `token` in its config (the same token in the server's settings); the worker refuses to start exposed without one. Tell the server where it is (`MEDIA_VISION_WORKER=http://gpu-host:8410` or Settings >
-Vision worker). Settings > GPU switches GPU use on or off for everything, lists the GPUs the worker sees and picks one
-per task; without its GPU a task waits or is unavailable, it never moves to the CPU. Models download on first use (WD EVA02 tagger, Florence-2, Real-ESRGAN). The face pass needs `insightface`
-and is **non-commercial**. Work runs in a configurable night-time window; `urgent` requests get through anyway.
-Smooth motion: `vision/vidinterp/install.sh` and the DLL recipe in `THIRD_PARTY.md`.
+It picks the packages for your card, downloads and checks the models (the worker never downloads any itself), tries
+every feature once, and sets up the service `atrihord-vision`. Run it as yourself: `sudo` asks for your password for
+the few commands that need root, and all of them are in the plan. At the end it shows the address and the token for
+Settings > Vision worker on the server. Run it again to update, to add a feature (`--features +interp`) or to repair
+it; `--rollback` brings the code of before back, `--help` lists the rest. An install made by hand in
+`/opt/atrihord-vision` is updated in place and keeps its service, settings and packages.
+
+The worker listens where you say (this machine, or one address in your network or VPN), never on every network, and
+refuses to start exposed without a token. The traffic is not encrypted: keep it inside a network you trust.
+
+Tags, captions and faces are asked for by `media_indexer.py`, which has to run on the server as well. Work runs in
+the hours you choose; `urgent` requests get through anyway. Settings > GPU switches GPU use on or off for everything,
+lists the GPUs the worker sees and picks one per task; without its GPU a task waits or is unavailable, it never moves
+to the CPU.
+
+Some models are **non-commercial** (faces, music styles, 4x-UltraSharp, 3D for pictures): the installer leaves them
+out unless you say yes to each. Smooth motion, and 3D conversion with it, also needs a file from the paid app Lossless Scaling: see
+`THIRD_PARTY.md`, then pass it with `--dll`.
+
+To set it up by hand instead, `requirements-vision.txt` names the packages and `vision/models.json` the model files.
+
+## Pixiv sync (optional)
+
+The module `sync` downloads new works of the Pixiv artists your account follows, slowly fetches whole galleries of those of
+whom next to nothing is here, and reads the artists' tags for the character search. It needs the `downloads` module and
+PixivUtil2 in `PixivUtil2/`, signed in (the cookie in its `config.ini`), with a Python of its own in
+`PixivUtil2/pixiv_venv` that has `curl_cffi`. Install it with `python3 module_manager.py install sync`; all of it is off until
+you switch it on in Settings → Pixiv sync, where you also see what it is doing. How often it looks, how much it downloads
+a day (whole galleries, new files) and its quiet hours are set there too. The schedule is slow on purpose, for the sake of
+the account, and the server takes nothing much faster.
 
 ## Companion app: Spatial Bridge (optional, Windows)
 
@@ -113,9 +149,10 @@ Environment (see `deploy/atrihord.env.example`): `MEDIA_BIND`, `MEDIA_PORT`, `ME
 
 ## Layout
 
-`server.py` (Flask app) and its modules (`media_*`, `music_*`, `song_*`, ...), `web_files/` (HTML/JS/CSS; the
+`server.py` (Flask app) and its modules (`media_*`, `youtube_*`, ...), `web_files/` (HTML/JS/CSS; the
 UI is `media.html`, the settings are its `#settings`), `vision/` (GPU worker, upscaler, 3D, `vidinterp` smooth motion),
-`pixiv_follow_sync.py` (daemon that keeps followed Pixiv artists up to date), `tests/server_checks/`.
+`modules/` (optional features: the watch site, the music site, watch together, the VR viewer, 2D→3D conversion, Smooth motion in the video player, the music visualizer,
+the sync with Pixiv), `tests/server_checks/`.
 `WHAT_BELONGS_WHERE.md` explains how the review/categorisation rules treat content.
 
 ## Contributing / security

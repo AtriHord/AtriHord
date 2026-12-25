@@ -20,6 +20,8 @@ SERVER = sys.argv[1]
 STAGE = os.path.dirname(os.path.abspath(SERVER))
 sys.path.insert(0, BASE)
 sys.path.insert(0, STAGE)
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 tmp = tempfile.mkdtemp(prefix="photomodel_check_")
 os.makedirs(os.path.join(tmp, "ai"))
 os.environ["MEDIA_AI_DIR"] = os.path.join(tmp, "ai")
@@ -77,25 +79,26 @@ def load(name):
 ns["CONFIG_FILE"] = os.path.join(tmp, "config.json")
 ns["USERS_FILE"] = os.path.join(tmp, "users.json")
 ns["INDEXER_CONFIG_FILE"] = os.path.join(tmp, "indexer_config.json")
-ns["USAGE_FILE"] = os.path.join(tmp, "pipeline_usage.json")
 ns["DOWNLOAD_VOLUME_FILE"] = os.path.join(tmp, "download_volume.json")
 ns["get_authenticated_user"] = lambda: {"username": "alice", "role": "admin"}
 # BASE_DIR up front: choose_upscale_model catches its own exceptions, so a name
 # first needed inside its try would be reported as "not indexed yet".
-for name in ("BASE_DIR", "CONFIG", "DEFAULT_CONFIG", "app", "_read_roots_unlocked", "_read_users_unlocked", "_read_usage_unlocked",
-             "UPSCALE_PHOTO_MODELS", "UPSCALE_MODEL_LABELS", "photo_upscale_model", "choose_upscale_model",
-             "upscale_settings", "plan_upscale", "_run_upscale", "media_upscale_config", "get_settings", "put_settings",
-             "resolve_media_path", "UPSCALE_CAPTION_ART", "UPSCALE_CAPTION_PHOTO"):
+for name in ("BASE_DIR", "CONFIG", "DEFAULT_CONFIG", "app", "_read_roots_unlocked", "_read_users_unlocked",
+             "get_settings", "put_settings", "resolve_media_path"):
     load(name)
+# Live upscaling is an optional module (modules/upscale), loaded the way the server does: `up` is its namespace, `ns` the
+# server's. No worker answers what it has here, so nothing is refused for that (upscale_module_check.py has those).
+up = module_part.load_beside(SERVER, "upscale", ns, load, tmp,
+                             worker_call=lambda path, timeout=3: {"state": "unavailable", "error": ""}).names
 app = ns["app"]
 check("server imports the staged media_ai", ns.get("media_ai") is media_ai)
 
 PHOTO_KEYS = ["nomoswebphoto-realplksr", "nmkd-siax", "ultrasharp", "nomos2-otf-esrgan"]
 check("the four photo models, RealPLKSR first and the default",
-      list(ns["UPSCALE_PHOTO_MODELS"]) == PHOTO_KEYS and ns["DEFAULT_CONFIG"]["live_upscale"]["photo_model"] == PHOTO_KEYS[0])
+      list(up["UPSCALE_PHOTO_MODELS"]) == PHOTO_KEYS and ns["DEFAULT_CONFIG"]["live_upscale"]["photo_model"] == PHOTO_KEYS[0])
 check("labels for them, the anime model and x2plus",
-      set(ns["UPSCALE_MODEL_LABELS"]) == set(PHOTO_KEYS) | {"anime", "general"}
-      and ns["UPSCALE_MODEL_LABELS"]["nomoswebphoto-realplksr"] == "4xNomosWebPhoto RealPLKSR")
+      set(up["UPSCALE_MODEL_LABELS"]) == set(PHOTO_KEYS) | {"anime", "general"}
+      and up["UPSCALE_MODEL_LABELS"]["nomoswebphoto-realplksr"] == "4xNomosWebPhoto RealPLKSR")
 
 # ---------------------------------------------------------------- choice
 R = "downloads"
@@ -115,12 +118,12 @@ for mid, path, caption, tags in rows:
         conn.execute("INSERT INTO media_tags (media_id, tag, category, p) VALUES (?,?,?,?)", (mid, tag, cat, p))
 conn.commit()
 check("the harness captions are what the regexes look for",
-      ns["UPSCALE_CAPTION_PHOTO"].search(PHOTO_CAPTION) and ns["UPSCALE_CAPTION_ART"].search(ART_CAPTION))
+      up["UPSCALE_CAPTION_PHOTO"].search(PHOTO_CAPTION) and up["UPSCALE_CAPTION_ART"].search(ART_CAPTION))
 
 
 def choose(path, **settings):
     ns["CONFIG"]["live_upscale"] = dict(settings)
-    return resolve(lambda: ns["choose_upscale_model"](R, path))
+    return resolve(lambda: up["choose_upscale_model"](R, path))
 
 
 check("a photo gets the default photo upscaler", choose("p/photo.jpg") == (PHOTO_KEYS[0], "tag realistic"), choose("p/photo.jpg"))
@@ -137,12 +140,12 @@ check("an unknown or retired name falls back to the default",
       choose("p/photo.jpg", photo_model="bogus")[0] == PHOTO_KEYS[0] and choose("p/photo.jpg", photo_model="general")[0] == PHOTO_KEYS[0])
 
 # ---------------------------------------------------------------- planner
-ns["worker_upscale_limit_px"] = lambda refresh=False: 256_000_000
+up["worker_upscale_limit_px"] = lambda refresh=False: 256_000_000
 pic_full = resolve(lambda: ns["resolve_media_path"](R, PIC))
 if pic_full and os.path.isfile(pic_full):
     def plan(**settings):
         ns["CONFIG"]["live_upscale"] = dict(settings)
-        return resolve(lambda: ns["plan_upscale"](R, PIC, 100000, 100000))
+        return resolve(lambda: up["plan_upscale"](R, PIC, 100000, 100000))
     a, _ = plan()
     b, _ = plan(photo_model="nmkd-siax")
     a2, _ = plan()
@@ -177,12 +180,12 @@ cache = os.path.join(tmp, "cache")
 os.makedirs(cache)
 img = os.path.join(tmp, "img.jpg")
 open(img, "wb").write(b"\xff\xd8not really a jpeg")
-ns["upscale_cache_dir"] = lambda: cache
+up["upscale_cache_dir"] = lambda: cache
 real_urlopen = urllib.request.urlopen
 urllib.request.urlopen = fake_urlopen
 try:
     ns["CONFIG"]["live_upscale"] = {}
-    entry = resolve(lambda: ns["_run_upscale"]({"key": "k" * 40, "full": img, "model": "ultrasharp", "factor": 2,
+    entry = resolve(lambda: up["_run_upscale"]({"key": "k" * 40, "full": img, "model": "ultrasharp", "factor": 2,
                                                   "src": [10, 10], "target": [20, 20], "root": R, "path": "p/photo.jpg",
                                                   "reason": "tag realistic", "limited": None, "scale": 2.0}))
 finally:
@@ -193,8 +196,8 @@ check("the cache entry keeps the model", entry["model"] == "ultrasharp" and entr
 
 # ---------------------------------------------------------------- page config
 with app.test_request_context("/api/media/upscale/config"):
-    data = resolve(lambda: ns["media_upscale_config"]()).get_json()
-check("the upscale config carries the labels", data.get("model_labels") == ns["UPSCALE_MODEL_LABELS"]
+    data = resolve(lambda: up["media_upscale_config"]()).get_json()
+check("the upscale config carries the labels", data.get("model_labels") == up["UPSCALE_MODEL_LABELS"]
       and {"enabled", "view_seconds", "zoom_factor"} <= set(data), data)
 
 # ---------------------------------------------------------------- Settings
@@ -202,7 +205,7 @@ check("the upscale config carries the labels", data.get("model_labels") == ns["U
 
 def call(fn, path, method="GET", body=None):
     with app.test_request_context(path, method=method, json=body):
-        resp = resolve(lambda: ns[fn]())
+        resp = resolve(lambda: (up if fn in up else ns)[fn]())
     status = 200
     if isinstance(resp, tuple):
         resp, status = resp[0], resp[1]
@@ -213,14 +216,14 @@ status, data = call("get_settings", "/api/settings")
 fields = {f["key"]: f for s in data["schema"] for f in s["fields"]}
 f = fields.get("live_upscale.photo_model") or {}
 check("Settings offer the photo upscaler with names", status == 200 and f.get("type") == "select"
-      and f.get("options") == PHOTO_KEYS and f.get("labels") == ns["UPSCALE_PHOTO_MODELS"], f)
+      and f.get("options") == PHOTO_KEYS and f.get("labels") == up["UPSCALE_PHOTO_MODELS"], f)
 check("... next to the model for undecided files, labelled", (fields.get("live_upscale.default_model") or {}).get("labels")
       == {"general": "Photo upscaler", "anime": "Anime model"})
 check("the current value is shown", data["values"].get("live_upscale.photo_model") in PHOTO_KEYS, data["values"].get("live_upscale.photo_model"))
 status, data = call("put_settings", "/api/settings", "PUT", {"values": {"live_upscale.photo_model": "nmkd-siax"}})
 saved = json.load(open(os.path.join(tmp, "config.json")))
 check("saving a photo upscaler", status == 200 and saved["live_upscale"]["photo_model"] == "nmkd-siax", (status, data))
-check("... and the next plan uses it", resolve(lambda: ns["choose_upscale_model"](R, "p/photo.jpg"))[0] == "nmkd-siax")
+check("... and the next plan uses it", resolve(lambda: up["choose_upscale_model"](R, "p/photo.jpg"))[0] == "nmkd-siax")
 status, data = call("put_settings", "/api/settings", "PUT", {"values": {"live_upscale.photo_model": "general"}})
 check("a model outside the list is refused, by name", status == 400 and "live_upscale.photo_model" in (data or {}).get("errors", {}), (status, data))
 

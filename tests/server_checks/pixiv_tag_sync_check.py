@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""pixiv_tag_sync: the rule (no request for a work the tagger already named a character in),
-parsing, storage and the loop, against a fake pixiv and a fake media index.
+"""modules/sync, server/tags.py: the rule (no request for a work the tagger already named a character in),
+parsing, storage and the loop, against a fake pixiv and a fake media index. (The thread around it, the
+helper process and restarts: sync_module_check.py.)
 
-Run from the app directory: python tests/server_checks/pixiv_tag_sync_check.py
+  venv/bin/python pixiv_tag_sync_check.py /tmp/<stage>/server.py
 """
 import os
 import sqlite3
@@ -10,9 +11,11 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "..")))
-import pixiv_tag_sync as pts  # noqa: E402
-import pixiv_follow_sync as pfs  # noqa: E402
+sys.path.insert(0, HERE)
+import module_part  # noqa: E402
+
+SERVER = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.dirname(HERE)), "server.py")
+pts, pfs, limits = module_part.files(SERVER, "sync", "tags", "pixiv", "limits")
 
 FAILED = []
 
@@ -159,7 +162,7 @@ ticks["n"] = 0
 tags3 = pts.connect(os.path.join(tmp, "tags3.sqlite3"))
 pts.run(pix3, srv3, pts.Library(media_db), tags3, sleep=fake_sleep, now=lambda: 0.0, stop=lambda: ticks["n"] >= 2,
         pacer=easy_pacer(tags3), priority=([], set()))
-check("loop: throttled -> backs off, nothing stored", len(pix3.asked) >= 1 and sleeps and sleeps[0] >= pts.THROTTLE_START_S
+check("loop: throttled -> backs off, nothing stored", len(pix3.asked) >= 1 and sleeps and sleeps[0] >= limits.TAGS_THROTTLE_START_S
       and tags3.execute("SELECT COUNT(*) FROM works").fetchone()[0] == 0, f"{pix3.asked} {sleeps}")
 
 # the pacer: gaps, sessions with rests, the daily cap, quiet hours
@@ -203,5 +206,5 @@ def sl3(s):
 pc3.wait(sl3, lambda: clock["t"])
 check("pacer: quiet hours are slept through", slept and slept[0] == 900, str(slept[:2]))
 
-print(("\n%d failed" % len(FAILED)) if FAILED else "\nall passed")
+print(("\n%d failed" % len(FAILED)) if FAILED else "ALL PASS")
 sys.exit(1 if FAILED else 0)

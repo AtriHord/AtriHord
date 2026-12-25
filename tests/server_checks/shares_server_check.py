@@ -90,7 +90,8 @@ for name in ("_read_roots_unlocked", "SHARE_TAG_SQL", "_share_tag_clauses", "sha
              "SSO_PROXY_IPS", "find_share", "find_share_including_expired", "public_share_info", "public_share_page",
              "update_share", "bulk_shares", "manage_shares", "create_share_pool", "share_category",
              "_character_tag_counts", "record_share_view", "flush_share_stats", "default_share_expiry",
-             "_share_stats", "_share_tags_cache"):
+             "_share_stats", "_share_tags_cache",
+             "module_public_page_html"):        # the share page's module slots: no MODULES here, so nothing is added
     load(name)
 app = ns["app"]
 

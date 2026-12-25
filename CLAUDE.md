@@ -1,8 +1,8 @@
 # Architecture map
 
 `server.py` is one Flask process (systemd unit `atrihord`, `Restart=always`,
-`ExecStart=venv/bin/python -u server.py`) that runs the download pipelines,
-the gallery, the music and watch sites and their background workers. The
+`ExecStart=venv/bin/python -u server.py`) that runs the gallery and its background workers, and loads the optional
+modules (the download pipelines, the music and watch sites among them). The
 other top-level modules are imported by it; `tests/server_checks/` holds the
 harnesses (`run_all.sh <stage dir>` on the media VM).
 
@@ -14,7 +14,8 @@ restart** instead - `graceful_restart.py`, wired up in `server.py` next to
 `handle_shutdown_signal`:
 
 1. The download pipelines (`worker_loop`, `worker_fallback`), the live
-   upscale worker and the 3D dispatcher call `RESTART.hold_while_draining()`
+   upscale worker and the 3D dispatcher - all in modules now, which get it
+   as `core.hold_while_draining` - call `RESTART.hold_while_draining()`
    before each job: nothing new starts; queued tasks stay Queued in
    `tasks.json` and resume after the restart. New downloads can still be
    queued.
@@ -22,7 +23,8 @@ restart** instead - `graceful_restart.py`, wired up in `server.py` next to
    one asleep on a rate limit: it is interrupted, and after the restart waits
    out the rest and goes on from gallery-dl's cursor), working live upscales, one-shot background threads
    (`RESTART_WAITS_FOR_THREADS`), a 3D dispatcher step, the genre map build,
-   a tool update, write requests in flight.
+   a tool update, write requests in flight. A module adds its own with
+   `core.restart_probe`, `core.on_restart_exit` and `core.on_shutdown`.
 3. Then (or at the deadline, or at once with `force`) it flushes share stats,
    the upscale index and the 3D queue, and sends itself SIGTERM: the normal
    shutdown handler requeues anything still running and exits; systemd
@@ -44,12 +46,81 @@ reads it at start-up and reports it as `last_restart` (outcome `drained`,
 `deadline` or `forced`, and what was cut off). Check:
 `tests/server_checks/restart_check.py`.
 
+## Optional modules
+
+`modules/<id>/` is a module's source; `module_manager.py` installs it (CLI, `install.sh`, Settings → Modules):
+browser files to `web_files/js/modules/<id>/`, a `server/` folder of Python to `server_modules/<id>/`. Both are
+git-ignored. `module_host.py` loads the server parts at the end of `server.py` (`MODULES`) and hands each
+`register(core)` the door into the server: a module uses only what the `exports` dict there names (a rule for
+module code, not a sandbox: installed Python can do what Python can).
+Server code is put in place and loaded at start only: an install, update or removal of a module with a `server/`
+folder waits in `server_modules/.pending/` for a safe restart (browser-only modules are in place at once). Pages
+load modules through `web_files/js/modules.js`, or get their files as plain tags: a page marks the places with
+`<!--modules:head-->`, `<!--modules:before-->`, `<!--modules:after-->` and the server fills them with what the
+running modules name for that page in `module.json` `"pages"` (`MODULES.page_html`). A feature that moved out of
+`server.py` is a module like any other and is gone from a server that does not have it installed: watch together is
+`modules/party/` (check: `party_check.py`), the VR viewer `modules/vr/` (browser-only; `/vr.html` is a root page of
+the module, "View in VR" on the pages is `window.AtriVr` from its `vr-launch.js`), 2D to 3D conversion
+`modules/stereo3d/` (engine `server/engine.py`; checks `stereo3d_check.py`, `favorites3d_check.py`; the file-name
+rule for files that are 3D by nature stays in core, `stereo_names.py`), Smooth motion `modules/interp/` (its redo
+after a cut is `server/redo.py`; check `interp_server_check.py`; plain playback, the gear menu and Stats for nerds
+are core, `web_files/js/player-video.js`, check `tests/ui/player_video_ui_check.py`), live upscaling
+`modules/upscale/` (checks `upscale_module_check.py`, `cover_server_check.py`, `shareup_server_check.py`; the watch
+module's artwork job asks it through `upscale.artwork`, `upscale.busy`, `upscale.lacks`), the review
+queue and the automatic trash pass `modules/review/` (rules are data: `server/rules.py` evaluates them,
+`server/builtin_rules.py` has the ones it comes with, the owner's are in `module_review_rules.json`, written only by
+the rule designer, `/media.html?view=rules`; without that file `auto_trash_reasons` in `config.json` says which trash
+by themselves. The automatic pass never takes favourites, shared files or files somebody decided on (`may_trash`),
+and "trash automatically" is only switched on by its own route after a dry run was looked at. Checks
+`review_check.py`, `tests/ui/review_ui_check.py`, `tests/ui/rules_ui_check.py`; without the module nothing is
+trashed automatically). A module's page view on the media page
+registers with `registerPageView(name, view)` in `media.js`, which `next-shell.js` reads (how: `modules/README.md`).
+The watch site is `modules/watch/` (checks `watch_check.py`, `watch_metadata_check.py`, `watch_skip_check.py`). A module
+page can be a site: `"hosts": {"watch": "watch.html"}` in `module.json` makes it the front page of the hosts in the
+setting `watch_site.addresses` (default `watch.*`, may be emptied and stays empty) and gives it the short path
+`/watch` (`Host.front_page`, `Host.short_page`). Core pages keep a module's piece in
+`<!--module:watch-->...<!--/module:watch-->` and mark links between sites with `data-site`. `MEDIA_AUTH_URL` may
+list one sign-in site per domain. `chromaprint.py` is shared by `song_merge.py` and the watch module. Downloads are
+`modules/downloads/` (the pipelines, the queue in `tasks.json`, the tool updater, the Downloads view; check
+`downloads_check.py`, also `tool_updater_check.py`). What happens once files have arrived stays in core:
+`library_intake` in `server.py`, which announces `download.finished`. The module provides `downloads.queue`,
+`downloads.tasks` and `downloads.busy` to other modules and saves nothing until its queue file has loaded. The pixiv
+sync is `modules/sync/` (requires `downloads`): both jobs run as threads of the server, every request through one
+helper process on PixivUtil2's Python, each job off until switched on in Settings, schedules and limits in
+`server/limits.py` with the settable ones and their bounds in `server/settings.py` (enforced on the server, also for a
+hand-edited `config.json`), the pace and daily counts kept across restarts (checks `sync_module_check.py`, `pixiv_follow_check.py`,
+`pixiv_tag_sync_check.py`). The old systemd units are gone; "Deploying the sync" in `SERVER_MODULES_PLAN.md` has the
+one-time host steps. The music site is `modules/music/` (catalogue, playlists, radios, genre map, song covers and
+merges, Beat Saber; checks `music_site_check.py`, `music_check.py`; site addresses as for watch: `music_site.addresses`,
+`/music`); it offers the others `music.catalog`, `music.sources` and `music.cover_response`. `cover_frames.py` and
+`music_names.py` stay in core for the downloader. The page a share link of some kind opens is `"share_pages"` in
+`module.json`. Modules that ask each other for names must be deployed in matching versions: "Deploying S10" in
+`SERVER_MODULES_PLAN.md`. A page left in
+`web_files/` hides a module's page of the same name (a warning says so): delete the old one on the host. What `server.py` asks of a module goes
+through `module_running(id)`, `module_feature(name)` (what a module gave with `core.provide`, or None) and
+`modules_emit(event, ...)`; every background thread of `server.py` is started in one block after
+`MODULES.load_all()`, because that work calls into modules. What a module needs on the host is declared in
+`module.json` (`needs`, `setup`) and handled by `module_setup.py`. The server never runs sudo and must never get a
+sudoers rule; only `module_manager.py setup`, run by a person at a terminal, does. A module with something missing
+waits and its old version keeps running (check: `module_setup_check.py`). What a module needs from the GPU worker
+is `"worker"` / `"worker_extra"` in `module.json`, with the feature ids of `vision/features.json`; Settings shows
+which of them the worker has (`GET /v1/features` there) and the `vision/install.sh --features ...` line for the GPU
+machine (`worker_features.py`, check `worker_features_check.py`; the installer's own check is
+`tests/vision/install_check.py`). The signed online list is `modules/index2.json`; `modules/index.json`
+is the same without modules that have server code, for older installs (`tools/publish_modules.py` writes both).
+Design and phases: `SERVER_MODULES_PLAN.md`. Checks: `module_host_check.py`, `modules_server_check.py`,
+`module_manager_check.py`.
+
 ## Settings and the GPU
 
 The settings page is a destination of `media.html` (`#settings/<section>`,
 `web_files/js/next-settings.js`); `settings.html` only redirects there. Forms
 are drawn from `SETTINGS_SCHEMA` in `server.py`; a new `config.json` key needs a
-field there (`settings_server_check.py` fails without one).
+field there (`settings_server_check.py` fails without one). A module adds its
+own section or fields with `core.settings(...)` (and draws anything special
+through `window.AtriSettingsSections`); its defaults are not in
+`DEFAULT_CONFIG` in the file, and a key in `load_config`'s merge list must have
+defaults there (`modules_server_check.py` fails otherwise).
 
 All GPU work runs on the vision worker (`vision/`). Whether it may use a GPU,
 and which one per task, is `config.json` "gpu" (`gpu_control.py`):
@@ -60,7 +131,9 @@ and which one per task, is `config.json` "gpu" (`gpu_control.py`):
   minute and on every change. The worker keeps it in `gpu_policy.json` and
   enforces it itself (`vision/gpus.py`), a running 3D job included.
 - New GPU work needs a task id in both `gpu_control.TASKS` and `gpus.TASKS`, and
-  has to go through `gpus.gpu_for()` on the worker.
+  has to go through `gpus.gpu_for()` on the worker. A row of `gpu_control.TASKS`
+  that names a `"module"` is shown only while that module runs; the worker
+  still gets the whole list.
 - A task without its GPU waits or is unavailable. Nothing falls back to another
   GPU or to the CPU.
 

@@ -4,7 +4,7 @@
 #   bash run_all.sh <stage dir>
 #
 # <stage dir> holds the server.py to test, plus the modules the harnesses import
-# from next to it (media_ai.py, media_faces.py, media_indexer.py, genre_map.py -
+# from next to it (media_ai.py, media_faces.py, media_indexer.py -
 # copied from production when they are not part of the change). The harnesses load functions out of the
 # staged server.py's AST and fake everything outside it, so nothing here touches
 # the live library, the vision worker or the running service.
@@ -17,14 +17,14 @@ set -u
 STAGE=$(realpath "$1")
 APP=${ATRIHORD_DIR:?set ATRIHORD_DIR to the app folder}
 HERE=$(cd "$(dirname "$0")" && pwd)
-for m in media_ai.py media_faces.py media_indexer.py genre_map.py youtube_music_extractor.py recent_media_store.py music_library.py music_listened.py \
-         music_loudness.py music_tempo.py beat_tempo.py genre_categories.py song_covers.py post_stitch.py song_merge.py video_offsets.py image_dedup.py face_vectors.py video_trim.py media_tracks.py gpu_control.py stereo3d.py image_search.py search_order.py media_dimensions.py; do
+for m in media_ai.py media_faces.py media_indexer.py youtube_music_extractor.py cover_frames.py music_names.py recent_media_store.py \
+         post_stitch.py chromaprint.py image_dedup.py face_vectors.py video_trim.py media_tracks.py gpu_control.py stereo_names.py image_search.py search_order.py media_dimensions.py module_host.py module_manager.py module_setup.py worker_features.py atri_ed25519.py; do
     [ -f "$STAGE/$m" ] || cp -p "$APP/$m" "$STAGE/$m"
 done
 # Harnesses of modules that are in the repo but not deployed (yet): they test the module
 # itself, so with no copy in the stage or the app folder there is nothing to run.
 # Deploy the module and it is checked from then on.
-UNDEPLOYED="vr_share_check.py:vr_share.py phone_ingest_check.py:phone_ingest.py beatsaber_gen_check.py:beatsaber_gen.py beatsaber_levels_check.py:beatsaber_levels.py media_tracks_check.py:media_tracks.py restart_check.py:graceful_restart.py party_check.py:party.py"
+UNDEPLOYED="watch_check.py:modules/watch/module.json watch_metadata_check.py:modules/watch/module.json watch_skip_check.py:modules/watch/module.json vr_share_check.py:vr_share.py phone_ingest_check.py:phone_ingest.py media_tracks_check.py:media_tracks.py restart_check.py:graceful_restart.py party_check.py:modules/party/module.json stereo3d_check.py:modules/stereo3d/module.json favorites3d_check.py:modules/stereo3d/module.json interp_server_check.py:modules/interp/module.json trim_redo_check.py:modules/interp/module.json upscale_module_check.py:modules/upscale/module.json upscale_limit_check.py:modules/upscale/module.json upscale_grain_check.py:modules/upscale/module.json upscale_ready_check.py:modules/upscale/module.json cover_server_check.py:modules/upscale/module.json shareup_server_check.py:modules/upscale/module.json modelpick_server_check.py:modules/upscale/module.json modeloverride_server_check.py:modules/upscale/module.json photomodel_server_check.py:modules/upscale/module.json review_check.py:modules/review/module.json downloads_check.py:modules/downloads/module.json ytdlp_skips_check.py:modules/downloads/module.json task_retention_check.py:modules/downloads/module.json state_save_check.py:modules/downloads/module.json tool_health_check.py:modules/downloads/module.json tool_updater_check.py:modules/downloads/module.json instagram_check.py:modules/downloads/module.json dual_check.py:modules/downloads/module.json dedup_check.py:modules/downloads/module.json music_check.py:modules/downloads/module.json songcovers_check.py:modules/downloads/module.json settings_server_check.py:modules/downloads/module.json sync_module_check.py:modules/sync/module.json pixiv_follow_check.py:modules/sync/module.json pixiv_tag_sync_check.py:modules/sync/module.json music_site_check.py:modules/music/module.json music_check.py:modules/music/module.json music_search_check.py:modules/music/module.json music_titles_check.py:modules/music/module.json listened_check.py:modules/music/module.json loudness_check.py:modules/music/module.json target_lufs_check.py:modules/music/module.json songcovers_check.py:modules/music/module.json song_merge_check.py:modules/music/module.json song_merge_plan_check.py:modules/music/module.json genre_map_check.py:modules/music/module.json genre_server_check.py:modules/music/module.json bridge_download_check.py:modules/music/module.json beatsaber_gen_check.py:modules/music/module.json beatsaber_levels_check.py:modules/music/module.json"
 fail=0
 for check in "$HERE"/*_check.py; do
     name=$(basename "$check")

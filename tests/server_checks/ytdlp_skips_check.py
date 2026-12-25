@@ -1,4 +1,4 @@
-"""yt-dlp skip reporting and the YouTube cookie check, out of a STAGED server.py's
+"""yt-dlp skip reporting and the YouTube cookie check of modules/downloads, beside a STAGED server.py's
 AST: the helpers, the cookie reader on synthetic files, the admin endpoint, and
 execute_download_task end to end with yt-dlp faked (subprocess.run and Popen
 replaced) in a temp BASE_DIR. Nothing under /data2 is written and no request
@@ -22,15 +22,17 @@ from collections import deque
 BASE = os.environ.get("ATRIHORD_DIR") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SERVER = sys.argv[1]
 sys.path.insert(0, BASE)
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 tmp = tempfile.mkdtemp(prefix="ytdlp_check_")
 
 tree = ast.parse(open(SERVER, encoding="utf-8").read())
 defs = {}
-ns = {"__name__": "harness", "__file__": os.path.join(BASE, "server.py")}
+server = {"__name__": "harness", "__file__": os.path.join(BASE, "server.py")}
 for node in tree.body:
     if isinstance(node, (ast.Import, ast.ImportFrom)):
         try:
-            exec(compile(ast.Module(body=[node], type_ignores=[]), SERVER, "exec"), ns)
+            exec(compile(ast.Module(body=[node], type_ignores=[]), SERVER, "exec"), server)
         except Exception:
             pass
     elif isinstance(node, (ast.FunctionDef, ast.ClassDef)):
@@ -47,7 +49,7 @@ def resolve(thunk):
             return thunk()
         except NameError as exc:
             missing = getattr(exc, "name", None) or str(exc).split("'")[1]
-            if missing in ns or missing not in defs:
+            if missing in server or missing not in defs:
                 raise
             load(missing)
     raise RuntimeError("names did not resolve")
@@ -55,7 +57,7 @@ def resolve(thunk):
 
 def load(name):
     code = compile(ast.Module(body=[defs[name]], type_ignores=[]), SERVER, "exec")
-    resolve(lambda: exec(code, ns))
+    resolve(lambda: exec(code, server))
 
 
 ok = True
@@ -68,20 +70,21 @@ def check(label, cond, detail=""):
 
 
 # Everything the download path could write points into the temp dir.
-ns["BASE_DIR"] = tmp
-ns["WEB_FILES_DIR"] = os.path.join(BASE, "web_files")
-ns["DOWNLOADS_DIR"] = os.path.join(tmp, "downloads")
-ns["TASKS_STATE_FILE"] = os.path.join(tmp, "tasks.json")
+server["BASE_DIR"] = tmp
+server["WEB_FILES_DIR"] = os.path.join(BASE, "web_files")
+server["DOWNLOADS_DIR"] = os.path.join(tmp, "downloads")
 os.makedirs(os.path.join(tmp, "downloads", "youtube"))
 ADMIN = {"username": "alice", "role": "admin"}
 GUEST = {"username": "guest1", "role": "guest"}
 CURRENT = {"user": ADMIN}
-ns["get_authenticated_user"] = lambda: CURRENT["user"]
-for name in ("app", "youtube_skip_reason", "youtube_skip_summary", "download_outcome", "youtube_cookie_status",
-             "download_cookie_status", "execute_download_task", "active_tasks", "task_lock", "running_processes",
-             "SHUTTING_DOWN", "pipeline_stats", "item_download_events", "MAX_LOG_LINES", "YOUTUBE_AUTH_COOKIES"):
+server["get_authenticated_user"] = lambda: CURRENT["user"]
+for name in ("app", "CONFIG", "SHUTTING_DOWN"):
     load(name)
-app = ns["app"]
+app = server["app"]
+# The downloads are an optional module, loaded the way the server does: `ns` is its namespace. Its files are in the
+# temp dir with BASE_DIR, and what it asks of the server for a finished download is not what is tested here.
+ns = module_part.load_beside(SERVER, "downloads", server, load, tmp, library_intake=lambda *a: None).names
+ns["_queue"]["loaded"] = True       # there is no queue of a last run
 
 
 def call(fn, path, args=()):

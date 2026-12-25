@@ -512,7 +512,7 @@ async function vrButton() {
 }
 
 // The VR buttons are toggles: gray when idle, highlighted + "Exit VR" + aria-pressed while a session runs.
-// The session is a controllable fake handle behind Stereo3d.startVr (the page logic is what is tested).
+// The session is a controllable fake handle behind AtriVr.startVr (the page logic is what is tested).
 async function vrToggle(VIDEO_DONE) {
   xrState.mode = "supported";
   await configure({ role: "user", files: FILES, status: { "a.mp4": VIDEO_DONE } });
@@ -534,7 +534,7 @@ async function vrToggle(VIDEO_DONE) {
   // fake session: starts after `delay`, ends when end() is called or finish() is
   const sessions = [];
   let startCalls = 0, delay = 0;
-  w.Stereo3d.startVr = (ctx, opts) => {
+  w.AtriVr.startVr = (ctx, opts) => {
     startCalls++;
     return new Promise((res) => setTimeout(() => {
       let done; const ended = new Promise((r) => { done = r; });
@@ -573,7 +573,7 @@ async function vrToggle(VIDEO_DONE) {
   top.click(); await sleep(700);
   await check("vr toggle: and one click exits it", sessions[0].ends === 1 && btns().every(([, x]) => idle(x)), "");
   // a failing start leaves the buttons usable
-  w.Stereo3d.startVr = () => Promise.reject(new Error("VR could not be started."));
+  w.AtriVr.startVr = () => Promise.reject(new Error("VR could not be started."));
   top.click(); await sleep(300);
   await check("vr toggle: a failed start leaves both buttons idle and usable", btns().every(([, x]) => idle(x) && !x.disabled), "");
   const errs = await errorsOf(w);
@@ -713,12 +713,12 @@ async function vrLiveAvailability(VIDEO_DONE) {
   xrState.mode = "supported";
 }
 
-// ---------------------------------------------------------------- pure VR logic (js/vr-logic.js)
+// ---------------------------------------------------------------- pure VR logic (modules/vr/vr-logic.js)
 
 async function vrLogic() {
-  const L = await import("/js/vr-logic.js");
+  const L = await import("/js/modules/vr/vr-logic.js");
   // Regression: videos showed the whole SBS frame in each eye because only pictures got a UV window.
-  const V = await import("/js/vr-viewer.js");
+  const V = await import("/js/modules/vr/vr-viewer.js");
   const fakeMeshes = () => [0, 1].map(() => { const m = { material: { map: { repeat: { x: 1, y: 1, set(x, y) { this.x = x; this.y = y; } }, offset: { x: 0, y: 0, set(x, y) { this.x = x; this.y = y; } } } } }; return m; });
   for (const kind of ["video", "picture"]) {
     const ms = fakeMeshes();
@@ -868,12 +868,12 @@ async function vrGuestAllowlist() {
     await check(`allowlist (${role}, scripts redirected): page works, no VR button, no errors of the page's own`, vrBtnOf(w).hidden && own.length === 0,
       `hidden=${vrBtnOf(w).hidden} errors=${JSON.stringify(w.__errors)}`);
     await closePreview(w);
-    await configure({ allowlist: "p8v0" });
+    await configure({ allowlist: "vr" });
     w = await openPage("/media.html");
     await waitFor(() => tileOf(w, "a.mp4"));
     await sleep(300);
     await openPreview(w, "a.mp4");
-    await check(`allowlist (${role}, P8 server rule: every plain js/**/*.js, js/vr/* and js/vendor/ included): VR button works, no errors`,
+    await check(`allowlist (${role}, server rule: every plain js/**/*.js, the VR module and its vendor/ included): VR button works, no errors`,
       !vrBtnOf(w).hidden && !vrBtnOf(w).disabled && (w.__errors || []).length === 0, `hidden=${vrBtnOf(w).hidden} errors=${JSON.stringify(w.__errors)}`);
     await closePreview(w);
   }
@@ -885,9 +885,9 @@ async function vrGuestAllowlist() {
 const memStorage = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => { m.delete(k); }, _m: m }; };
 const noBad = (text) => !/undefined|null|NaN|Infinity|\[object/.test(text);
 
-// Pure logic of js/vr/logic.js.
+// Pure logic of modules/vr/logic.js.
 async function vrAppLogic() {
-  const L = await import("/js/vr/logic.js");
+  const L = await import("/js/modules/vr/logic.js");
   const near = (a, b, e = 1e-9) => Math.abs(a - b) <= e;
 
   // ---- context: normalise / degrade
@@ -992,13 +992,13 @@ async function vrAppLogic() {
 async function vrAppModules() {
   xrState.mode = "supported";
   for (const role of ["admin", "user", "guest"]) {
-    await configure({ role, allowlist: role === "admin" ? "" : "p8v0", files: FILES, status: {} });
+    await configure({ role, allowlist: role === "admin" ? "" : "vr", files: FILES, status: {} });
     const w = await openPage("/media.html");
     await waitFor(() => tileOf(w, "a.mp4"));
     let err = "";
-    try { await w.Stereo3d.loadVrApp(); } catch (e) { err = String(e && e.message || e); }
+    try { await w.AtriVr.loadVrApp(); } catch (e) { err = String(e && e.message || e); }
     await sleep(200);
-    await check(`vr app (${role}): js/vr/app.js and its imports load, no console errors`, !err && (w.__errors || []).length === 0, `${err} ${JSON.stringify(w.__errors)}`);
+    await check(`vr app (${role}): modules/vr/app.js and its imports load, no console errors`, !err && (w.__errors || []).length === 0, `${err} ${JSON.stringify(w.__errors)}`);
   }
   await configure({ allowlist: "" });
 }
@@ -1012,11 +1012,11 @@ async function vrContextAtClick() {
   await sleep(300);
   const ctxOf = async (clickId) => {
     xrState.calls = [];
-    w.Stereo3d.startVr; // (the getter below is read after the click)
+    w.AtriVr.startVr; // (the getter below is read after the click)
     w.document.getElementById(clickId).click();
-    await waitFor(() => /blocked|Could not start VR/.test(toastOf(w)) || w.Stereo3d.lastVrContext, 5000).catch(() => {});
+    await waitFor(() => /blocked|Could not start VR/.test(toastOf(w)) || w.AtriVr.lastVrContext, 5000).catch(() => {});
     await sleep(500);
-    const c = JSON.parse(JSON.stringify(w.Stereo3d.lastVrContext || null));
+    const c = JSON.parse(JSON.stringify(w.AtriVr.lastVrContext || null));
     w.document.getElementById("selectToast").textContent = "";
     return c;
   };
@@ -1050,8 +1050,8 @@ async function vrContextAtClick() {
 
 // The whole scene in the desktop preview, driven like a person with a mouse.
 async function vrAppPreview() {
-  const A = await import("/js/vr/app.js");
-  const L = await import("/js/vr/logic.js");
+  const A = await import("/js/modules/vr/app.js");
+  const L = await import("/js/modules/vr/logic.js");
   const PIC = (key) => ({ state: "done", key, sbs_url: `/api/media/3d/file?key=${key}&name=sbs.jpg`, kind: "picture", eye_w: 1080, eye_h: 1440 });
   const src = { kind: "folder", root: "downloads", path: "cats", query: "", filters: "", sort: { key: "name", dir: "asc" }, offset: 0 };
   const K = "1".repeat(32);
@@ -1174,7 +1174,7 @@ async function vrAppPreview() {
 
 // 20 enter/exit cycles leave nothing behind.
 async function vrCycles() {
-  const A = await import("/js/vr/app.js");
+  const A = await import("/js/modules/vr/app.js");
   const K = "2".repeat(32);
   const st = { state: "done", key: K, sbs_url: `/api/media/3d/file?key=${K}&name=sbs.jpg`, kind: "picture", eye_w: 1080, eye_h: 1440 };
   await configure({ role: "admin", files: FILES, status: { "e.png": st } });
@@ -1192,14 +1192,14 @@ async function vrCycles() {
   await check("vr cycles: the state is saved in sessionStorage after exit", !!mem.getItem("atrihord.vr.state"), "no state");
 }
 
-// /vr.html standalone, and the server's allowlist for it.
+// /vr.html standalone (the VR module's root page), and who the server gives it to.
 async function vrPage() {
   const K = "3".repeat(32);
   const st = { state: "done", key: K, sbs_url: `/api/media/3d/file?key=${K}&name=sbs.jpg`, kind: "picture", eye_w: 1080, eye_h: 1440 };
   const E = (w) => w.document.getElementById.bind(w.document);
   for (const [mode, ok] of [["supported", true], ["unsupported", false], ["missing", false]]) {
     xrState.mode = mode;
-    await configure({ role: "user", allowlist: "p8v0", files: FILES, status: { "e.png": st } });
+    await configure({ role: "user", allowlist: "vr", files: FILES, status: { "e.png": st } });
     const w = await openPage("/vr.html?view=item&ir=downloads&ip=e.png&sk=folder&sr=downloads");
     await waitFor(() => /VR|WebXR/.test(E(w)("vrStatus").textContent) && E(w)("vrStatus").textContent.length > 5);
     await sleep(300);
@@ -1214,7 +1214,7 @@ async function vrPage() {
     await check(`vr page (XR ${mode}): no console errors`, errs.length === 0, errs.join(" | "));
   }
   xrState.mode = "supported";
-  await configure({ role: "user", allowlist: "p8v0", files: FILES, status: { "e.png": st } });
+  await configure({ role: "user", allowlist: "vr", files: FILES, status: { "e.png": st } });
   await clearLog();
   let w = await openPage("/vr.html?view=item&ir=downloads&ip=e.png&sk=folder&sr=downloads");
   await waitFor(() => /ready/i.test(w.document.getElementById("vrStatus").textContent));
@@ -1249,15 +1249,15 @@ async function vrPage() {
     && !w.document.getElementById("vrViewerCanvas"), msg);
   xrState.mode = "supported";
 
-  // the server: vr.html for a signed-in guest/user only with the V0 package; admin pages stay closed
+  // the server: vr.html for a signed-in guest/user only while the VR module is installed; admin pages stay closed
   for (const role of ["user", "guest"]) {
-    await configure({ role, allowlist: "p8srv" });
+    await configure({ role, allowlist: "novr" });
     let res = await fetch("/vr.html");
-    await check(`vr server (${role}, before the V0 server package): vr.html is redirected to /media.html`, /\/media\.html$/.test(res.url), res.url);
-    await configure({ role, allowlist: "p8v0" });
+    await check(`vr server (${role}, without the VR module): vr.html is redirected to /media.html`, /\/media\.html$/.test(res.url), res.url);
+    await configure({ role, allowlist: "vr" });
     res = await fetch("/vr.html");
     const txt = await res.text();
-    await check(`vr server (${role}, with the V0 server package): vr.html is served`, /\/vr\.html$/.test(res.url) && /vrEnter/.test(txt), res.url);
+    await check(`vr server (${role}, with the VR module installed): vr.html is served`, /\/vr\.html$/.test(res.url) && /vrEnter/.test(txt), res.url);
     for (const other of ["/settings.html", "/index.html", "/admin.html"]) {
       res = await fetch(other);
       await check(`vr server (${role}): ${other} is still redirected`, /\/media\.html$/.test(res.url), res.url);
@@ -1268,7 +1268,7 @@ async function vrPage() {
 
 // The P7 entry point still works as a shim.
 async function vrShim() {
-  const V = await import("/js/vr-viewer.js");
+  const V = await import("/js/modules/vr/vr-viewer.js");
   let err = null;
   try { await V.enterVr({ url: "/api/media/3d/file?key=" + "4".repeat(32) + "&name=sbs.jpg", kind: "picture", key: "4".repeat(32), retryDelayMs: 10 }); } catch (e) { err = e; }
   await check("vr shim: enterVr without a headset session rejects with a readable message", err && err.message && noBad(err.message) && err.message.length > 10, String(err && err.message));
@@ -1283,14 +1283,14 @@ const mkFile = (name, type, extra) => ({ name, type, size: 1000, mtime: 1.7e9, a
 
 // Pure modules: layout, scroll, settings, nav, auto-convert, loader, sources.
 async function vrWallUnits() {
-  const LA = await import("/js/vr/layout.js");
-  const SC = await import("/js/vr/scroll.js");
-  const ST = await import("/js/vr/settings.js");
-  const NV = await import("/js/vr/nav.js");
-  const AC = await import("/js/vr/autoconvert.js");
-  const TL = await import("/js/vr/loader.js");
-  const SO = await import("/js/vr/sources.js");
-  const LG = await import("/js/vr/logic.js");
+  const LA = await import("/js/modules/vr/layout.js");
+  const SC = await import("/js/modules/vr/scroll.js");
+  const ST = await import("/js/modules/vr/settings.js");
+  const NV = await import("/js/modules/vr/nav.js");
+  const AC = await import("/js/modules/vr/autoconvert.js");
+  const TL = await import("/js/modules/vr/loader.js");
+  const SO = await import("/js/modules/vr/sources.js");
+  const LG = await import("/js/modules/vr/logic.js");
   const near = (a, b, e = 1e-6) => Math.abs(a - b) <= e;
   const note = (text) => stub("/__stub/note", { text });
 
@@ -1598,7 +1598,7 @@ async function vrWallUnits() {
 
 // The whole wall in the desktop preview with the stub library (one browser, real WebGL via SwiftShader).
 async function vrWallApp() {
-  const A = await import("/js/vr/app.js");
+  const A = await import("/js/modules/vr/app.js");
   const info = await stub("/__stub/info");
   const note = (text) => stub("/__stub/note", { text });
   const errs = [];
@@ -1972,9 +1972,9 @@ async function vrWallApp() {
 
 // ---------------------------------------------------------------- V2a: search and filters in the VR app
 async function vrSearchUnits() {
-  const S = await import("/js/vr/search.js");
-  const NV = await import("/js/vr/nav.js");
-  const L = await import("/js/vr/logic.js");
+  const S = await import("/js/modules/vr/search.js");
+  const NV = await import("/js/modules/vr/nav.js");
+  const L = await import("/js/modules/vr/logic.js");
   const o = S.normalizeOptions({ kinds: [{ key: "video", label: "Videos" }, { key: "image", label: "Images" }, { key: "music", label: "Music" }], contents: [{ key: "safe", label: "Safe" }, { key: "suggestive", label: "Suggestive" }] });
   await check("vr search: filter strings use media.js's FILTER_KEYS order and parse back", S.FILTER_KEYS.join() === "kind,orientation,min_res,min_hres,min_vres,min_fps,max_fps,content"
     && S.buildFilters({ min_res: "4k", kind: "video" }) === "kind=video&min_res=4k" && JSON.stringify(S.parseFilters("kind=video&min_res=4k&bogus=1")) === JSON.stringify({ kind: "video", min_res: "4k" }) && S.buildFilters(S.parseFilters("")) === "", "filters");
@@ -2037,7 +2037,7 @@ async function vrSearchUnits() {
 }
 
 async function vrSearchApp() {
-  const A = await import("/js/vr/app.js");
+  const A = await import("/js/modules/vr/app.js");
   const errs = [];
   const ce = console.error;
   console.error = (...a) => { errs.push(a.map(String).join(" ")); ce.apply(console, a); };
@@ -2360,8 +2360,8 @@ async function vrSearchApp() {
 
 // V2b: the HUD's video lines (nominal fps, rendered/dropped frames, measured fps, resolution).
 async function vrVideoHud() {
-  const A = await import("/js/vr/app.js");
-  const L = await import("/js/vr/logic.js");
+  const A = await import("/js/modules/vr/app.js");
+  const L = await import("/js/modules/vr/logic.js");
   const info = await stub("/__stub/info");
   const note = (text) => stub("/__stub/note", { text });
   const errs = [];
@@ -2535,9 +2535,9 @@ async function vrVideoHud() {
 // V2c: decoder capabilities in the HUD (per-item mediaCapabilities line, per-session decoder table), playback speed,
 // highest-refresh-rate request, texture-update counter and the "video every XR frame" toggle.
 async function vrDecoderHud() {
-  const A = await import("/js/vr/app.js");
-  const L = await import("/js/vr/logic.js");
-  const ST = await import("/js/vr/settings.js");
+  const A = await import("/js/modules/vr/app.js");
+  const L = await import("/js/modules/vr/logic.js");
+  const ST = await import("/js/modules/vr/settings.js");
   const info = await stub("/__stub/info");
   const note = (text) => stub("/__stub/note", { text });
   const errs = [];
@@ -2771,8 +2771,8 @@ async function vrDecoderHud() {
 
 // V2d: the screen-size slider, the hidden wall, persistence of slider + distance (not the zoom).
 async function vrScale() {
-  const A = await import("/js/vr/app.js");
-  const S = await import("/js/vr/settings.js");
+  const A = await import("/js/modules/vr/app.js");
+  const S = await import("/js/modules/vr/settings.js");
   const errs = [];
   const ce = console.error;
   console.error = (...a) => { errs.push(a.map(String).join(" ")); ce.apply(console, a); };
@@ -3019,7 +3019,7 @@ async function vrScale() {
 // and with an audio/subtitle tracks session attached (its teardown calls back into the app). Owner report
 // 2026-12-01: "after Back the image sometimes stays; opening new media puts a second image on top (z-fighting)".
 async function vrBackRace() {
-  const A = await import("/js/vr/app.js");
+  const A = await import("/js/modules/vr/app.js");
   const errs = [];
   const onerr = (e) => errs.push("error: " + (e && e.message));
   const onrej = (e) => errs.push("rejection: " + (e && e.reason && e.reason.message || e.reason));
@@ -3097,6 +3097,63 @@ async function vrBackRace() {
   window.removeEventListener("unhandledrejection", onrej);
 }
 
+// ---------------------------------------------------------------- a server without the 2D to 3D module
+
+async function without3d() {
+  xrState.mode = "supported";
+  await configure({ role: "admin", no3d: true, allowlist: "", files: FILES, status: { "a.mp4": DONE("a.mp4", "video") }, multiroot: false, tree: {}, with_big: false });
+  await clearLog();
+  let w = await openPage("/media.html");
+  await waitFor(() => tileOf(w, "a.mp4"));
+  await sleep(300);
+  await check("no 3D module: the page has none of its scripts", !w.Stereo3d && !w.AtriSettingsSections && !!w.AtriVr, `Stereo3d=${typeof w.Stereo3d}`);
+  const m = await menuFor(w, tileOf(w, "a.mp4"));
+  await check("no 3D module: the menu is there without a 3D row", labels(m).length > 2 && !labels(m).some((l) => /3D/.test(l)), labels(m));
+  await openPreview(w, "a.mp4");
+  await check("no 3D module: the preview has no 3D button and no 3D status", w.document.getElementById("mediaConvert3dBtn").hidden
+    && w.document.getElementById("mediaConvert3dStatus").hidden, "visible");
+  await waitFor(() => !vrOff(vrBtnOf(w)));
+  await check("no 3D module: the preview's VR button still works", !vrBtnOf(w).hidden && !vrOff(vrBtnOf(w)), `hidden=${vrBtnOf(w).hidden} off=${vrOff(vrBtnOf(w))}`);
+  await closePreview(w);
+  w.document.getElementById("selectModeBtn").click();
+  tileOf(w, "b.jpg").click();
+  await sleep(200);
+  const shown = (id) => w.getComputedStyle(w.document.getElementById(id)).display !== "none";
+  await check("no 3D module: the selection bar has its buttons but no Convert to 3D", shown("nxSelBar") && shown("nxSelFav") && !shown("nxSel3d"),
+    ["nxSelBar", "nxSelFav", "nxSel3d"].map((id) => `${id}=${shown(id)}`).join(" "));
+  w = await openPage("/media.html#settings");
+  await waitFor(() => w.document.querySelectorAll("#settingsNav a").length > 5);
+  const nav = Array.from(w.document.querySelectorAll("#settingsNav a")).map((a) => a.textContent);
+  await check("no 3D module: the settings have no 2D to 3D section", nav.length > 5 && !nav.some((t) => t.startsWith("2D to 3D")), nav.join(" | "));
+  let errs = (await errorsOf(w)).filter((e) => !/reading 'find'/.test(e));
+  await check("no 3D module: no console errors in the settings", errs.length === 0, errs.join(" | "));
+
+  // the VR app, which runs in this page: without window.Stereo3d it asks for nothing 3D and shows the originals
+  const kept = window.Stereo3d;
+  delete window.Stereo3d;
+  try {
+    const D = await import("/js/modules/vr/discovery.js");
+    await check("no 3D module: VR home has no Ready in 3D tile, the others stay", D.homeItems().map((i) => i.special).join() === "recent,favorites,characters,people,folder",
+      D.homeItems().map((i) => i.special).join());
+    const A = await import("/js/modules/vr/app.js");
+    const h = await A.startVr({ view: "item", item: { root: "downloads", path: "e.png", name: "e.png", kind: "picture" },
+      source: { kind: "folder", root: "downloads", path: "", query: "", filters: "", sort: { key: "name", dir: "asc" }, offset: 0 } },
+    { preview: true, storage: memStorage(), settingsStorage: memStorage(), autoPollMs: 150, mediaTimeoutMs: 8000 });
+    await waitFor(() => h.screen && h.screen.mounted, 12000);
+    await sleep(800);
+    const s = h.snapshot();
+    await check("no 3D module: VR shows the 2D original", s.screen && s.screen.mode === "mono", JSON.stringify(s.screen));
+    await h.end();
+    window.Stereo3d = kept;
+    await check("with the 3D module: VR home has the Ready in 3D tile", D.homeItems().some((i) => i.special === "3d"), "missing");
+  } finally {
+    window.Stereo3d = kept;
+  }
+  const calls = (await requests("/api/")).filter((r) => /\/3d(\/|$|\?)/.test(r.path));
+  await check("no 3D module: not one 3D request was made by the pages or by VR", calls.length === 0, JSON.stringify(calls));
+  await configure({ no3d: false, status: {} });
+}
+
 const ONLY = new URLSearchParams(location.search).get("only");
 (async () => {
   try {
@@ -3105,6 +3162,7 @@ const ONLY = new URLSearchParams(location.search).get("only");
     if (ONLY === "decoder") { await vrDecoderHud(); await stub("/__stub/done", {}); return; }
     if (ONLY === "video") { await vrVideoHud(); await stub("/__stub/done", {}); return; }
     if (ONLY === "pages") { await mediaPageAdmin(); await mediaPageGuest(); await stub("/__stub/done", {}); return; }
+    if (ONLY === "without3d") { await without3d(); await stub("/__stub/done", {}); return; }
     if (ONLY === "settings") { await settingsPage(); await stub("/__stub/done", {}); return; }
     if (ONLY === "entry") { await vrButton(); await vrGuestAllowlist(); await vrContextAtClick(); await vrShim(); await stub("/__stub/done", {}); return; }
     if (ONLY === "cycles") { await vrAppPreview(); await vrCycles(); await vrPage(); await stub("/__stub/done", {}); return; }
@@ -3131,6 +3189,7 @@ const ONLY = new URLSearchParams(location.search).get("only");
     await vrVideoHud();
     await vrDecoderHud();
     await vrScale();
+    await without3d();
   } catch (e) {
     await check("harness ran to the end", false, e && e.stack || e);
   }

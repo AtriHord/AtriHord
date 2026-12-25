@@ -1,0 +1,42 @@
+{
+  "id": "downloads",
+  "name": "Downloads",
+  "version": "1.0.1",
+  "description": "Fetches videos, music and pictures from links into the library: YouTube and YouTube Music playlists, Twitter / X, Pixiv, Instagram, Bluesky and others. Has a queue per site and keeps yt-dlp and gallery-dl up to date.",
+  "install_default": true,
+  "needs": {
+    "programs": {
+      "deno": {
+        "hint": "deno 2.3 or newer, https://deno.com",
+        "optional": "all YouTube formats (without it only some)"
+      }
+    }
+  },
+  "files": [
+    "module.json",
+    "module.js",
+    "downloads.js",
+    "downloads.css",
+    "music-sync.js",
+    "server/__init__.py",
+    "server/settings.py",
+    "server/tool_updater.py",
+    "server/youtube_music_hook.py",
+    "server/youtube_rate_limit_guard.py"
+  ],
+  "pages": {
+    "media.html": {
+      "head": [
+        "downloads.css"
+      ],
+      "after": [
+        "downloads.js"
+      ]
+    },
+    "music.html": {
+      "before": [
+        "music-sync.js"
+      ]
+    }
+  }
+}

@@ -24,9 +24,9 @@ os.environ["MEDIA_AI_DIR"] = os.path.join(tmp, "ai")
 os.makedirs(os.environ["MEDIA_AI_DIR"])
 import numpy as np                   # noqa: E402
 import media_ai                      # noqa: E402
-import genre_map                     # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 
-assert os.path.dirname(os.path.abspath(genre_map.__file__)) == STAGE
 ok = True
 
 
@@ -36,51 +36,19 @@ def check(label, cond, detail=""):
     print(("PASS " if cond else "FAIL ") + label + (f"  ({detail})" if detail and not cond else ""), flush=True)
 
 
-tree = ast.parse(open(SERVER, encoding="utf-8").read())
-defs = {}
-ns = {"__name__": "harness", "__file__": os.path.join(BASE, "server.py")}
-for node in tree.body:
-    if isinstance(node, (ast.Import, ast.ImportFrom)):
-        try:
-            exec(compile(ast.Module(body=[node], type_ignores=[]), SERVER, "exec"), ns)
-        except Exception:
-            pass
-    elif isinstance(node, (ast.FunctionDef, ast.ClassDef)):
-        defs[node.name] = node
-    elif isinstance(node, ast.Assign):
-        for t in node.targets:
-            if isinstance(t, ast.Name):
-                defs.setdefault(t.id, node)
+ns = module_part.Names(SERVER, BASE)         # the music module on the staged server.py's names
+ns["BASE_DIR"] = tmp
+ns.use_module("music", tmp)
 
 
-def load(name):
-    exec(compile(ast.Module(body=[defs[name]], type_ignores=[]), SERVER, "exec"), ns)
+def F(name):
+    ns.load_deep(name)
+    return ns[name]
 
 
-def _names(code):
-    out = set(code.co_names)
-    for const in code.co_consts:
-        if hasattr(const, "co_names"):
-            out |= _names(const)
-    return out
-
-
-def F(name, seen=None):
-    seen = set() if seen is None else seen
-    if name not in ns and name in defs and name not in seen:
-        seen.add(name)
-        for used in _names(compile(ast.Module(body=[defs[name]], type_ignores=[]), SERVER, "exec")):
-            if used not in ns:
-                F(used, seen)
-        load(name)
-    return ns.get(name)
-
-
-check("the server imports genre_map from beside it", ns.get("genre_map") is genre_map)
-
-# The app's own directory for the child process: genre_map.py and media_ai.py.
-for f in ("genre_map.py", "media_ai.py"):
-    shutil.copy(os.path.join(STAGE, f), os.path.join(tmp, f))
+# The child process runs the module's genre_map.py and finds media_ai.py in the app's own directory.
+MAP_PY = ns.file("genre_map").__file__
+shutil.copy(os.path.join(STAGE, "media_ai.py"), os.path.join(tmp, "media_ai.py"))
 lib = os.path.join(tmp, "lib")
 priv = os.path.join(tmp, "private")
 os.makedirs(os.path.join(lib, "music"))
@@ -187,8 +155,8 @@ check("... and the rebuilt map has caught up", not data["stale"] and len(data["t
 check("... starting from the previous one", "previous map" in (data["method"] or {}).get("2d", ""), data["method"])
 
 # A build that fails: the reason for an admin, a plain message for a guest.
-os.rename(os.path.join(tmp, "genre_map.py"), os.path.join(tmp, "genre_map.good"))
-open(os.path.join(tmp, "genre_map.py"), "w").write("raise SystemExit('numpy exploded at /secret/path')\n")
+os.rename(MAP_PY, os.path.join(tmp, "genre_map.good"))
+open(MAP_PY, "w").write("raise SystemExit('numpy exploded at /secret/path')\n")
 ns["GENRE_MAP_REBUILD_S"] = 600      # one failing build, not one per call
 ns["_genre_map"]["started"] = 0.0
 conn2 = media_ai.connect(tmp)
@@ -202,7 +170,7 @@ check("a failed build: the map before it is still served", len(data["tracks"]) =
 check("... with the reason, for an admin", "numpy exploded" in (data["error"] or ""), data["error"])
 code, g = call(GUEST)
 check("... and without server details for a guest", g["error"] and "/secret" not in g["error"], g["error"])
-os.replace(os.path.join(tmp, "genre_map.good"), os.path.join(tmp, "genre_map.py"))
+os.replace(os.path.join(tmp, "genre_map.good"), MAP_PY)
 code, data = call()
 check("a failed build is not retried at once (the throttle holds)", not data["building"] and data["error"], data["building"])
 ns["_genre_map"]["started"] = 0.0
@@ -236,8 +204,7 @@ check("... not analysed yet: not done", i3.get("ai_genres", {}).get("done") is F
 i4 = info("music/cover.jpg")
 check("a picture has no genre row", "ai_genres" not in i4 and i4.get("name") == "cover.jpg", sorted(i4))
 
-allowed = F("GUEST_ALLOWED_FILES")
-check("guests may load the map page and its script", {"genres.html", "js/genres.js"} <= allowed)
+check("guests may load the map page and its script", F("module_root_page")("genres.html") and F("guest_script_ok")("js/modules/music/genres.js"))
 
 print("ALL PASS" if ok else "SOME CHECKS FAILED")
 sys.exit(0 if ok else 1)

@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>Rule designer harness</title></head>
+<body>
+<p>Driven by tests/ui/rules_ui_check.py - not a page for people.</p>
+<script>
+"use strict";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const stub = (name, body) => fetch("/__stub/" + name, { method: "POST", body: JSON.stringify(body || {}) }).then((r) => r.json());
+let part = "";
+const check = (name, ok, detail) => stub("result", { name: `${part}: ${name}`, ok: !!ok, detail: ok ? "" : JSON.stringify(detail === undefined ? "" : detail) });
+const same = (name, got, want) => check(name, JSON.stringify(got) === JSON.stringify(want), { got, want });
+async function waitFor(fn, ms = 8000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(30)) {
+    try { const v = await fn(); if (v) return v; } catch (e) { /* not there yet */ }
+  }
+  return null;
+}
+
+let frame = null, w = null, d = null, LIB = [];
+async function open(url, { narrow = false } = {}) {
+  if (frame) frame.remove();
+  frame = document.createElement("iframe");
+  frame.style.cssText = `width:${narrow ? 400 : 1400}px;height:${narrow ? 760 : 850}px;border:0`;
+  document.body.appendChild(frame);
+  await new Promise((resolve) => { frame.onload = resolve; frame.src = url; });
+  w = frame.contentWindow; d = w.document;
+}
+async function start(name, config = {}, options = {}) {
+  part = name;
+  localStorage.clear();
+  await stub("config", config);
+  await open(options.url || "/media.html?view=rules", options);
+  if (!config.guest && !options.url) await waitFor(() => d.querySelector("[data-rule]"));
+}
+const $ = (id) => d.getElementById(id);
+const q = (sel) => d.querySelector(sel);
+const shown = (el) => !!el && el.getClientRects().length > 0;
+const texts = (sel) => [...d.querySelectorAll(sel)].map((e) => e.textContent.trim());
+const fire = (el, type) => el.dispatchEvent(new w.Event(type, { bubbles: true }));
+const put = (el, value, type = "change") => { el.value = value; fire(el, type); };
+const act = (name) => q(`[data-act="${name}"]`);
+const card = (where) => q(`[data-where="${where}"].rd-condition`);
+const requests = async (method, path) => (await stub("log")).filter((r) => r.method === method && r.path.split("?")[0] === "/api/media/rules" + path);
+const settled = () => waitFor(() => $("rdGoes") && !$("rdPreview").classList.contains("is-old"));
+const figures = () => [$("rdGoes").textContent, $("rdStays").textContent].map((t) => Number(t.replace(/,/g, "")));
+const tiles = (grid = "rdGrid") => [...d.querySelectorAll(`#${grid} .rd-tile`)];
+const goes = (tile) => tile.classList.contains("is-goes");
+const open_ = () => (q(".rd-item.is-open") || { dataset: {} }).dataset.rule;
+const order = () => [...d.querySelectorAll("[data-rule]")].map((e) => e.dataset.rule);
+const badge = (id) => q(`[data-rule="${id}"] .rd-badge`).textContent;
+const status = () => $("rdStatus").textContent;
+const noErrors = () => same("no script errors", w.__errors, []);
+/** The page's next request whose address contains `piece` waits for the function this returns. */
+function hold(piece) {
+  const real = w.fetch;
+  let go = null;
+  const gate = new Promise((r) => { go = r; });
+  w.fetch = async (url, ...rest) => {
+    if (!String(url).includes(piece)) return real.call(w, url, ...rest);
+    w.fetch = real;
+    const res = await real.call(w, url, ...rest);
+    await gate;
+    return res;
+  };
+  return go;
+}
+/** Do something that changes the rule, and wait for the dry run that answers it. */
+async function dry(change) {
+  const before = (await requests("POST", "/preview")).length;
+  await change();
+  await waitFor(async () => (await requests("POST", "/preview")).length > before);
+  await sleep(60);
+  return settled();
+}
+const pick = (id) => dry(() => q(`[data-rule="${id}"]`).click());
+async function addTag(where, typed, name) {
+  const input = q(`[data-focus="${where}:input"]`);
+  input.focus();
+  put(input, typed, "input");
+  const row = await waitFor(() => q(`${`[data-name="${name}"]`}`));
+  row.dispatchEvent(new w.MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+}
+const count = (fn) => LIB.filter(fn).length;
+const has = (f, tag, p) => (f.tags[tag] || 0) >= p;
+const seconds = (f) => (f.size ? f.size[4] : undefined);
+
+const BUILTIN = ["reaction-meme", "promotional-art", "merchandise", "no-subject", "photo-of-no-one", "photo-in-drawn", "sketch-in-art",
+  "chibi-in-photos", "screenshot-in-photos", "drawing-in-photos", "photo-on-pixiv"];
+
+async function list() {
+  await start("the list");
+  await settled();
+  await same("a place of its own, for the admin", [shown($("rulesCard")), shown($("mediaGrid")), d.body.dataset.dest,
+    [...d.querySelectorAll('#nxNav [aria-current="page"]')].map((e) => e.dataset.nav)], [true, false, "rules", ["rules"]]);
+  await same("every rule is there, in the order they are asked", order(), BUILTIN);
+  await same("... all on, none trashing", [status(), new Set(texts(".rd-badge")).size, badge("no-subject")], ["11 on · 0 trash automatically", 1, "Suggests"]);
+  await check("the page says that nothing here deletes a file", d.querySelector("#rulesCard > .rd-note").textContent.includes("Nothing on this page deletes a file")
+    && shown(q("#rulesCard > .rd-note")));
+  await check("nothing to save, nothing to discard", $("rdSave").disabled && !shown($("rdDiscard")));
+  await pick("no-subject");
+  const food = (f) => f.path.includes("@cos") && has(f, "no_humans", 0.6) && !has(f, "1girl", 0.5);
+  await same("what it would do to the whole library", figures(), [count(food), 720 - count(food)]);
+  await check("... said in words", q("#rdPreview .rd-note").textContent.startsWith("of 720 files the rule is about, in a library of 1,000"));
+  await waitFor(() => tiles().length);
+  await check("the files that go, each marked", tiles().length === Math.min(40, count(food)) && tiles().every(goes) && texts("#rdGrid .rd-mark").every((t) => t === "goes"), tiles().length);
+  await check("the bar with the share has a height", q(".rd-share").getBoundingClientRect().height >= 6);
+
+  q('[data-tab="stays"]').click();
+  await waitFor(() => tiles().length === 40 && !tiles().some(goes));
+  await same("the files that stay, a page at a time", [tiles().length, tiles().some(goes), act("more").textContent], [40, false, `Show more (40 of ${720 - count(food)})`]);
+  act("more").click();
+  await waitFor(() => tiles().length === 80);
+  await same("... and the next page, no file twice", [tiles().length, new Set(tiles().map((t) => t.dataset.id)).size], [80, 80]);
+
+  q('[data-tab="edge"]').click();
+  await waitFor(() => tiles().length && tiles().some(goes) && !tiles().every(goes));
+  const score = tiles().slice(0, 6).map((t) => Number(/no.humans (\d\.\d+)/.exec(t.textContent)[1]));
+  await check("borderline: both sides, nearest to the threshold first", score.every((p) => Math.abs(p - 0.6) < 0.12), score);
+
+  tiles()[0].click();
+  await waitFor(() => shown($("rdDialog")));
+  await same("why: a row for each condition, with what the file has", [d.querySelectorAll(".rd-why-row").length, /here: no humans 0\.\d\d/.test(q('.rd-why-row[data-where="when.1"]').textContent)], [4, true]);
+  await check("... the one that decides is marked", q('.rd-why-row[data-where="when.1"]').classList.contains("is-decisive"));
+  await check("... and what becomes of the file in the end", /decides: it is suggested for review|No rule finds it/.test($("rdOverall").textContent), $("rdOverall").textContent);
+  q("#rdDialog").dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await check("Escape closes only that", !shown($("rdDialog")) && shown($("rulesCard")));
+
+  put(q('.rd-find input'), "twitter/@cos/001.jpg", "input");
+  q(".rd-find button").click();
+  await waitFor(() => shown($("rdDialog")));
+  await check("why, for a file by its path", q(".rd-why-list") && texts(".rd-dialog-head h4")[0] === "This rule does not find it", texts(".rd-dialog-head h4"));
+  act("close").click();
+  put(q('.rd-find input'), "nowhere/x.jpg", "input");
+  q(".rd-find button").click();
+  await waitFor(() => shown($("rdDialog")));
+  await check("... which is not there", q(".rd-dialog-box p").textContent.includes("There is no file"));
+  act("close").click();
+  await same("looking changed nothing", [(await requests("PUT", "")).length, await stub("file"), await stub("trashed")], [0, null, []]);
+  await noErrors();
+}
+
+async function build() {
+  await start("a new rule");
+  await settled();
+  $("rdNew").click();
+  await check("a new rule is empty, first and only suggests", order()[0] === open_() && badge(open_()) === "Suggests" && $("rdPreview").textContent.includes("Add a condition"));
+  await check("... and cannot be saved like that", $("rdSave").disabled && $("rdSave").title === "A rule is not finished yet");
+  put(q(".rd-name"), "short clips", "input");
+  await same("its name is on the list", q(".rd-item.is-open .rd-item-name").textContent, "short clips");
+  await same("conditions of every kind to choose from", texts(".rd-add")[0] && [...q('[data-add="when"]').querySelectorAll("optgroup")].map((g) => g.label),
+    ["Where it is from", "What is in the picture", "The file itself", "What people did with it", "Several together"]);
+  await dry(() => put(q('[data-add="when"]'), "duration"));
+  const short = (s) => count((f) => seconds(f) <= s);
+  await same("one condition, and the answer is there", figures(), [short(5), 1000 - short(5)]);
+  await check("files of which it is not known are said and left alone", card("when.0").textContent.includes("not known for 740"), card("when.0").textContent);
+  await same("where the files sit: as many as it is known of", [...card("when.0").querySelectorAll(".rd-bar")].length > 10
+    && /260 files that only this condition decides/.test(card("when.0").textContent), true);
+
+  const slider = card("when.0").querySelector(".rd-slider"), line = card("when.0").querySelector(".rd-line");
+  const before = [line.style.left, card("when.0").querySelectorAll(".rd-bar.is-hit").length];
+  await dry(() => put(slider, "700", "input"));
+  const field = Number(card("when.0").querySelector(".rd-number").value);
+  await check("the slider moves the line, the colours and the number", line.style.left !== before[0] && field > 5
+    && card("when.0").querySelectorAll(".rd-bar.is-hit").length > before[1], [before, field]);
+  await same("... and the dry run follows", figures(), [short(field), 1000 - short(field)]);
+  const thumb = slider.getBoundingClientRect(), at = line.getBoundingClientRect();
+  await check("the line stands over the middle of the thumb", Math.abs(at.x + 1 - (thumb.x + 8 + (thumb.width - 16) * Number(slider.value) / 1000)) < 2);
+  await dry(() => put(card("when.0").querySelector(".rd-number"), "10"));
+  await same("a number typed in does the same", figures()[0], short(10));
+
+  put(q('[data-add="when"]'), "tag");
+  await check("an unfinished condition says what is missing", await waitFor(() => /Name at least one tag/.test(card("when.1").textContent))
+    && $("rdPreview").textContent.includes("Finish the conditions"));
+  await dry(() => addTag("when.1", "danc", "dancing"));
+  const both = (f) => seconds(f) <= 10 && has(f, "dancing", 0.6);
+  await same("a tag from the list of those there are: both conditions", figures()[0], count(both));
+  await dry(() => put(q("#rdEditor > .rd-sentence .rd-match"), "any"));
+  await same("any instead of all", figures()[0], count((f) => seconds(f) <= 10 || has(f, "dancing", 0.6)));
+  await dry(() => put(q("#rdEditor > .rd-sentence .rd-match"), "all"));
+  await dry(() => put(card("when.1").querySelector(".rd-not"), "not"));
+  await same("does not have", figures()[0], count((f) => seconds(f) <= 10 && !has(f, "dancing", 0.6)));
+  await dry(() => put(card("when.1").querySelector(".rd-not"), ""));
+
+  act("unless-add").click();
+  await waitFor(() => q('[data-add="unless.0"]'));
+  put(q('[data-add="unless.0"]'), "tag");
+  await dry(() => addTag("unless.0.0", "1gi", "1girl"));
+  const spared = (f) => both(f) && !has(f, "1girl", 0.6);
+  await same("an exception spares files", figures()[0], count(spared));
+
+  put(q('[data-add="when"]'), "group");
+  await waitFor(() => q('[data-add="when.2"]'));
+  await dry(() => put(q('[data-add="when.2"]'), "media"));
+  await same("a group of conditions in the rule", [figures()[0], !!q('.rd-group [data-where="when.2.0"]')], [count(spared), true]);
+  await check("... has no groups in it", ![...q('[data-add="when.2"]').querySelectorAll("optgroup")].some((g) => g.label === "Several together"));
+
+  await same("nothing is saved yet", [status(), (await requests("PUT", "")).length, await stub("file")], ["12 on · 0 trash automatically · not saved", 0, null]);
+  $("rdSave").click();
+  await waitFor(() => !$("rdNotice").hidden);
+  const file = await stub("file");
+  await same("Save writes the rule", [$("rdNotice").textContent.startsWith("Saved."), $("rdSave").disabled, status(), file.version, file.rules.length, file.rules[0].name, file.rules[0].outcome],
+    [true, true, "12 on · 0 trash automatically", 1, 12, "short clips", "suggest"]);
+  await same("... as it was put together", [file.rules[0].when, file.rules[0].unless],          // the keys come sorted
+    [{ match: "all", of: [{ fact: "duration", max: 10 }, { fact: "tag", min: 0.6, tags: { dancing: 1 } }, { match: "any", of: [{ fact: "media", in: ["video"] }] }] },
+      [{ match: "all", of: [{ fact: "tag", min: 0.6, tags: { "1girl": 1 } }] }]]);
+  const id = open_();
+  await open("/media.html?view=rules");
+  await waitFor(() => order().length === 12);
+  await same("it is there after a reload", order()[0], id);
+
+  // the order, off and on, keep, copy, remove
+  await pick(id);
+  await dry(() => act("down").click());
+  await same("asked later", order().slice(0, 2), ["reaction-meme", id]);
+  await dry(() => q('input[name="rdOutcome"][value="keep"]').click());
+  await same("a rule that keeps is asked before all others", [order()[0], badge(id), texts(".rd-list-head")[0]], [id, "Keeps", "Asked first: what always stays"]);
+  await check("... in green, and it cannot trash", q(".rd-figure.is-keep") && !$("rdArm") && tiles().every((t) => t.classList.contains("is-keep")));
+  await dry(() => act("enabled").click());
+  await same("switched off", [badge(id), status()], ["Off", "11 on · 0 trash automatically · not saved"]);
+  await dry(() => act("copy").click());
+  await same("a copy", [q(".rd-name").value, order().length], ["short clips (copy)", 13]);
+  await dry(() => act("remove").click());
+  await same("... removed again", order().length, 12);
+  $("rdDiscard").click();
+  await waitFor(() => !status().includes("not saved"));
+  await same("Discard asks, and brings back what is saved", [w.__asked, order()[0], badge(id)], [["Discard the changes you have not saved?"], id, "Suggests"]);
+  await noErrors();
+}
+
+async function builtin() {
+  await start("a rule that came with the module");
+  await settled();
+  await pick("no-subject");
+  await check("cannot be removed or renamed", !act("remove") && !q(".rd-name") && q(".rd-title").textContent === "no subject");
+  await dry(() => put(card("when.1").querySelector(".rd-number"), "0.9"));
+  await same("its threshold can be changed", figures()[0], count((f) => f.path.includes("@cos") && has(f, "no_humans", 0.9)));
+  $("rdSave").click();
+  await waitFor(() => !$("rdNotice").hidden && !status().includes("not saved"));
+  await check("... and is then marked as changed", await waitFor(() => act("original")));
+  await dry(() => act("original").click());
+  await same("Put it back", card("when.1").querySelector(".rd-number").value, "0.6");
+  $("rdDiscard").click();
+  await pick("drawing-in-photos");
+  const some = () => q(".rd-count");
+  await dry(() => put(some(), "1"));
+  await dry(() => put(some(), "2"));
+  await check("a change that is taken back is no change", !status().includes("not saved") && some().value === "2", status());
+
+  // two changes in a row, and the answer to the first comes last
+  await pick("no-subject");
+  const answers = (p) => count((f) => f.path.includes("@cos") && has(f, "no_humans", p));
+  const release = hold("/preview");
+  const number = card("when.1").querySelector(".rd-number");
+  const asked = (await requests("POST", "/preview")).length;
+  put(number, "0.95");
+  await waitFor(async () => (await requests("POST", "/preview")).length > asked);
+  await dry(() => put(number, "0.5"));
+  await waitFor(() => figures()[0] === answers(0.5));
+  release();
+  await sleep(400);
+  await same("an answer that comes too late is not shown", [figures()[0], answers(0.5) !== answers(0.95)], [answers(0.5), true]);
+  await noErrors();
+}
+
+async function trash() {
+  const favourite = LIB.find((f) => f.path.includes("@cos") && has(f, "no_humans", 0.7)).path;
+  const shared = LIB.filter((f) => f.path.includes("@cos") && has(f, "no_humans", 0.7))[1].path;
+  await start("trash automatically", { favourites: [favourite], shared: [shared] });
+  await settled();
+  await pick("no-subject");
+  const all = count((f) => f.path.includes("@cos") && has(f, "no_humans", 0.6));
+  await same("only two outcomes to click on", [...d.querySelectorAll('input[name="rdOutcome"]')].map((e) => e.value), ["suggest", "keep"]);
+  await same("the favourite and the shared file are named", texts(".rd-about li"), ["1 somebody’s favourite, never trashed automatically", "1 in a share link, never trashed automatically"]);
+  await dry(() => put(card("when.1").querySelector(".rd-number"), "0.7"));
+  await check("a changed rule cannot be armed before it is saved", $("rdArm").disabled && q(".rd-arm").textContent.includes("Save first"));
+  await dry(() => put(card("when.1").querySelector(".rd-not"), "not"));
+  await dry(() => put(card("when.1").querySelector(".rd-not"), ""));
+  await dry(() => put(card("when.1").querySelector(".rd-number"), "0.6"));
+  await same("changed and changed back is not a change", [status(), $("rdArm").disabled], ["11 on · 0 trash automatically", false]);
+  $("rdArm").click();
+  await waitFor(() => tiles("rdTrashGrid").length);
+  await same("it shows how many go today, without those it never trashes", [$("rdTrashCount").textContent, tiles("rdTrashGrid").length], [`${all - 2} files`, Math.min(40, all - 2)]);
+  await same("the button waits for the tick", [$("rdArmGo").disabled, $("rdSeen").disabled], [true, false]);
+  act("close").click();
+  await same("closing it changes nothing", [badge("no-subject"), (await requests("POST", "/no-subject/arm")).length], ["Suggests", 0]);
+  const letGo = hold("list=trash");
+  $("rdArm").click();
+  await waitFor(() => $("rdSeen"));
+  await sleep(200);
+  await same("no tick before the files are there", [$("rdSeen").disabled, tiles("rdTrashGrid").length], [true, 0]);
+  letGo();
+  await waitFor(() => $("rdSeen") && !$("rdSeen").disabled);
+  $("rdSeen").click();
+  $("rdArmGo").click();
+  await waitFor(() => badge("no-subject") === "Trashes");
+  await same("then it trashes by itself from the next Rescan, and nothing is trashed now", [status(), q(".rd-arm").classList.contains("is-on"), $("rdNotice").textContent.includes("Nothing has been trashed yet"), await stub("trashed")],
+    ["11 on · 1 trashes automatically", true, true, []]);
+  await settled();
+  await dry(() => put(card("when.1").querySelector(".rd-number"), "0.4"));
+  $("rdSave").click();
+  await waitFor(() => $("rdNotice").textContent.includes("no longer trashes by itself"));
+  await same("a wider rule loses it when it is saved, and the page says so", [badge("no-subject"), $("rdNotice").classList.contains("is-warn")], ["Suggests", true]);
+  await noErrors();
+}
+
+async function trusted() {
+  await start("rules trusted in Settings", { trusted: ["no subject"] });
+  await settled();
+  await same("are shown as they act", [badge("no-subject"), status()], ["Trashes", "11 on · 1 trashes automatically"]);
+  await noErrors();
+}
+
+async function troubles() {
+  await start("the library is being read", { hold: true });
+  await check("it says so, and that it is once", await waitFor(() => /Reading the library: .*takes a while once/.test($("rdPreview").textContent)));
+  await check("... the rules can be read meanwhile", order().length === 11 && card("when.1"));
+  await stub("release");
+  await check("... and the answer comes by itself", await settled());
+  await noErrors();
+
+  await start("somebody else saved");
+  await settled();
+  await pick("no-subject");
+  await dry(() => act("enabled").click());
+  const other = await (await fetch("/api/media/rules")).json();
+  const theirs = other.rules.map((r) => ({ id: r.id, enabled: r.id !== "reaction-meme" && r.enabled, outcome: r.outcome, builtin: r.builtin, when: r.when, unless: r.unless }));
+  await fetch("/api/media/rules", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rules: theirs, revision: other.revision }) });
+  $("rdSave").click();
+  await waitFor(() => $("rdNotice").textContent.includes("another window"));
+  await same("my changes stay on the page, theirs in the file", [status().includes("not saved"), badge("no-subject"), (await stub("file")).rules.find((r) => r.id === "no-subject").enabled], [true, "Off", true]);
+  $("rdNotice").querySelector("button").click();
+  await waitFor(() => badge("reaction-meme") === "Off");
+  await same("Load the others", [badge("no-subject"), badge("reaction-meme"), status()], ["Suggests", "Off", "10 on · 0 trash automatically"]);
+
+  await start("a broken rule file");
+  await settled();
+  await stub("write", { text: "{ not json" });
+  await open("/media.html?view=rules");
+  await waitFor(() => $("rdNotice") && !$("rdNotice").hidden);
+  await check("it is said, and the rules in force are shown", $("rdNotice").classList.contains("is-bad") && order().length === 11, $("rdNotice").textContent);
+
+  await start("a signed-in guest", { guest: true });
+  await sleep(1200);
+  await same("has neither the row nor the page, and nothing is asked", [shown($("rulesBtn")), shown($("rulesCard")), (await requests("GET", "")).length], [false, false, 0]);
+}
+
+async function unsaved() {
+  await start("leaving and coming back", {}, { url: "/media.html?path=twitter" });
+  await waitFor(() => shown($("rulesBtn")) && d.querySelector("#mediaGrid .media-tile"));
+  $("rulesBtn").click();
+  await check("its row in the sidebar opens it", await waitFor(() => shown($("rulesCard")) && q("[data-rule]")));
+  await settled();
+  await pick("no-subject");
+  await dry(() => act("enabled").click());
+  $("rdClose").click();
+  await check("Back to files", await waitFor(() => !shown($("rulesCard")) && shown($("mediaGrid"))));
+  $("rulesBtn").click();
+  await waitFor(() => shown($("rulesCard")));
+  await sleep(700);                               // long enough for the rules to have been fetched again
+  await settled();
+  await same("what was not saved is still there", [badge("no-subject"), status().includes("not saved"), open_()], ["Off", true, "no-subject"]);
+  $("rdDiscard").click();
+  await noErrors();
+}
+
+async function phone() {
+  await start("phone", {}, { narrow: true });
+  await settled();
+  await pick("no-subject");
+  await check("nothing is wider than the screen", d.documentElement.scrollWidth <= w.innerWidth, [d.documentElement.scrollWidth, w.innerWidth]);
+  const at = (id) => $(id).getBoundingClientRect();
+  await check("the list, the rule and what it does, one below the other", at("rdList").bottom <= at("rdEditor").top + 1 && at("rdEditor").bottom <= at("rdPreview").top + 1);
+  await check("the list leaves room for the rule", at("rdList").height <= 240, at("rdList").height);
+  await noErrors();
+}
+
+(async () => {
+  LIB = await stub("library");
+  for (const run of [list, build, builtin, trash, trusted, troubles, unsaved, phone]) {
+    try { await run(); } catch (e) { await check("the harness itself", false, `${run.name}: ${e.stack || e}`); }
+  }
+  await stub("done");
+})();
+</script>
+</body>
+</html>

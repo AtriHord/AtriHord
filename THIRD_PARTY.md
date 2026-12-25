@@ -8,6 +8,9 @@ unless it says so; models and the Lossless Scaling DLL are never part of this re
 | Item | Restriction | What it means for you |
 |---|---|---|
 | **InsightFace models** (`buffalo_l`, ArcFace / RetinaFace), used by the optional face pass | **Non-commercial research use only** (InsightFace model licence). | Do not run the face pass in a commercial product or service. It is optional and off unless you install `insightface` and enable it. Other face models can replace it. |
+| **Discogs-EffNet** (Essentia, Music Technology Group), used for **music styles** | **CC BY-NC-SA 4.0** (non-commercial). | Not for commercial use without a licence from the authors. `vision/install.sh` installs it only if you say yes. |
+| **4x-UltraSharp** (Kim2091), an optional upscaler model | **CC BY-NC-SA 4.0** (non-commercial). | As above. The other upscaler models allow commercial use. |
+| **Distill-Any-Depth large**, used for **3D conversion of pictures** | Published as Apache-2.0, but trained from Depth-Anything weights that are **CC BY-NC 4.0** (non-commercial). | Whether the wider licence holds is disputed, so this project treats it as non-commercial. 3D conversion of videos uses Depth-Anything-V2-Small (Apache-2.0) instead. |
 | **Lossless Scaling DLL** (`lsfg-vk.dll`), required for **smooth motion** (video frame generation) | Proprietary software of the paid Steam app *Lossless Scaling*. **Not included and not redistributable.** | The smooth-motion feature does not work without it. See "Getting the Lossless Scaling DLL" below. Everything else works without it. |
 | **Pixiv, Twitter, YouTube etc. content** | Downloaded content belongs to its creators; the sites' terms may restrict automated access. | You are responsible for what you download and how you use it. The software does not grant rights to any content. |
 
@@ -19,8 +22,8 @@ unless it says so; models and the Lossless Scaling DLL are never part of this re
 3. Find `lsfg-vk.dll` in the game folder (usually `Steam\steamapps\common\Lossless Scaling\`; the beta
    branch from step 2 is what puts it there).
 4. Copy it to the GPU machine and pass it to the installer:
-   `bash vision/vidinterp/install.sh --dll /path/to/lsfg-vk.dll`.
-   Without `--dll` the installer builds everything else and the feature stays unavailable.
+   `bash vision/install.sh --features +interp --dll /path/to/lsfg-vk.dll`.
+   Without `--dll` the installer builds everything else and the feature stays unavailable. 3D conversion of videos needs it too.
 
 ## Python packages (server)
 
@@ -35,7 +38,7 @@ unless it says so; models and the Lossless Scaling DLL are never part of this re
 | yt-dlp | Unlicense |
 | gallery-dl | GPL-2.0 |
 | textual (terminal UI only) | MIT |
-| curl_cffi (optional, pixiv follow sync) | MIT |
+| curl_cffi (optional: the `sync` module, in PixivUtil2's own Python) | MIT |
 
 `mutagen` and `gallery-dl` are GPL, which is why the server is distributed as GPL-3.0-or-later.
 
@@ -46,11 +49,19 @@ unless it says so; models and the Lossless Scaling DLL are never part of this re
 | PyTorch | BSD-3-Clause |
 | onnxruntime | MIT |
 | transformers, huggingface_hub, safetensors | Apache-2.0 |
-| spandrel | MIT |
+| spandrel, timm, einops | MIT, Apache-2.0, MIT |
 | waitress | ZPL-2.1 |
-| WD EVA02-large tagger v3 (SmilingWolf) | Apache-2.0 |
+| WD EVA02-large tagger v3 (SmilingWolf), and its 2026 canary (ashen-sensored), the default | Apache-2.0 |
+| haruka tagger (KaraKaraWitch), character names | Apache-2.0 |
 | Florence-2-large (Microsoft) | MIT |
 | Real-ESRGAN weights (via spandrel) | BSD-3-Clause |
+| 4xNomosWebPhoto RealPLKSR, 4xNomos2 otf ESRGAN (Philip Hofmann) | CC BY 4.0 |
+| 4x NMKD Siax | WTFPL |
+| 4x-UltraSharp | **non-commercial** (see above) |
+| Discogs-EffNet (Essentia) | **non-commercial** (see above) |
+| nunif / iw3 with its row_flow_v3 and depth_aa models (nagadomi), 3D conversion | MIT |
+| Depth-Anything-V2-Small, and nagadomi's fork of its code | Apache-2.0 |
+| Distill-Any-Depth large | Apache-2.0 as published, treated as **non-commercial** (see above) |
 | insightface + `buffalo_l` models | code MIT, **models non-commercial** (see above) |
 
 ## Other tools

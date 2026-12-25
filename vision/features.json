@@ -1,0 +1,15 @@
+{
+ "about": "What the GPU worker can do. The one list of these ids: the installer, the worker (features.py) and the server read it. A module names what it needs from it in its module.json (\"worker\"). needs: other features it cannot work without. default: ticked for a new install. core: the server itself uses it, no optional module. question: how the installer asks for it.",
+ "features": [
+  {"id": "tags", "name": "Tags", "question": "Tags: characters, contents, rating", "needs": [], "default": true, "core": true},
+  {"id": "names", "name": "Character names", "question": "Character names, from a second tagger", "needs": ["tags"], "default": true, "core": true},
+  {"id": "captions", "name": "Captions and text in pictures", "question": "Captions and text in pictures", "needs": [], "default": true, "core": true},
+  {"id": "faces", "name": "Faces", "question": "Faces, and which way up a picture is", "needs": [], "default": false, "core": true},
+  {"id": "genre", "name": "Music styles", "question": "Music styles", "needs": [], "default": false, "core": true},
+  {"id": "upscale", "name": "Upscaling", "question": "Upscaling", "needs": [], "default": true, "core": false},
+  {"id": "ultrasharp", "name": "4x-UltraSharp upscaler", "question": "One more upscaler for photos, 4x-UltraSharp", "needs": ["upscale"], "default": false, "core": false},
+  {"id": "interp", "name": "Smooth motion", "question": "Smooth motion (needs lsfg-vk.dll from Lossless Scaling)", "needs": [], "default": false, "core": false},
+  {"id": "stereo3d", "name": "2D to 3D", "question": "2D to 3D (needs Smooth motion)", "needs": ["interp"], "default": false, "core": false},
+  {"id": "stereo3d-pictures", "name": "2D to 3D for pictures", "question": "2D to 3D for pictures too, not only videos", "needs": ["stereo3d"], "default": false, "core": false}
+ ]
+}

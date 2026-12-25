@@ -1,5 +1,5 @@
 """The GPU setting on the server side (gpu_control.py, its routes in a STAGED server.py, media_indexer.py and
-stereo3d.py): on, off, a missing GPU, a worker that is unreachable, too old or not set up, and a restart.
+the engine of modules/stereo3d, the player's question of modules/interp, the jobs of modules/upscale): on, off, a missing GPU, a worker that is unreachable, too old or not set up, and a restart.
 Everything runs on temporary files against a fake worker on localhost that keeps the setting
 the way vision/gpus.py does.
 
@@ -21,6 +21,7 @@ SERVER = os.path.abspath(sys.argv[1])
 STAGE = os.path.dirname(SERVER)
 sys.path.insert(0, BASE)
 sys.path.insert(0, STAGE)
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 tmp = tempfile.mkdtemp(prefix="gpu_setting_check_")
 os.environ.pop("MEDIA_VISION_WORKER", None)
 CONFIG_FILE = os.path.join(tmp, "config.json")
@@ -29,7 +30,10 @@ with open(CONFIG_FILE, "w") as fh:
 
 import gpu_control                          # noqa: E402
 import media_indexer                        # noqa: E402
-import stereo3d                             # noqa: E402
+import module_part                          # noqa: E402
+
+stereo3d = module_part.submodule(SERVER, "stereo3d", "engine")
+stereo3d_settings = module_part.submodule(SERVER, "stereo3d", "settings").DEFAULTS
 
 ok = True
 
@@ -150,10 +154,34 @@ ns.update(CONFIG_FILE=CONFIG_FILE, get_authenticated_user=lambda: USER["who"])
 for name in ("BASE_DIR", "app"):
     load(name)
 ns["BASE_DIR"] = tmp
-for name in ("CONFIG", "_worker_config", "_worker_call_lock", "_worker_call_cache", "_interp_worker", "_worker_status_cache", "_settings_write_lock",
+for name in ("CONFIG", "_worker_config", "_worker_call_lock", "_worker_call_cache", "_worker_status_cache", "_settings_write_lock",
              "_atomic_json_write", "_gpu_worker_call", "_gpu_save", "_gpu_changed", "GPU", "get_gpu_settings", "put_gpu_settings",
-             "upscale_settings", "_run_upscale", "interp_settings", "stereo3d_settings"):
+             "modules_emit"):
     load(name)
+HAS = {"stereo3d": True, "interp": True, "upscale": True}         # the optional modules that are running
+
+
+def server_name(name):
+    """What server.py exports to modules/interp and modules/upscale; nothing here calls more of them than the GPU setting reaches."""
+    if name not in ns:
+        try:
+            load(name)
+        except Exception:
+            ns[name] = None
+    return ns[name]
+
+
+interp = module_part.load(SERVER, "interp", server_name, base_dir=tmp, config=ns["CONFIG"])
+upscale = module_part.load(SERVER, "upscale", server_name, base_dir=tmp, config=ns["CONFIG"])
+up = upscale.names
+
+
+def emit(event, **data):
+    for part in (interp, upscale):
+        part.host.emit(event, **data)
+
+
+ns["MODULES"] = type("Modules", (), {"running": staticmethod(lambda mid: HAS.get(mid, False)), "emit": staticmethod(emit)})()
 app, GPU = ns["app"], ns["GPU"]
 
 
@@ -198,29 +226,53 @@ check("the worker was asked with its token, which stays here", W["auth"] == {"Be
 check("every task says what happens without a GPU", all(t["when_off"] and t["effect"] in ("waits", "unavailable", "partly") for t in d["tasks"]))
 check("no refusal while on", all(GPU.refusal(t) is None for t in gpu_control.TASK_IDS))
 
+check("3D is one of the tasks while its module is there; no row says which module it is of",
+      "stereo" in [t["id"] for t in d["tasks"]] and not any("module" in t for t in d["tasks"]), d["tasks"])
+before = GPU.policy()
+HAS["stereo3d"] = False
+rows = [t["id"] for t in call("get_gpu_settings", "/api/settings/gpu")[1]["tasks"]]
+check("without the 3D module its row is gone, the others and the stored policy stay",
+      rows == [t["id"] for t in d["tasks"] if t["id"] != "stereo"] and GPU.policy() == before and "stereo" in before["tasks"], (rows, before))
+HAS["stereo3d"] = True
+HAS["interp"] = False
+rows = [t["id"] for t in call("get_gpu_settings", "/api/settings/gpu")[1]["tasks"]]
+check("the same for Smooth motion", rows == [t["id"] for t in d["tasks"] if t["id"] != "interp"] and GPU.policy() == before
+      and "interp" in before["tasks"], (rows, before))
+HAS["interp"] = True
+HAS["upscale"] = False
+rows = [t["id"] for t in call("get_gpu_settings", "/api/settings/gpu")[1]["tasks"]]
+check("and for Live upscaling", rows == [t["id"] for t in d["tasks"] if t["id"] != "upscale"] and GPU.policy() == before
+      and "upscale" in before["tasks"], (rows, before))
+HAS["upscale"] = True
+interp.names["_interp_worker"].update(at=time.time(), status={"available": True})
+up["_worker_features"]["at"] = time.time()
+ns["_gpu_changed"]()
+check("a changed GPU setting: the Smooth motion module forgets what the worker said", interp.names["_interp_worker"]["status"] is None,
+      interp.names["_interp_worker"])
+
+check("... and Live upscaling what the worker has", up["_worker_features"]["at"] == 0, up["_worker_features"])
+
 # ---------------------------------------------------------------- off
 status, d = put(enabled=False)
 check("OFF: stored, other settings untouched", status == 200 and stored()["gpu"]["enabled"] is False and stored()["trash_purge_days"] == 12)
 check("OFF: the worker has it at once", W["policy"]["enabled"] is False and d["machines"][0]["sync"] == "applied")
 check("OFF: every task is off", all(t["state"] == "off" and t["reason"] for t in d["tasks"]))
 W["work"].clear()
-check("OFF: an upscale is refused before anything is sent", "switched off" in refused(ns["_run_upscale"], {}))
-load("analyse_cover")
+check("OFF: an upscale is refused before anything is sent", "switched off" in refused(up["_run_upscale"], {}))
 load("_image_search_analyze")
-check("OFF: the song cover check too", "switched off" in refused(ns["analyse_cover"], b"x"))
+check("OFF: the song cover check too", "switched off" in refused(up["analyse_cover"], b"x"))
 check("OFF: search by image too", "switched off" in refused(ns["_image_search_analyze"], b"x"))
-status, d = call("media_interp_config", "/api/media/interp/config") if "media_interp_config" in ns else (load("media_interp_config") or call("media_interp_config", "/api/media/interp/config"))
+d = interp.app.test_client().get("/api/media/interp/config").get_json()
 check("OFF: the player hears that Smooth motion is not available, and why", d["available"] is False and "switched off" in d["reason"], d)
 check("OFF: nothing reached the worker", not W["work"], W["work"])
-load("upscale_answer")
-ns["plan_upscale"] = lambda *a, **k: ({"key": "k" * 40, "factor": 2, "model": "anime", "reason": "x"}, None)
-ns["_touch_upscale"] = lambda key: None
-ns["cached_upscale_of"] = lambda *a, **k: None
-got, _ = resolve(lambda: ns["upscale_answer"]("downloads", "a.jpg", {"need_w": 100, "need_h": 100}, lambda k: k))
+up["plan_upscale"] = lambda *a, **k: ({"key": "k" * 40, "factor": 2, "model": "anime", "reason": "x"}, None)
+up["_touch_upscale"] = lambda key: None
+up["cached_upscale_of"] = lambda *a, **k: None
+got, _ = resolve(lambda: up["upscale_answer"]("downloads", "a.jpg", {"need_w": 100, "need_h": 100}, lambda k: k))
 check("OFF: a picture gets 'disabled' with the reason, no job", got["status"] == "disabled" and "switched off" in got["reason"], got)
-ns["cached_upscale_of"] = lambda *a, **k: ("k", {})
-ns["_ready_answer"] = lambda *a: {"status": "ready"}
-got, _ = resolve(lambda: ns["upscale_answer"]("downloads", "a.jpg", {"need_w": 100, "need_h": 100}, lambda k: k))
+up["cached_upscale_of"] = lambda *a, **k: ("k", {})
+up["_ready_answer"] = lambda *a: {"status": "ready"}
+got, _ = resolve(lambda: up["upscale_answer"]("downloads", "a.jpg", {"need_w": 100, "need_h": 100}, lambda k: k))
 check("OFF: a copy made earlier is still shown", got["status"] == "ready", got)
 
 # the indexer: a process of its own, reading the same file
@@ -252,7 +304,7 @@ with open(video, "wb") as fh:
 
 
 def service(holds=True):
-    return stereo3d.Service(queue, lambda: dict(ns["stereo3d_settings"](), cache_dir=cache), lambda r, p: video, lambda: (URL, "tok"),
+    return stereo3d.Service(queue, lambda: dict(stereo3d_settings, cache_dir=cache), lambda r, p: video, lambda: (URL, "tok"),
                             gpu_off_fn=lambda: GPU.refusal("stereo"), worker_holds_fn=lambda: holds)
 
 

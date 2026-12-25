@@ -2,8 +2,8 @@
    storage box and the keyboard shortcuts.
 
    Loaded last, after media.js, and it patches nothing in it. Everything media.js does is still
-   media.js's: the sidebar rows are the old buttons (#peopleBtn, #charactersBtn, #favoritesBtn,
-   #reviewBtn, ...) or call the same functions (setBrowseView, loadMedia, exitSearchMode,
+   media.js's: the sidebar rows are the old buttons (#peopleBtn, #charactersBtn, #favoritesBtn, ...)
+   or call the same functions (setBrowseView, loadMedia, exitSearchMode,
    showContextMenu, navigatePreview), and the history model is untouched - a row that opens
    something pushes its entry the way the old button did. The one thing it replaces is the two
    functions that build URLs, so the address bar says /media-next.html instead of /media.html.
@@ -35,17 +35,23 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Destinations. Characters, People, Review, Training and Check are browse views (media.js owns
+  // Destinations. Characters, People and what a module adds with a card are browse views (media.js owns
   // their history entries and ?view=), Favorites and a search are searches. Recent, Libraries
   // and Shares used to be cards stacked under the folder grid, and Trash (M2) is new; each is a
   // destination now, shown by body[data-dest] (css/media-next.css). They have no URL parameter of their own: the hash
   // (#recent) keeps a reload there, and the history entry carries `nextDest` so Back and Forward
-  // return to it. media.js's popstate handler ignores the field.
+  // return to it. media.js's popstate handler ignores the field. A module adds a destination with
+  // registerPageView (media.js); `open` runs each time it comes on screen.
   // ---------------------------------------------------------------------------
   // Trash (js/next-trash.js) and Upload (js/next-upload.js) are destinations like the others; Libraries,
   // Trash and Upload are the admin's.
-  const PSEUDO = ['timeline', 'explore', 'map', 'recent', 'shares', 'libraries', 'trash', 'upload', 'downloads', 'settings'];
-  const ADMIN_PSEUDO = ['libraries', 'trash', 'upload', 'downloads', 'settings'];
+  const PSEUDO = ['timeline', 'explore', 'map', 'recent', 'shares', 'libraries', 'trash', 'upload', 'settings'];
+  const ADMIN_PSEUDO = ['libraries', 'trash', 'upload', 'settings'];
+  for (const [name, view] of Object.entries(PAGE_DESTINATIONS)) {
+    PSEUDO.push(name);
+    if (view.admin) ADMIN_PSEUDO.push(name);
+  }
+  const openRegistered = (dest) => { if (dest in PAGE_DESTINATIONS) PAGE_DESTINATIONS[dest].open(); };
   // #recent, or #settings/gpu: Settings (js/next-settings.js) is the one destination with pages of its own.
   const hashDest = () => { const d = location.hash.slice(1).split('/')[0]; return PSEUDO.includes(d) ? d : null; };
   let pseudo = hashDest();
@@ -60,17 +66,17 @@
     .then((me) => !!(me && me.role === 'admin'))
     .catch(() => false);
 
-  // Review, Training and Check are admin pages here (owner, 2026-11-01), although the old page shows
-  // them to guests. A guest who arrives with ?view=review in the URL (a bookmark, a link, Back) gets
-  // the folders, and the address bar is cleaned in place. media.js calls setBrowseView by name from
+  // Some views are the admin's (`admin`: Review, Training and Check of the review module; owner, 2026-11-01).
+  // A guest who arrives with ?view=review in the URL (a bookmark, a link, Back) gets the folders, and the
+  // address bar is cleaned in place; so does anyone whose server has no such view (any more: its module
+  // was removed). media.js calls setBrowseView by name from
   // its first load and its popstate handler, so wrapping the global is enough; the wrapper runs the
   // original synchronously for every other view.
-  const ADMIN_VIEWS = ['review', 'training', 'check'];
   if (typeof window.setBrowseView === 'function') {
     const base = window.setBrowseView;
     window.setBrowseView = async function (view, opts) {
       let coerced = false;
-      if (ADMIN_VIEWS.includes(view) && !(await roleReady)) { view = null; coerced = true; }
+      if (view && (!(view in BROWSE_VIEWS) || (BROWSE_VIEWS[view].admin && !(await roleReady)))) { view = null; coerced = true; }
       const out = await base.call(this, view, opts);
       if (coerced) {
         history.replaceState({ mediaPath: currentMediaPath, mediaRoot: currentMediaRoot }, '',
@@ -147,7 +153,7 @@
     if (dest === 'map' && window.NextMap) window.NextMap.open();
     if (dest === 'trash' && window.NextTrash) window.NextTrash.open();
     if (dest === 'upload' && window.NextUpload) window.NextUpload.open();
-    if (dest === 'downloads' && window.NextDownloads) window.NextDownloads.open();
+    openRegistered(dest);
     if (dest === 'settings') { settingsPage = window.NextSettings.resolve(settingsPage); window.NextSettings.open(settingsPage); }
     const state = { mediaPath: currentMediaPath, mediaRoot: currentMediaRoot, nextDest: dest, settingsPage };
     const url = mediaUrlFor(currentMediaPath, currentMediaRoot) + destHash(dest);
@@ -536,7 +542,7 @@
     if (pseudo === 'map' && window.NextMap) window.NextMap.open();
     if (pseudo === 'trash' && window.NextTrash) window.NextTrash.open();
     if (pseudo === 'upload' && window.NextUpload) window.NextUpload.open();
-    if (pseudo === 'downloads' && window.NextDownloads) window.NextDownloads.open();
+    openRegistered(pseudo);
   });
 
   // Reload on #recent: media.js's first replaceState drops the hash and the state, so it is put
@@ -563,8 +569,8 @@
         syncNav();
       } else if (admin && pseudo === 'trash' && window.NextTrash) window.NextTrash.open();
       else if (admin && pseudo === 'upload' && window.NextUpload) window.NextUpload.open();
-      else if (admin && pseudo === 'downloads' && window.NextDownloads) window.NextDownloads.open();
       else if (admin && pseudo === 'settings') window.NextSettings.open(settingsPage);
+      else openRegistered(pseudo);
     });
   });
 
@@ -572,9 +578,7 @@
   // with Back, Forward, a reload and anything the page does by itself.
   (() => {
     const mo = new MutationObserver(syncNav);
-    for (const id of ['charactersCard', 'peopleCard', 'reviewCard', 'trainingCard', 'checkCard']) {
-      mo.observe($(id), { attributes: true, attributeFilter: ['hidden'] });
-    }
+    for (const { card } of Object.values(BROWSE_VIEWS)) mo.observe($(card), { attributes: true, attributeFilter: ['hidden'] });
     mo.observe($('browseSections'), { attributes: true, attributeFilter: ['hidden', 'style'] });
     mo.observe($('searchResultsCard'), { attributes: true, attributeFilter: ['style'] });
     mo.observe($('mediaSubjectChip'), { attributes: true, childList: true, subtree: true, characterData: true });
@@ -637,7 +641,7 @@
     const row = e.target.closest('[data-nav]');
     if (!row) return;
     const dest = row.dataset.nav;
-    if (['people', 'characters', 'review', 'training', 'check', 'favorites'].includes(dest)) prepareNav(dest);
+    if (dest in BROWSE_VIEWS || dest === 'favorites') prepareNav(dest);
   }, true);
 
   async function goPseudo(dest) {
@@ -667,7 +671,10 @@
   $('navLibraries').addEventListener('click', () => goPseudo('libraries'));
   $('navTrash').addEventListener('click', () => goPseudo('trash'));
   $('navUpload').addEventListener('click', () => goPseudo('upload'));
-  $('navDownloads').addEventListener('click', () => goPseudo('downloads'));
+  for (const name of Object.keys(PAGE_DESTINATIONS)) {
+    const row = document.querySelector(`#nxNav [data-nav="${name}"]`);
+    if (row) row.addEventListener('click', () => goPseudo(name));
+  }
   $('settingsLink').addEventListener('click', (e) => {
     if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;       // a new tab is the browser's business
     e.preventDefault();
@@ -684,7 +691,7 @@
   $('mediaSearchInput').addEventListener('input', () => {
     if (currentView) {
       renderBrowseView(null);
-      if (typeof syncDeckMode === 'function') syncDeckMode();
+      browseViewsClosed();
     }
   }, true);
 

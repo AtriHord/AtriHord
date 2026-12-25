@@ -20,6 +20,8 @@ BASE = os.environ.get("ATRIHORD_DIR") or os.path.dirname(os.path.dirname(os.path
 SERVER = sys.argv[1]
 sys.path.insert(0, BASE)
 sys.path.insert(0, os.path.dirname(os.path.abspath(SERVER)))      # the staged media_ai.py, not the deployed one
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 tmp = tempfile.mkdtemp(prefix="upscale_grain_check_")
 os.environ["MEDIA_AI_DIR"] = os.path.join(tmp, "ai")
 os.makedirs(os.environ["MEDIA_AI_DIR"])
@@ -71,10 +73,12 @@ def check(label, cond, detail=""):
 # A loaded function names CONFIG, which resolves to `CONFIG = load_config()`:
 # let it load and write back a copy, never the live config.json (writeguard.py).
 ns["CONFIG_FILE"] = shutil.copy(os.path.join(BASE, "config.json"), os.path.join(tmp, "config.json"))
-for name in ("_read_roots_unlocked", "app", "DEFAULT_CONFIG", "SETTINGS_SCHEMA", "plan_upscale", "_run_upscale",
-             "upscale_settings", "parse_grain_header", "GRAIN_INFO_KEYS", "GRAIN_VERSION", "film_grain_hint",
-             "cached_upscale_of", "_ready_answer", "_upscale_cv", "upscale_version"):
+for name in ("_read_roots_unlocked", "app", "DEFAULT_CONFIG", "SETTINGS_SCHEMA"):
     load(name)
+# Live upscaling is an optional module (modules/upscale), loaded the way the server does: `up` is its namespace, `ns` the
+# server's. No worker answers what it has here, so nothing is refused for that (upscale_module_check.py has those).
+up = module_part.load_beside(SERVER, "upscale", ns, load, tmp,
+                             worker_call=lambda path, timeout=3: {"state": "unavailable", "error": ""}).names
 
 try:
     # ---- the setting ---------------------------------------------------------
@@ -84,7 +88,7 @@ try:
           fields.get("live_upscale.restore_grain"))
 
     # ---- the worker's answer -------------------------------------------------
-    parse = ns["parse_grain_header"]
+    parse = up["parse_grain_header"]
     check("no header: nothing", parse(None) is None and parse("") is None)
     check("not JSON, or not an object: nothing", parse("added") is None and parse("[1, 2]") is None)
     check("an object without 'added': nothing", parse('{"sigma": 5}') is None)
@@ -109,9 +113,9 @@ try:
     conn.execute("INSERT INTO media_tags (media_id, tag, category, p) VALUES (?, '1girl', 'general', 0.99)",
                  (ids["art/other.jpg"],))
     conn.commit()
-    ns["BASE_DIR"] = BASE
+    up["BASE_DIR"] = BASE
     cfg = {"tag_min_confidence": 0.35}
-    hint = ns["film_grain_hint"]
+    hint = up["film_grain_hint"]
     check("film_grain tagged at 0.9: a hint", resolve(lambda: hint("downloads", "art/grainy.jpg", cfg)) is True)
     check("tagged under the confidence setting: no hint",
           resolve(lambda: hint("downloads", "art/faint.jpg", cfg)) is False)
@@ -121,18 +125,18 @@ try:
 
     # ---- the plan --------------------------------------------------------------
     ROOT, PATH, W, H = "downloads", "twitter/@yoake_cos_/2091141486901694803_1.jpg", 2730, 4096
-    real_settings = resolve(lambda: ns["upscale_settings"]())
+    real_settings = resolve(lambda: up["upscale_settings"]())
     hints = {"value": True}
     model_pick = {"value": ("anime", "tag 1girl")}
-    ns["choose_upscale_model"] = lambda r, p: model_pick["value"]
-    ns["film_grain_hint"] = lambda r, p, c=None: hints["value"]
-    ns["upscale_model_override"] = lambda r, p: None
-    ns["worker_upscale_limit_px"] = lambda refresh=False: 256_000_000
+    up["choose_upscale_model"] = lambda r, p: model_pick["value"]
+    up["film_grain_hint"] = lambda r, p, c=None: hints["value"]
+    up["upscale_model_override"] = lambda r, p: None
+    up["worker_upscale_limit_px"] = lambda refresh=False: 256_000_000
 
     def plan(**override):
         c = dict(real_settings, enabled=True, max_factor=4, max_output_megapixels=256, **override)
-        ns["upscale_settings"] = lambda: c
-        return resolve(lambda: ns["plan_upscale"](ROOT, PATH, W * 2, H * 2))
+        up["upscale_settings"] = lambda: c
+        return resolve(lambda: up["plan_upscale"](ROOT, PATH, W * 2, H * 2))
 
     spec, status = plan(restore_grain=True)
     check("artwork with the setting on: the worker is asked for grain", spec and spec["grain"] is True,
@@ -144,13 +148,13 @@ try:
     spec_off, _ = plan(restore_grain=False)
     check("the setting off: no grain asked, no hint", spec_off["grain"] is False and not spec_off["grain_hint"])
     check("the copy with grain and the one without never share a cache key", spec_off["key"] != spec["key"])
-    version = ns["GRAIN_VERSION"]
+    version = up["GRAIN_VERSION"]
     check("the plan names the way grain is drawn now (GRAIN_VERSION >= 2)",
           version >= 2 and spec["grain_version"] == version and spec_off["grain_version"] is None,
           (version, spec.get("grain_version"), spec_off.get("grain_version")))
-    ns["GRAIN_VERSION"] = version - 1
+    up["GRAIN_VERSION"] = version - 1
     spec_old, _ = plan(restore_grain=True)
-    ns["GRAIN_VERSION"] = version
+    up["GRAIN_VERSION"] = version
     check("... and a copy made under an older version never shares its key", spec_old["key"] != spec["key"])
     model_pick["value"] = ("nomoswebphoto-realplksr", "tag realistic")
     hints["value"] = True
@@ -161,8 +165,8 @@ try:
     # ---- the request, and the answer stored with the copy -------------------
     cache = os.path.join(tmp, "cache")
     os.makedirs(cache)
-    ns["upscale_cache_dir"] = lambda: cache
-    ns["upscale_settings"] = lambda: dict(real_settings, quality=92)
+    up["upscale_cache_dir"] = lambda: cache
+    up["upscale_settings"] = lambda: dict(real_settings, quality=92)
     src = os.path.join(tmp, "src.png")
     open(src, "wb").write(b"\x89PNG not really")
     sent = {}
@@ -192,24 +196,24 @@ try:
     urllib.request.urlopen = fake_urlopen({"Content-Type": "image/webp", "X-Upscale-Size": "200x300",
                                            "X-Upscale-Seconds": "1.5", "X-Upscale-Grain": grain_answer})
     try:
-        entry = resolve(lambda: ns["_run_upscale"]({
+        entry = resolve(lambda: up["_run_upscale"]({
             "key": "a" * 40, "full": src, "model": "anime", "factor": 2, "root": ROOT, "path": PATH,
             "reason": "tag 1girl", "src": [100, 150], "limited": None, "target": [200, 300],
-            "grain": True, "grain_hint": True, "grain_version": ns["GRAIN_VERSION"], "version": "1:2"}))
+            "grain": True, "grain_hint": True, "grain_version": up["GRAIN_VERSION"], "version": "1:2"}))
     finally:
         urllib.request.urlopen = native
     body = sent.get("body") or b""
     check("the request asks for grain", b'name="grain"\r\n\r\n1\r\n' in body)
     check("... and passes the hint", b'name="grain_hint"\r\n\r\n1\r\n' in body)
     check("the copy remembers grain was asked, and how it is drawn now",
-          entry.get("grain_asked") is True and entry.get("grain_version") == ns["GRAIN_VERSION"], entry)
+          entry.get("grain_asked") is True and entry.get("grain_version") == up["GRAIN_VERSION"], entry)
     check("... and what the worker did", (entry.get("grain") or {}).get("added") is True
           and entry["grain"]["sigma"] == 5.08, entry.get("grain"))
 
     urllib.request.urlopen = fake_urlopen({"Content-Type": "image/webp", "X-Upscale-Size": "200x300",
                                            "X-Upscale-Seconds": "1.5"})
     try:
-        plain = resolve(lambda: ns["_run_upscale"]({
+        plain = resolve(lambda: up["_run_upscale"]({
             "key": "b" * 40, "full": src, "model": "anime", "factor": 2, "root": ROOT, "path": PATH,
             "reason": "tag 1girl", "src": [100, 150], "limited": None, "target": [200, 300],
             "grain": False, "grain_hint": False, "version": "1:2"}))
@@ -222,17 +226,17 @@ try:
     # ---- the cache lookup ------------------------------------------------------
     pic = os.path.join(tmp, "pic.jpg")
     open(pic, "wb").write(b"x" * 100)
-    version = resolve(lambda: ns["upscale_version"](os.stat(pic)))
+    version = resolve(lambda: up["upscale_version"](os.stat(pic)))
     entries = {
         "g" * 40: {"root": "downloads", "path": "a/pic.jpg", "model": "anime", "version": version,
-                   "out": [400, 400], "factor": 2, "grain_asked": True, "grain_version": ns["GRAIN_VERSION"]},
+                   "out": [400, 400], "factor": 2, "grain_asked": True, "grain_version": up["GRAIN_VERSION"]},
         "p" * 40: {"root": "downloads", "path": "a/pic.jpg", "model": "anime", "version": version,
                    "out": [800, 800], "factor": 4},
     }
-    ns["resolve_media_path"] = lambda r, p: pic
-    ns["_upscale_entries"] = lambda: entries
-    ns["_touch_upscale"] = lambda key: entries.get(key)
-    look = ns["cached_upscale_of"]
+    up["resolve_media_path"] = lambda r, p: pic
+    up["_upscale_entries"] = lambda: entries
+    up["_touch_upscale"] = lambda key: entries.get(key)
+    look = up["cached_upscale_of"]
     hit = resolve(lambda: look("downloads", "a/pic.jpg", want=[400, 400], model="anime", grain=True))
     check("a plan with grain only takes a copy made with grain", hit and hit[0] == "g" * 40, hit and hit[0])
     hit = resolve(lambda: look("downloads", "a/pic.jpg", want=[400, 400], model="anime", grain=False))
@@ -240,10 +244,10 @@ try:
     hit = resolve(lambda: look("downloads", "a/pic.jpg"))
     check("no plan (opening a cover from the cache): the copy with grain comes first, even over a larger one",
           hit and hit[0] == "g" * 40, hit and hit[0])
-    ns["upscale_settings"] = lambda: dict(real_settings, quality=92, restore_grain=False)
+    up["upscale_settings"] = lambda: dict(real_settings, quality=92, restore_grain=False)
     hit = resolve(lambda: look("downloads", "a/pic.jpg"))
     check("... and with grain switched off, the copy without it", hit and hit[0] == "p" * 40, hit and hit[0])
-    ns["upscale_settings"] = lambda: dict(real_settings, quality=92)
+    up["upscale_settings"] = lambda: dict(real_settings, quality=92)
     del entries["g" * 40]
     hit = resolve(lambda: look("downloads", "a/pic.jpg", want=[400, 400], model="anime", grain=True))
     check("only a copy from before grain was put back: none - the new one gets made", hit is None, hit)
@@ -253,7 +257,7 @@ try:
     check("a copy with grain drawn the old way (no version mark = 1) is not taken - it gets made again",
           hit is None, hit)
     entries["g" * 40] = {"root": "downloads", "path": "a/pic.jpg", "model": "anime", "version": version,
-                         "out": [400, 400], "factor": 2, "grain_asked": True, "grain_version": ns["GRAIN_VERSION"]}
+                         "out": [400, 400], "factor": 2, "grain_asked": True, "grain_version": up["GRAIN_VERSION"]}
     hit = resolve(lambda: look("downloads", "a/pic.jpg"))
     check("no plan: the copy with today's grain comes first, over a larger one with the old grain",
           hit and hit[0] == "g" * 40, hit and hit[0])
@@ -262,10 +266,10 @@ try:
     check("no plan (a quick look on opening): any copy will do", hit and hit[0] == "p" * 40, hit and hit[0])
 
     # ---- the ready answer ------------------------------------------------------
-    ns["upscale_model_override"] = lambda r, p: None
-    ready = resolve(lambda: ns["_ready_answer"]("a" * 40, dict(entry, file="a.webp"), lambda k: "/u?key=" + k))
+    up["upscale_model_override"] = lambda r, p: None
+    ready = resolve(lambda: up["_ready_answer"]("a" * 40, dict(entry, file="a.webp"), lambda k: "/u?key=" + k))
     check("the page is told what was done about grain", (ready.get("grain") or {}).get("added") is True, ready)
-    old = resolve(lambda: ns["_ready_answer"]("b" * 40, dict(plain, file="b.webp"), lambda k: "/u?key=" + k))
+    old = resolve(lambda: up["_ready_answer"]("b" * 40, dict(plain, file="b.webp"), lambda k: "/u?key=" + k))
     check("... and a copy without it answers with none", old.get("grain") is None, old)
 finally:
     shutil.rmtree(tmp, True)

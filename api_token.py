@@ -21,8 +21,8 @@ Run it on the server, next to users.json:
     python3 api_token.py revoke --user root --label phone
 
 The token is printed once, at issue time; list never shows it. It is stored
-verbatim in users.json (mode 0600) rather than hashed: pixiv_follow_sync.py
-reads its token from this file, and the file is readable by the service
+verbatim in users.json (mode 0600) rather than hashed: a script on the server
+may read its token from this file, and the file is readable by the service
 account only.
 """
 from __future__ import annotations

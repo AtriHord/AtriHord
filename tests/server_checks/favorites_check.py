@@ -18,6 +18,8 @@ import time
 BASE = os.environ.get("ATRIHORD_DIR") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SERVER = sys.argv[1]
 sys.path.insert(0, BASE)
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
 tmp = tempfile.mkdtemp(prefix="fav_check_")
 
 tree = ast.parse(open(SERVER, encoding="utf-8").read())
@@ -70,14 +72,14 @@ CURRENT = {"user": ALICE}
 ns["get_authenticated_user"] = lambda: CURRENT["user"]
 for name in ("_read_roots_unlocked", "app", "DEFAULT_ROOT_ID", "_favorites", "_favorites_lock", "user_favorites",
              "set_favorite", "attach_favorites", "media_favorite", "browse_media", "recent_media", "search_media",
-             "get_recent_media_entries", "media_upscaled_file", "media_upscale", "resolve_media_path", "root_visible_to"):
+             "get_recent_media_entries", "resolve_media_path", "root_visible_to"):
     load(name)
 app = ns["app"]
 
 
 def call(fn, path, method="GET", body=None, query=None, args=()):
     with app.test_request_context(path, method=method, json=body, query_string=query):
-        resp = resolve(lambda: ns[fn](*args))
+        resp = resolve(lambda: (ns if fn in ns else up)[fn](*args))
         status = 200
         if isinstance(resp, tuple):
             resp, status = resp[0], resp[1]
@@ -185,12 +187,14 @@ check("recent flags a favourited item", status == 200 and data["items"][0].get("
 shared = resolve(lambda: ns["get_recent_media_entries"](needed=40))
 check("the shared recent cache is not written into", not any("favorite" in e for e in shared))
 
-# ------------------------------------------------------ download upscaled
+# ------------------------------------------------------ download upscaled (modules/upscale)
+up = module_part.load_beside(SERVER, "upscale", ns, load, tmp,
+                             worker_call=lambda path, timeout=3: {"state": "unavailable", "error": ""}).names
 cache = os.path.join(tmp, "cache")
 os.makedirs(cache)
 open(os.path.join(cache, "abc.webp"), "wb").write(b"RIFF....WEBP")
-ns["upscale_cache_dir"] = lambda: cache
-ns["_touch_upscale"] = lambda key: {"root": ROOT, "path": PIC, "factor": 3, "file": "abc.webp", "model": "general",
+up["upscale_cache_dir"] = lambda: cache
+up["_touch_upscale"] = lambda key: {"root": ROOT, "path": PIC, "factor": 3, "file": "abc.webp", "model": "general",
                                     "reason": "tag realistic", "out": [8190, 12288], "seconds": 30.1,
                                     "created": time.time(), "limited": None}
 key = "0123456789abcdef0123456789abcdef01234567"
@@ -201,7 +205,7 @@ check("Download upscaled: an attachment named after the original",
 status, _, headers = call("media_upscaled_file", "/api/media/upscaled", query={"key": key})
 check("shown in the preview: not an attachment", status == 200 and not headers.get("Content-Disposition", "").startswith("attachment"),
       headers.get("Content-Disposition"))
-ns["plan_upscale"] = lambda r, p, w, h, **kw: ({"key": key, "factor": 3, "model": "general", "reason": "r", "limited": None}, None)
+up["plan_upscale"] = lambda r, p, w, h, **kw: ({"key": key, "factor": 3, "model": "general", "reason": "r", "limited": None}, None)
 status, data, _ = call("media_upscale", "/api/media/upscale", "POST", {"root": ROOT, "path": PIC, "need_w": 8000, "need_h": 12000})
 check("the ready answer carries the file type", status == 200 and data.get("status") == "ready" and data.get("ext") == ".webp", data)
 

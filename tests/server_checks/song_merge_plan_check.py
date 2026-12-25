@@ -20,11 +20,12 @@ sys.path.insert(0, STAGE)
 tmp = tempfile.mkdtemp(prefix="song_merge_plan_check_")
 atexit.register(shutil.rmtree, tmp, True)
 import numpy as np                      # noqa: E402
-import music_library as ml              # noqa: E402
-import song_covers                      # noqa: E402
-import song_merge as sm                 # noqa: E402
-import video_offsets as vo              # noqa: E402
 from PIL import Image                   # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import module_part  # noqa: E402
+
+music = module_part.files_of(os.path.abspath(sys.argv[1]), "music")
+ml, song_covers, sm, vo = (music(n) for n in ("music_library", "song_covers", "song_merge", "video_offsets"))
 
 ok = True
 

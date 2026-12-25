@@ -1,5 +1,5 @@
 // Browser check of watch together on the watch page: two headless Chrome contexts (a host and a signed-in
-// member) against tests/ui/watch_party_preview_server.py, which runs the real server section.
+// member) against tests/ui/watch_party_preview_server.py, which runs the real party module (modules/party).
 //   node tests/ui/watch_party_ui_check.mjs [--chrome PATH] [--python CMD] [--port N] [--shots DIR]
 // Needs node 22+ (built-in WebSocket), Chrome, Python, ffmpeg. Nothing here touches a live server.
 import { spawn } from "node:child_process";

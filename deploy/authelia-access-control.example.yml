@@ -3,6 +3,9 @@
 access_control:
   default_policy: deny
   rules:
+    # With more addresses (Settings > Watch) this is a list: domain: [media.example.org, watch.example.org, films.example.net]
+    # A name on another domain also needs an entry of its own under session.cookies (domain: example.net,
+    # authelia_url: https://auth.example.net), and that sign-in address in MEDIA_AUTH_URL.
     - domain: media.example.org
       policy: one_factor
       subject:

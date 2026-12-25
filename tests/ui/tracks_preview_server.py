@@ -3,7 +3,8 @@
 
     py tests/ui/tracks_preview_server.py [port] [media dir]     # default 8794, a fresh fixture in a temp dir
 
-Serves the repo root (so /web_files/... and /tests/ui/...), and the parts of server.py the players use:
+Serves the repo root (so /web_files/... and /tests/ui/...; the VR module's source under /js/modules/vr/ and
+web_files/js under /js/, as installed, for tests/ui/vr_tracks_harness.html), and the parts of server.py the players use:
 /api/media/file (with Range, so seeking works), /api/media/tracks, /tracks/sub, /tracks/audio, /tracks/prefs
 (kept in memory). The media dir holds the fixture of tests/server_checks/media_tracks_check.py (made with
 --make), served as root "downloads"; 3D outputs for the VR test: /api/media/3d/file?path= the same folder."""
@@ -20,6 +21,7 @@ from urllib.parse import parse_qs, urlsplit
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 sys.path.insert(0, ROOT)
 import media_tracks as mt  # noqa: E402
+import module_pages  # noqa: E402
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8794
 if len(sys.argv) > 2:
@@ -35,7 +37,7 @@ PREFS = dict(mt.DEFAULT_TRACK_PREFS)
 TYPES = {".mkv": "video/x-matroska", ".mp4": "video/mp4", ".webm": "video/webm"}
 
 
-class Handler(SimpleHTTPRequestHandler):
+class Handler(module_pages.SourceLayout, SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
         super().end_headers()
