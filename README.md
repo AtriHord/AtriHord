@@ -39,6 +39,13 @@ It also asks whether the GPU worker (below) goes on this machine, with yes as th
 check finds a usable card. If so, the worker's screens follow once AtriHord is installed. `--worker` and `--no-worker`
 answer it without asking; without a terminal and without one of them the worker is not installed.
 
+And it asks where the data goes, if not inside the app folder: **bulk** data (downloads, big rebuildable files) and
+**fast** data (thumbnails, the AI index; best on an SSD), or each folder on its own. It lists the drives with their
+free space and, where it can tell, whether each is an SSD or a spinning disk. Unattended: `--bulk-dir`, `--fast-dir`,
+`--library-dir`, `--cache-dir`, `--preview-dir`, `--ai-dir`, `--music-originals-dir`, `--3d-cache-dir` (`default` =
+back inside the app folder). It writes `atrihord.env` and `ai_data_dir` in `config.json`; a chosen downloads folder is
+linked at `web_files/downloads`. Running it again never moves files: the plan says how to.
+
 Open <http://127.0.0.1:8000/>. The server binds to localhost only unless you set `MEDIA_BIND`.
 Downloaded files go to `web_files/downloads/`; more libraries can be added as "roots" in the settings page.
 `MEDIA_SINGLE_USER` treats **every** request as an admin: never use it on a machine others can reach.

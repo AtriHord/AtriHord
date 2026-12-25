@@ -6,7 +6,8 @@ on the machine, let the person tick the optional modules and show the plan; then
 with the choice as its --modules option. So what is installed, and how, is in install.sh alone.
 
 It also asks whether the GPU worker goes on this machine too. If so, its own screens (vision/worker_wizard.py)
-follow once the server is installed. --check-worker and --worker-plain are that question's part of the line-by-line way.
+follow once the server is installed. The stage "Storage" asks where the data goes (install_storage.py, which
+install.sh --plain uses as well). --check-worker and --worker-plain are that question's part of the line-by-line way.
 
 Exit code 98: no full screen can be drawn here; install.sh then asks line by line as it always did.
 The screens themselves are vision/console_ui.py, which the GPU worker's installer (vision/worker_wizard.py) uses too.
@@ -20,8 +21,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "vision"))
 import console_ui as ui                             # noqa: E402
+import install_storage                              # noqa: E402
 
-STAGES = ["This machine", "Modules", "Plan", "Install"]
+STAGES = ["This machine", "Modules", "Storage", "Plan", "Install"]
 NEEDS_PYTHON = (3, 10)
 PACKAGES = (("python3-venv", "Python's venv module"), ("ffmpeg", "ffmpeg"), ("git", "git"))
 
@@ -101,11 +103,13 @@ WORKER_STATE = {"installed": "installed on this machine", "partly": "installed, 
 
 
 class Wizard:
-    def __init__(self, term, no_apt=False, here=HERE, worker=None):
+    def __init__(self, term, no_apt=False, here=HERE, worker=None, storage=None):
         self.here, self.no_apt, self.script = here, no_apt, os.path.join(here, "install.sh")
         self.term = term
         self.worker, self.asked_worker = worker, worker is None      # True or False once answered; None before
         self.worker_state, self.worker_said = None, []
+        self.storage = dict(storage or {})              # {option of install_storage: folder}
+        self.asked_storage = not storage
         self.python_ok = sys.version_info[:2] >= NEEDS_PYTHON
         self.lacking = missing_packages()
         self.apt = bool(shutil.which("apt-get")) and not no_apt
@@ -135,7 +139,7 @@ class Wizard:
 
     def go(self):
         with self.ui:
-            done = self.ui.walk([self.machine, self.modules, self.gpu_worker, self.plan, self.install], None)
+            done = self.ui.walk([self.machine, self.modules, self.gpu_worker, self.folders, self.plan, self.install], None)
         if done and self.code == 0:
             if self.worker:
                 self.worker_state = self.install_worker()
@@ -269,6 +273,72 @@ class Wizard:
         self.worker = got == "yes"
         return ui.NEXT
 
+    def storage_review(self, options):
+        modules = list(self.picked)
+        return install_storage.review(self.here, install_storage.chosen(options, modules, self.here), modules, install_storage.drives())
+
+    def folders(self, _):
+        self.ui.at = 2
+        if not self.asked_storage:
+            return ui.SKIP
+        try:
+            now = install_storage.current(self.here)
+        except (OSError, ValueError) as exc:
+            got = self.ui.page("Where the data goes", [("The folders cannot be changed here: %s" % exc, "warn")], [("next", "Continue")])
+            return ui.NEXT if got == "next" else got
+        found = install_storage.drives()
+        better = install_storage.recommend(self.here, found)
+        lines = ["Drives of this machine:"] + [("  " + row, "") for row in install_storage.drive_rows(found)]
+        if better:
+            lines += ["", "Suggested: bulk data on the spinning disk, fast data on the SSD."]
+        steps = ["menu"]
+        options = dict(self.storage)
+        while steps:
+            step = steps[-1]
+            if step == "menu":
+                got = self.ui.menu("Where the data goes", lines, [
+                    ("keep", "As it is now" if now else "Inside the app folder", ""),
+                    ("two", "Two places: bulk and fast", "Downloads and big files in one, thumbnails and the AI index in the other."),
+                    ("each", "Set each folder separately", "")],
+                    "two" if "--bulk-dir" in self.storage or "--fast-dir" in self.storage else "each" if self.storage else "keep")
+                if got in (ui.BACK, ui.QUIT):
+                    return got
+                if got == "keep":
+                    self.storage = {}
+                    return ui.NEXT
+                options = {}
+                asks = ([("--bulk-dir", "Bulk data", "Downloads and big rebuildable files. Big, may be a spinning disk.", better[0] if better else ""),
+                         ("--fast-dir", "Fast data", "Thumbnails and the AI index. Small, read all the time: an SSD.", better[1] if better else "")]
+                        if got == "two" else
+                        [(s[1], s[2], install_storage.WHAT[s[0]], now.get(s[0], ""))
+                         for s in install_storage.usable(install_storage.SETTINGS, self.picked)])
+                steps.append(0)
+                continue
+            option, label, what, start = asks[step]
+
+            def wrong(text, option=option):
+                if not text:
+                    return ""
+                refused = self.storage_review(dict(options, **{option: text}))[2]
+                return refused[0] if refused else ""
+
+            typed = self.ui.ask_text(label, [what, "Empty: %s." % ("as it is now" if now else "inside the app folder")],
+                                     "Folder", self.storage.get(option, start), wrong)
+            if typed == ui.QUIT:
+                return typed
+            if typed == ui.BACK:
+                steps.pop()
+                continue
+            if typed:
+                options[option] = typed
+            else:
+                options.pop(option, None)
+            if step + 1 < len(asks):
+                steps.append(step + 1)
+                continue
+            self.storage = options
+            return ui.NEXT
+
     def features_wanted(self):
         """What the chosen modules want from a GPU worker."""
         chosen = [m for mid, m in self.sources.items() if mid in self.picked]
@@ -296,10 +366,11 @@ class Wizard:
 
     def command(self):
         return (["bash", self.script, "--plain", "--modules", ",".join(self.picked) or "none", "--no-worker"]
+                + [word for pair in self.storage.items() for word in pair]
                 + (["--no-apt"] if self.no_apt else []))
 
     def plan(self, _):
-        self.ui.at = 2
+        self.ui.at = 3
         apt = ["sudo", "apt-get", "install", "-y"] + self.lacking
         lines = ["  Folder     %s" % self.here,
                  ("  Packages   %s" % ("python3-venv, ffmpeg and git are there" if not self.lacking else ", ".join(self.lacking) if self.apt
@@ -318,6 +389,13 @@ class Wizard:
             lines.append("  Setup      after the modules, the installer says what they need on this machine and asks before each step that uses sudo")
         if self.lacking and self.apt:
             lines += ["  As root    " + " ".join(apt)]
+        try:
+            _changes, folders, refused = self.storage_review(self.storage)
+            lines += [("  Folders", "")] + [(text, "warn" if warning else "") for text, warning in folders]
+            lines += [("    refused: " + text, "bad") for text in refused]
+        except (OSError, ValueError) as exc:
+            refused = []
+            lines.append(("  Folders    could not be read: %s" % exc, "warn"))
         worker = sorted({f for m in chosen for f in m.get("worker") or ()})
         lines.append("  GPU worker %s" % ("is installed on this machine after AtriHord; its own screens ask the rest" if self.worker
                                           else "is not installed on this machine"))
@@ -332,13 +410,13 @@ class Wizard:
         if self.lacking and self.apt:
             lines.append("sudo asks for your password on the next screen; it is not kept.")
         shown = [line if isinstance(line, tuple) else (line, "accent" if line.startswith("  As root") else "") for line in lines]
-        got = self.ui.page("The plan", shown, [("go", "Install"), ("back", "Back"), ("quit", "Quit")])
+        got = self.ui.page("The plan", shown, ([] if refused else [("go", "Install")]) + [("back", "Back"), ("quit", "Quit")])
         if got == "go":
             return ui.NEXT
         return ui.QUIT if got in ("quit", ui.QUIT) else ui.BACK
 
     def install(self, _):
-        self.ui.at = 3
+        self.ui.at = 4
         self.code, self.out = self.ui.run(
             "Installing", self.command(), cwd=self.here,
             note="The Python packages take a few minutes. If a module asks something, answer it here.",
@@ -346,7 +424,7 @@ class Wizard:
         return ui.NEXT
 
     def after(self, _):
-        self.ui.at = 3
+        self.ui.at = 4
         if self.code != 0:
             return ui.SKIP
         worker = []
@@ -380,7 +458,13 @@ class Wizard:
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    unknown = [a for a in argv if a not in ("--no-apt", "--worker", "--no-worker", "--check-worker", "--worker-plain")]
+    rest, storage, unknown = list(argv), {}, []
+    while rest:
+        word = rest.pop(0)
+        if word in install_storage.OPTIONS and rest:
+            storage[word] = rest.pop(0)
+        elif word not in ("--no-apt", "--worker", "--no-worker", "--check-worker", "--worker-plain"):
+            unknown.append(word)
     if unknown:
         sys.exit("install_wizard.py is started by install.sh; it takes no option %s" % " ".join(unknown))
     if "--check-worker" in argv:
@@ -394,7 +478,7 @@ def main(argv=None):
     except ui.NoConsole:
         return ui.NO_CONSOLE
     return Wizard(term, "--no-apt" in argv,
-                  worker=True if "--worker" in argv else False if "--no-worker" in argv else None).go()
+                  worker=True if "--worker" in argv else False if "--no-worker" in argv else None, storage=storage).go()
 
 
 if __name__ == "__main__":

@@ -57,7 +57,7 @@ PixivUtil2/
 *.mp4
 *.mka
 *.m4a
-web_files/downloads/
+web_files/downloads
 
 # private security notes (findings, known limits): never publish
 SECURITY_PRIVATE.md
