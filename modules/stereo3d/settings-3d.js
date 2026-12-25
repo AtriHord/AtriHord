@@ -98,8 +98,7 @@ async function renderStereo3d(view, kit) {
         h('table', { class: 'settings-table' },
           h('thead', {}, h('tr', {}, ['File', 'Kind', 'Started by', 'Status', 'Attempts', ''].map((t) => h('th', {}, t)))),
           h('tbody', {}, rows)))
-        : h('p', { class: 'settings-help' }, 'Nothing is waiting. Admins start a conversion with Convert to 3D '
-          + 'in the media library.'),
+        : h('p', { class: 'settings-help' }, 'Nothing is waiting.'),
       h('div', { class: 'settings-row-actions' }, failed.length ? retryAll : null, items.length ? clear : null),
       ov.last_step ? h('p', { class: 'settings-help' }, `Last step: ${ov.last_step}`) : null);
 
@@ -114,8 +113,7 @@ async function renderStereo3d(view, kit) {
         stat('Conversions kept', fmtNumber(cache.entries)),
         stat('Size', `${cache.gb != null ? cache.gb : 0} GB`),
         stat('Limit', cache.max_gb ? `${fmtNumber(cache.max_gb)} GB` : '-')),
-      h('p', { class: 'settings-help' }, `Folder: ${cache.dir || 'not set'}. Over the limit, the least recently watched `
-        + 'conversions go first; favourites of admins last.'),
+      h('p', { class: 'settings-help' }, `Folder: ${cache.dir || 'not set'}.`),
       wipe);
   };
 
