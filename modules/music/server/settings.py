@@ -2,23 +2,19 @@
 SITE_FIELDS = [
     {"key": "song_merge.enabled", "type": "bool",
      "label": "Keep one copy of a song downloaded twice", "danger": True,
-     "help": "When the library holds a song twice - an upload titled \"Artist - Song\" and the "
-             "YouTube Music track \"Song\", or one title twice - and both are the same recording "
-             "(compared by sound, so remixes and edits stay), the file with the higher audio "
-             "bitrate stays under the title without the artist in it. The other goes to the trash "
-             "(restorable) and its names in playlists become names of the one that stays."},
+     "help": "When two files are the same recording (compared by sound, so remixes and edits "
+             "stay), the one with the higher audio bitrate stays, under the title without the "
+             "artist in it. The other goes to the trash (restorable) and its playlist entries "
+             "move to the one that stays."},
 ]
 
 SONG_COVER_FIELDS = [
     {"key": "song_covers.enabled", "type": "bool",
      "label": "Remake covers that show the wrong frame",
-     "help": "A song's cover was the biggest picture the download could find - usually a frame ten "
-             "seconds in, which on many re-upload channels is still the intro and elsewhere a fade to "
-             "black. This fetches each video again, reads its timeline and takes the cover from a "
-             "moment chosen for that video. Weeks of work at the rate below; it carries on by itself "
-             "across restarts and never runs while a download does. This repairs a one-off "
-             "mistake, so it is meant to be removed once the list below is empty and a scan "
-             "finds nothing more to fix."},
+     "help": "A one-off repair for covers taken ten seconds in, which can show an intro or a fade "
+             "to black: fetches each video again and takes the cover from a moment chosen for that "
+             "video. Weeks of work at the rate below; it carries on across restarts and never runs "
+             "while a download does."},
     {"key": "song_covers.scope", "type": "select",
      "options": ["black", "channels", "all"],
      "labels": {"black": "Only covers that are black",

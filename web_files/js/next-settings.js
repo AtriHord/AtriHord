@@ -411,7 +411,7 @@ async function renderAppearance(view) {
   view.append(
     card('This browser',
       row('Theme', themeGroup, 'For every AtriHord page on this site, in this browser.'),
-      row('File names on tiles', names, 'Folders always show theirs. The Names button in the library toggles the same setting.'),
+      row('File names on tiles', names, 'Folders always show theirs.'),
       row('Tile size', size, 'The row height of the library and share galleries.')),
     card('Your account',
       row('Advanced dashboard', advanced, 'Statistics, pipelines and indexing on the dashboard, for you on every device.')));
@@ -509,8 +509,7 @@ function tokensCard(view, data, countCells) {
   return card('API tokens',
     h('p', { class: 'settings-help' },
       'For apps that cannot sign in through the browser: the phone app, the share shortcut, scripts. ',
-      'Give each its own token, so one can be revoked without breaking the others. ',
-      'A read-only token can only fetch (GET), not change anything.'),
+      'A read-only token can only fetch (GET).'),
     empty, table, newToken, form);
 }
 
@@ -995,9 +994,8 @@ async function renderCharacterBlacklist(view) {
   const exemptBox = card('Exemptions');
   view.append(
     h('p', { class: 'settings-help' },
-      'A blacklisted character is hidden from the character pages. Files showing only blacklisted characters are moved to the trash with a ban, so the downloaders do not fetch them again; a picture that also shows a character not on the list is kept. '
-      + 'The tagger\'s new results are checked every 10 minutes. Removing a character from the list restores nothing; '
-      + 'restore its batch from the trash instead.'),
+      'A blacklisted character is hidden from the character pages. Files showing only blacklisted characters go to the trash with a ban; a picture that also shows a character not on the list is kept. '
+      + 'Removing a character from the list restores nothing: restore its batch from the trash.'),
     addBox, listBox, exemptBox, limits);
 
   // ---- add: type-ahead, preview, confirm
@@ -1245,8 +1243,7 @@ async function renderGpu(view) {
       h('div', {}, h('label', { for: 'gpuEnabled', class: 'gpu-switch-label' }, 'Use the GPU'),
         h('p', { class: 'settings-help' }, d.enabled
           ? 'On. Each task below uses the GPU chosen for it.'
-          : 'Off for the whole system. Nothing is moved to the processor, where it would be some twenty times slower: '
-            + 'each task below waits or is not available until you switch this on again.')),
+          : 'Off for the whole system: each task below waits or is unavailable. Nothing falls back to the processor.')),
       input));
 
     fill(seenBox, h('div', { class: 'gpu-head' }, h('h3', {}, 'GPUs seen'),
@@ -1472,9 +1469,8 @@ async function renderModules(view) {
       core.version ? h('p', { class: 'settings-help' }, 'This server runs AtriHord ', h('strong', {}, core.version),
         core.commit ? ` (commit ${core.commit}).` : '.') : null,
       h('p', { class: 'settings-help' },
-        'Optional features. Most run in the browser only; one marked as server code also runs on this server, ',
-        'from the restart after it is installed. Installing one adds it for everyone on this server; ',
-        'online modules come from ', h('code', {}, `${ov.repo} (${ov.branch})`),
+        'Optional features, added for everyone on this server. One marked as server code starts with the next restart. ',
+        'Online modules come from ', h('code', {}, `${ov.repo} (${ov.branch})`),
         ', and every file is checked against its module list.'),
       ov.unsigned ? h('div', { class: 'settings-alert', role: 'alert' }, h('strong', {}, UNSIGNED[0]), UNSIGNED[1]) : null,
       ov.error ? h('p', { class: 'settings-error' }, ov.error) : null,

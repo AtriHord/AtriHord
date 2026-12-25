@@ -53,10 +53,10 @@
           <button type="button" class="search-chip-opt" data-mode="all">Everything</button>
         </div>
       </div>
-      <button type="button" id="imageSearchBtn" class="search-chip nx-icon-chip" aria-label="Search by image" title="Search by image: find visually similar pictures and related descriptions, characters and faces"><svg class="nx-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5a2 2 0 0 1 2-2h1.6l1.2-1.8h6.4l1.2 1.8H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.3"/></svg></button>
+      <button type="button" id="imageSearchBtn" class="search-chip nx-icon-chip" aria-label="Search by image" title="Search by image"><svg class="nx-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5a2 2 0 0 1 2-2h1.6l1.2-1.8h6.4l1.2 1.8H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.3"/></svg></button>
       <div class="media-filter">
         <button type="button" id="mediaFilterBtn" class="media-filter-btn"
-                aria-expanded="false" title="Filter by media type, orientation, resolution and frame rate">
+                aria-expanded="false" title="Filters">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 7h10M18 7h2M4 12h3M11 12h9M4 17h9M17 17h3"></path>
             <circle cx="16" cy="7" r="2"></circle><circle cx="9" cy="12" r="2"></circle>
@@ -67,12 +67,12 @@
         <div id="mediaFilterPanel" class="media-filter-panel" hidden data-self-managed>
           <div class="mf-cat">
             <div class="mf-cat-head">Media type</div>
-            <div class="mf-note">A GIF answers to both Images and Videos - a library has both kinds of GIF in it. GIFs shows nothing else.</div>
+            <div class="mf-note">A GIF counts as both an image and a video.</div>
             <div class="mf-opts" id="mfKind"></div>
           </div>
           <div class="mf-cat">
             <div class="mf-cat-head">Content</div>
-            <div class="mf-note">Rated by the AI index. Pick several: Safe and Suggestive together are safe for work. A file that is not rated yet matches none of them.</div>
+            <div class="mf-note">Rated by the AI index. Files not rated yet match none.</div>
             <div class="mf-opts" id="mfContent"></div>
           </div>
           <div class="mf-cat">
@@ -85,22 +85,22 @@
           </div>
           <div class="mf-cat">
             <div class="mf-cat-head">Minimum resolution &mdash; either edge</div>
-            <div class="mf-note">Passes if the longest side meets the standard. The union of the two below.</div>
+            <div class="mf-note">The longest side meets the standard.</div>
             <div class="mf-opts" id="mfResAny"></div>
           </div>
           <div class="mf-cat">
             <div class="mf-cat-head">Minimum resolution &mdash; horizontal</div>
-            <div class="mf-note">Width meets the standard: fills a landscape screen edge to edge.</div>
+            <div class="mf-note">The width meets the standard.</div>
             <div class="mf-opts" id="mfResH"></div>
           </div>
           <div class="mf-cat">
             <div class="mf-cat-head">Minimum resolution &mdash; vertical</div>
-            <div class="mf-note">Height meets the standard: fills a portrait screen top to bottom, bars at the sides.</div>
+            <div class="mf-note">The height meets the standard.</div>
             <div class="mf-opts" id="mfResV"></div>
           </div>
           <div class="mf-cat">
             <div class="mf-cat-head">Minimum frame rate</div>
-            <div class="mf-note">Videos only. 29.97 counts as 30 and 59.94 as 60. With a maximum as well it is a band: at least 30 and at most 30 is just 30 fps.</div>
+            <div class="mf-note">Videos only. 29.97 counts as 30 and 59.94 as 60.</div>
             <div class="mf-opts" id="mfFpsMin"></div>
           </div>
           <div class="mf-cat">
@@ -145,7 +145,7 @@
     <nav class="nx-nav" id="nxNav" aria-label="Library">
       <div class="nx-group">
         <button type="button" class="nx-row" id="navTimeline" data-nav="timeline"  title="Every photo and video by date"><svg class="nx-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><span class="nx-label">Timeline</span></button>
-        <button type="button" class="nx-row" id="navExplore" data-nav="explore"  title="People and characters the library knows (places arrive later)"><svg class="nx-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.6 8.4l-2 5.2-5.2 2 2-5.2z"/></svg><span class="nx-label">Explore</span></button>
+        <button type="button" class="nx-row" id="navExplore" data-nav="explore"  title="People and characters the library knows"><svg class="nx-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.6 8.4l-2 5.2-5.2 2 2-5.2z"/></svg><span class="nx-label">Explore</span></button>
         <button type="button" class="nx-row" id="navMap" data-nav="map"  title="Pictures with a GPS position, on a map"><svg class="nx-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6-5.6-6-10.5a6 6 0 0 1 12 0C18 15.4 12 21 12 21z"/><circle cx="12" cy="10.5" r="2.2"/></svg><span class="nx-label">Map</span></button>
         <button type="button" class="nx-row" id="charactersBtn" data-nav="characters"  title="Browse the characters found in the library"><svg class="nx-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.2 14.2c.9 1.3 2.1 2 3.8 2s2.9-.7 3.8-2"/><path d="M9 9.8v.4M15 9.8v.4"/></svg><span class="nx-label">Characters</span></button>
         <button type="button" class="nx-row" id="navShares" data-nav="shares"  title="Share links and pools"><svg class="nx-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg><span class="nx-label">Shares</span></button>
@@ -236,7 +236,7 @@
           <button type="button" id="nxUploadHere" class="select-mode-btn nx-upload-here" data-admin-only
                   title="Upload files into this folder">Upload here</button>
           <button type="button" id="selectModeBtn" class="select-mode-btn" aria-pressed="false"
-                  title="Drag across the tiles to select them (the hover circle and Shift-click work without this)">Drag select</button>
+                  title="Drag across the tiles to select them">Drag select</button>
           <div class="media-sort-bar">
             <label for="mediaSortSelect">Sort</label>
             <select id="mediaSortSelect">
@@ -271,7 +271,7 @@
 
       <div class="card shares-card" id="rootsCard">
         <h2>Libraries</h2>
-        <p class="shares-hint">Add any folder on the server as an extra library alongside Downloads. New libraries are hidden from guests until you tick "Guests". Removing one only drops it from this list - nothing on disk is deleted.</p>
+        <p class="shares-hint">Add any folder on the server as a library. Guests see only the libraries ticked "Guests".</p>
         <div class="shares-pool-create">
           <input type="text" id="newRootName" placeholder="Display name...">
           <input type="text" id="newRootPath" placeholder="/absolute/path/on/server">
@@ -284,7 +284,7 @@
 
       <div class="card shares-card" id="sharesCard">
         <h2>Shares</h2>
-        <p class="shares-hint">Right-click any file or folder to share it by link - no login needed for whoever has the link. Add several files/folders to a pool to share them together under one link.</p>
+        <p class="shares-hint">Right-click a file or folder to share it by link, no login needed. A pool shares several under one link.</p>
         <div class="shares-pool-create">
           <input type="text" id="newPoolLabel" placeholder="New pool name...">
           <button type="button" class="btn" id="createPoolBtn">Create Pool</button>
@@ -355,7 +355,7 @@
         <span class="nx-trash-sum" id="nxTrashSum"></span>
         <button type="button" class="btn btn-quiet" id="nxTrashRefresh">Refresh</button>
       </div>
-      <p class="shares-hint">Deleted files wait here, batch by batch. Restore puts a batch back where it was; Delete forever removes it from the disk for good.</p>
+      <p class="shares-hint">Deleted files wait here, batch by batch.</p>
       <div class="nx-trash-bar">
         <div class="nx-trash-chips" id="nxTrashChips" role="group" aria-label="Where the batches came from"></div>
         <input type="search" class="nx-share-search" id="nxTrashFind" placeholder="Find a file name" aria-label="Find a file name in the trash" autocomplete="off">
@@ -416,7 +416,7 @@
         <div class="nx-up-drop" id="nxUpDrop" tabindex="0" role="button" aria-label="Drop files or folders here, or press Enter to choose files">
           <svg class="nx-ico nx-up-drop-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15.5V4.5M7.5 9L12 4.5 16.5 9M5 19.5h14"/></svg>
           <div class="nx-up-drop-title"><span class="nx-up-drop-desk">Drop files or folders here</span><span class="nx-up-drop-phone">Choose files</span></div>
-          <div class="nx-up-drop-sub">or click to choose files. Nothing is sent until you press Upload.</div>
+          <div class="nx-up-drop-sub">or click to choose files</div>
         </div>
         <div class="nx-up-pick">
           <button type="button" class="btn btn-quiet" id="nxUpPickFiles">Choose files…</button>
@@ -557,9 +557,8 @@
       <div id="deleteFolderWarning" class="alert alert-error" style="display:none;">
         A folder is selected — everything inside it goes too.</div>
       <div id="deleteList" class="delete-list"></div>
-      <p class="delete-hint">Nothing is erased right away: files move to the
-        library’s trash and can be restored until it is emptied. The choice
-        below is about whether the downloader is allowed to fetch them again.</p>
+      <p class="delete-hint">Files move to the library’s trash and can be restored from there.
+        The choice below is whether the downloader may fetch them again.</p>
       <div class="delete-actions">
         <button type="button" id="deleteReleaseBtn" class="btn">
           Delete only now
@@ -583,7 +582,7 @@
       <img id="imageSearchReference" alt="Reference image" hidden>
       <div><label class="btn btn-quiet image-search-upload" for="imageSearchFile">Choose a reference image</label>
         <input type="file" id="imageSearchFile" accept="image/jpeg,image/png,image/webp,image/gif,image/bmp,image/tiff" class="image-search-input">
-        <p>Up to 8 MB. Paste with Ctrl+V or drop a picture here. Or right-click a library picture and choose “Find similar images”.</p>
+        <p>Up to 8 MB. Paste or drop a picture here.</p>
         <p id="imageSearchCaption"></p></div>
     </div>
     <div id="imageSearchTypes" class="image-search-types" role="group" aria-label="Match type">
@@ -621,7 +620,7 @@
   <!--modules:after-->
   <script src="/js/next-select.js?v=6"></script>
   <script src="/js/image-search.js"></script>
-  <script src="/js/next-trash.js?v=3"></script>
+  <script src="/js/next-trash.js?v=4"></script>
   <script src="/js/next-timeline.js?v=1"></script>
   <script src="/js/next-explore.js?v=4"></script>
   <script src="/js/vendor/leaflet.js?v=1"></script>

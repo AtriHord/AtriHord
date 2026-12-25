@@ -5,7 +5,7 @@ window.AtriModules = window.AtriModules || {};
 window.AtriModules.review = {
   id: 'review',
   name: 'Review queue',
-  version: '1.1.0',
+  version: '1.1.1',
   files: [],
   entry: null,
 };

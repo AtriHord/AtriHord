@@ -84,10 +84,9 @@ class Wizard:
         if info["unit"]:
             lines.append("  Service  %s runs it" % info["unit"]["unit"])
         lines += ["", "This installs or updates the part of AtriHord that works on the graphics card: tags, captions, faces, "
-                  "upscaling, Smooth motion, 2D to 3D. It asks what this machine should do, shows the plan with every command "
-                  "that needs root, and only then starts.",
-                  "", "NVIDIA's driver is never installed or changed. Other choices (folder, port, service, the Python to use) "
-                  "are options of install.sh: --help lists them, --plain asks line by line."]
+                  "upscaling, Smooth motion, 2D to 3D. Nothing starts before you have seen the plan.",
+                  "", "NVIDIA's driver is never installed or changed. Folder, port, service and the Python to use are "
+                  "options of install.sh (--help)."]
         got = self.ui.page("This machine", lines, [("next", "Continue"), ("quit", "Quit")], back=False)
         return ui.NEXT if got == "next" else ui.QUIT
 
@@ -122,7 +121,7 @@ class Wizard:
             return ("Ticked as well, because it is needed: %s" if me["on"] else "Unticked as well, because it needs this: %s") % ", ".join(moved) if moved else ""
 
         got = self.ui.checklist("What should this machine do for AtriHord?",
-                                ["Tick what you want. Sizes are the downloads; the plan shows the disk space."], items, follow)
+                                ["Sizes are the downloads; the plan shows the disk space."], items, follow)
         if got in (ui.BACK, ui.QUIT):
             return got
         self.picked = ins.with_needs(got)
@@ -284,7 +283,7 @@ class Wizard:
             shown += ["", ("  Left out, because the licence was not accepted: %s" % "; ".join(self.title(f) for f in left_out), "warn")]
         shown += ["", "Nothing is changed before you choose Install."]
         if any(line.lstrip().startswith("sudo ") for line in lines):
-            shown.append("sudo asks for your password on the next screen. You type it there; it goes to sudo and is not kept.")
+            shown.append("sudo asks for your password on the next screen; it is not kept.")
         got = self.ui.page("The plan", shown, [("go", "Install"), ("back", "Back"), ("quit", "Quit")])
         if got == "go":
             return ui.NEXT
