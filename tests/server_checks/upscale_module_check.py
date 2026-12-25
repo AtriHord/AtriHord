@@ -130,7 +130,7 @@ for name in ("app", "CONFIG", "DEFAULT_CONFIG", "SETTINGS_SCHEMA"):
 app = ns["app"]
 
 # ================================================================ without the module
-EXPORTS = next(kw.value for n in tree.body if isinstance(n, ast.Assign) and n.targets[0].id == "MODULES"
+EXPORTS = next(kw.value for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "MODULES"
                for kw in n.value.keywords if kw.arg == "exports")
 routes = [d.args[0].value for f in defs.values() if isinstance(f, ast.FunctionDef) for d in f.decorator_list
           if isinstance(d, ast.Call) and getattr(d.func, "attr", "") == "route" and "upscale" in str(d.args[0].value)]

@@ -11,6 +11,7 @@ restart. No network.
 import ast
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -25,6 +26,12 @@ import module_manager  # noqa: E402
 import worker_features  # noqa: E402
 
 SRC = open(SERVER, encoding="utf-8").read()
+
+# APP_VERSION and APP_COMMIT as the server sets them: read_version, taken out of server.py, on this checkout.
+_reader = next(n for n in ast.parse(SRC).body if isinstance(n, ast.FunctionDef) and n.name == "read_version")
+_space = {"os": os, "re": re}
+exec(compile(ast.Module(body=[_reader], type_ignores=[]), "server.py", "exec"), _space)
+APP_VERSION, APP_COMMIT = _space["read_version"](os.path.dirname(SERVER))
 FAILS = []
 
 
@@ -163,7 +170,8 @@ def boot():
           "login_redirect_for": None, "resolve_media_path": None, "send_media_file": None,
           "SETTINGS_SCHEMA": [{"id": "general", "title": "General", "fields": []}], "DEFAULT_CONFIG": {}, "CONFIG": {},
           "SETTINGS_READERS": {}, "SETTINGS_CHECKS": [], "worker_features": worker_features,
-          "worker_call": lambda path: (WORKER["asked"].append(path), WORKER["answer"])[1]}
+          "worker_call": lambda path: (WORKER["asked"].append(path), WORKER["answer"])[1],
+          "APP_VERSION": APP_VERSION, "APP_COMMIT": APP_COMMIT}
     for name in EXPORTS.values():           # the rest of what server.py exports: not used by the modules of this check
         ns.setdefault(name, None)
     exec(compile(ASK, "server.py:asking modules", "exec"), ns)
