@@ -46,6 +46,10 @@ reads it at start-up and reports it as `last_restart` (outcome `drained`,
 `deadline` or `forced`, and what was cut off). Check:
 `tests/server_checks/restart_check.py`.
 
+An ordinary restart needs systemd to start the server again. Only an update of AtriHord itself, or going back,
+restarts a server that systemd does not run: `RESTART.request(..., again=True)`, and the last lines of `server.py`
+call `core_update.start_again()`. A plain SIGTERM or Ctrl-C always stops it.
+
 ## Optional modules
 
 `modules/<id>/` is a module's source; `module_manager.py` installs it (CLI, `install.sh`, Settings → Modules):
@@ -101,7 +105,7 @@ through `module_running(id)`, `module_feature(name)` (what a module gave with `c
 `modules_emit(event, ...)`; every background thread of `server.py` is started in one block after
 `MODULES.load_all()`, because that work calls into modules. What a module needs on the host is declared in
 `module.json` (`needs`, `setup`) and handled by `module_setup.py`. The server never runs sudo and must never get a
-sudoers rule; only `module_manager.py setup`, run by a person at a terminal, does. A module with something missing
+sudoers rule; only `module_manager.py setup` and `core_update.py setup`, run by a person at a terminal, do. A module with something missing
 waits and its old version keeps running (check: `module_setup_check.py`). What a module needs from the GPU worker
 is `"worker"` / `"worker_extra"` in `module.json`, with the feature ids of `vision/features.json`; Settings shows
 which of them the worker has (`GET /v1/features` there) and the `vision/install.sh --features ...` line for the GPU
@@ -119,12 +123,51 @@ else 409) and the CLI's `--unsigned` or typed yes may pass; never pass it from c
 Design and phases: `SERVER_MODULES_PLAN.md`. Checks: `module_host_check.py`, `modules_server_check.py`,
 `module_manager_check.py`.
 
+The online list follows the channel of the updates (`online_source()` in `module_manager.py`): on `release` it is read
+from the commit that the release's `core.json` names, on `latest` from `main`, and `MEDIA_MODULES_URL` wins over both.
+The files come from the same place as the list (`index["base"]`). While there is no release, modules install from
+the server's own `modules/` folder only.
+
 ## Version
 
 `VERSION` (one line) is the server's version; `read_version` in `server.py` reads it once at start, with the commit
-from `.git` when there is one, and `/api/me` hands both to the pages (`nxVersion` in `media.html`, top left). Raise
-it in the commit that changes what the server does: the last number for a fix, the middle one for a feature. Check:
-`version_check.py`.
+from `.git` when there is one, and `/api/me` hands both to the pages (`nxVersion` in `media.html`, top left). Do not raise the last number: `.github/workflows/release.yml` does that on every push to `main` (`tools/release.py`)
+and commits `core.json`, the list servers update from. Raise the middle or first number by hand, in the commit of a
+feature or a bigger change; the Action keeps it. Pull before the next push. The Action never signs, and the key must
+never go to GitHub. Checks: `version_check.py`, `release_check.py`.
+
+## Updates of AtriHord itself
+
+`core_update.py` (Settings → Update, `/api/core/update`, `/api/core/back`, CLI) installs what `core.json` names:
+version, commit, and a hash of every file, signed with the modules' key. An unsigned list needs a person's yes every
+time (`unsigned_ok`); never pass it from code that nobody asked. `fetch()` verifies everything into
+`core_update_files/` while the server runs. `at_start()`, the first lines of `server.py`, swaps the files and starts
+the process again; `confirm()`, right before `app.run`, keeps them. A start that finds an unconfirmed update goes
+back. Without systemd a second process (`_watch`) gives that start. Keep the top of `core_update.py` free of AtriHord
+imports, and `core_update_state.json` readable by the next version.
+
+Two channels (`core_update.channel` in `config.json`): `release`, the default, reads the list on the branch
+`release`; `latest` reads the one on `main`. Only a higher version is ever offered. A release is made by hand: sign
+what is on `main` (`tools/publish_core.py --key`, commit, push), then `tools/release.py --promote --push`. That moves
+`release` forward to a commit whose list describes it. Never commit on that branch or force it.
+
+A new system package goes into `system_packages.txt`, which `install.sh`, its full screen and updates all read. A new
+file or folder the server writes goes into `.gitignore` and into `FORBIDDEN_NAMES` or `FORBIDDEN_DIRS`, so that no
+update writes over it. Checks: `core_update_check.py`, `modules_server_check.py`, `release_check.py`.
+
+## Where the data goes, and the worker question of the installer
+
+`install_storage.py` is the storage stage of `install.sh`: its options, `--plain` and the full screen all use it. It
+writes `atrihord.env` (which `server.py` loads at start) and `ai_data_dir` in `config.json`, and makes
+`web_files/downloads` a link when the library is somewhere else, because the indexer and the Pixiv sync look there.
+It moves no data; it prints the command. Updates never touch the link or what it points to. `server.py` does not
+start when the link leads nowhere, so that nothing is downloaded beside a drive that is not mounted.
+
+The installer may write `config.json` while the server runs: every write of it in `server.py` goes through
+`_save_config()`, which keeps the `ai_data_dir` of the file. A new folder setting is a row of `SETTINGS` there.
+
+The installer also asks whether the GPU worker goes on the same machine (`--worker`, `--no-worker`) and then runs
+`vision/install.sh`. Checks: `install_wizard_check.py`, `storage_server_check.py`, `worker_status_check.py`.
 
 ## Settings and the GPU
 
