@@ -4,7 +4,8 @@
 
 No network, nothing outside a temp folder is written: a local HTTP server stands in for the online repo, serving a
 copy of modules/ signed with a throwaway key. Covers: the RFC 8032 vectors, local install / update / remove, the
-online install, and that a tampered file, a tampered index, a foreign key and hostile paths are all refused.
+online install, that a tampered file and hostile paths are refused, and that a list which is not signed (changed
+after signing, a foreign key, no signature) installs nothing without the word that it is wanted all the same.
 """
 import base64
 import contextlib
@@ -155,17 +156,87 @@ try:
     check(open(os.path.join(mm.INSTALL_DIR, "visualizer", "visualizer.js"), "rb").read() == before, "a refused update leaves the installed copy alone")
     open(vf, "wb").write(orig)
 
-    # the index changed after signing -> refused
+    check(idx["unsigned"] is None and got["unsigned"] is None and mm.overview()["unsigned"] is None,
+          "a signed list is not marked, nor what was installed from it")
+    refused(lambda: mm.check_index(publish(good), None), "check_index without a signature, when not told to take one", "not signed")
+
+    # ---- a list that is not signed: read, marked, and nothing installs from it without a yes ---------------------
+    def not_signed(what, needle):
+        idx = mm.online_index(force=True)
+        check(needle in (idx["unsigned"] or ""), "%s: the list is read and marked (%s)" % (what, idx["unsigned"]))
+        check(mm.overview()["unsigned"] == idx["unsigned"], "%s: the overview says so" % what)
+        mm.remove("visualizer")
+        try:
+            mm.install_online("visualizer")
+        except mm.Unsigned as e:
+            check(e.why == idx["unsigned"] and "not signed" in str(e), "%s: an install is refused, and says why" % what)
+        else:
+            raise SystemExit("FAIL: not refused: an install from a list that is not signed (%s)" % what)
+        refused(lambda: mm.install_online("visualizer", index=idx), "%s: also with the list handed in" % what, "not signed")
+        check("visualizer" not in mm.installed(), "%s: nothing was installed" % what)
+        got = mm.install_online("visualizer", unsigned_ok=True)
+        check(got["unsigned"] == idx["unsigned"] and "visualizer" in mm.installed(),
+              "%s: with the word that it is wanted it installs, and the result says where it came from" % what)
+
+    # the index changed after signing
     raw = publish(good)
     with open(os.path.join(repo, "modules", "index.json"), "wb") as f:
         f.write(raw.replace(b'"format": 1', b'"format": 1 '))
-    refused(lambda: mm.online_index(force=True), "an index changed after signing", "not signed")
+    not_signed("an index changed after signing", "not the maintainer's")
 
-    # signed by another key -> refused
+    # signed by another key
     publish(good)
     mm.PUBKEY_HEX = ed.public_key(os.urandom(32)).hex()
-    refused(lambda: mm.online_index(force=True), "an index signed by a foreign key", "not signed")
+    not_signed("an index signed by a foreign key", "not the maintainer's")
+    mm.PUBKEY_HEX = "not a key"
+    not_signed("a server without a valid key", "MEDIA_MODULES_PUBKEY")
     mm.PUBKEY_HEX = pub
+
+    # no signature at all, and one that is not base64
+    os.remove(os.path.join(repo, "modules", "index.json.sig"))
+    not_signed("an index without a signature", "no signature")
+    open(os.path.join(repo, "modules", "index.json.sig"), "w").write("not base64 !!")
+    not_signed("a signature that is not base64", "not the maintainer's")
+
+    # what the files must be still holds for a list that is not signed
+    os.remove(os.path.join(repo, "modules", "index.json.sig"))
+    open(vf, "ab").write(b"\n// evil\n")
+    refused(lambda: mm.install_online("visualizer", index=mm.online_index(force=True), unsigned_ok=True),
+            "a file that is not the one in the unsigned list", "does not match")
+    open(vf, "wb").write(orig)
+
+    # the command line: the warning, and no install without --unsigned where nobody can be asked
+    def cli(*argv):
+        out, err, real_in = io.StringIO(), io.StringIO(), sys.stdin
+        sys.stdin = io.StringIO("")                  # not a terminal
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = mm._main(list(argv) + ([] if argv[0] == "list" else ["--as-me"]))
+        finally:
+            sys.stdin = real_in
+        return code, out.getvalue(), err.getvalue()
+
+    mm.remove("visualizer")
+    code, out, err = cli("install", "visualizer", "--online")
+    check(code == 1 and "WARNING: " + mm.UNSIGNED_WARNING in err and "--unsigned" in err
+          and "visualizer" not in mm.installed(), "CLI: an unsigned list warns and installs nothing by itself (%r)" % err)
+    code, out, err = cli("install", "visualizer", "--online", "--unsigned")
+    check(code == 0 and "WARNING: " + mm.UNSIGNED_WARNING in err and "not verified" in out
+          and "visualizer" in mm.installed(), "CLI: --unsigned installs, under the same warning (%r %r)" % (out, err))
+    code, out, err = cli("update", "visualizer")
+    check(code == 1 and "--unsigned" in err, "CLI: update asks for the same word")
+    code, out, err = cli("update", "visualizer", "--unsigned")
+    check(code == 0 and "not verified" in out, "CLI: update --unsigned")
+    code, out, err = cli("list", "--online")
+    check(code == 0 and mm.UNSIGNED_WARNING in err, "CLI: list --online names an unsigned list")
+    publish(good)
+    mm.online_index(force=True)                      # a process of its own would read it anew
+    # the page keeps the words as two strings: the first sentence is the heading of its warning box
+    page = open(os.path.join(ROOT, "web_files", "js", "next-settings.js"), encoding="utf-8").read().replace("\\'", "'")
+    first, rest = mm.UNSIGNED_WARNING.split(". ", 1)
+    check("'%s.'" % first in page and "'%s'" % rest in page, "Settings shows the same warning as the command line")
+    code, out, err = cli("install", "visualizer", "--online")
+    check(code == 0 and "WARNING" not in err and "not verified" not in out, "CLI: a signed list installs without a word of it")
 
     # a signed index with a hostile path is still refused
     hostile = json.loads(json.dumps(good))
@@ -175,6 +246,8 @@ try:
     e["sizes"]["../../../server.py"] = 1
     publish(hostile)
     refused(lambda: mm.online_index(force=True), "a signed index with a hostile path", "bad file name")
+    os.remove(os.path.join(repo, "modules", "index.json.sig"))
+    refused(lambda: mm.online_index(force=True), "... and an unsigned one with it", "bad file name")
 
     # ---- a module with server code, from the online repo (SERVER_MODULES_PLAN.md) --------------------------------
     sdir = os.path.join(repo, "modules", "srvmod")
@@ -249,13 +322,28 @@ try:
     check(legacy["format"] == 1 and sorted(legacy["modules"]) == old_kind
           and "visualizer" in old_kind and "srvmod" not in old_kind,
           "publish: index.json leaves out the modules with server code")
-    check(mm.online_index(force=True)["format"] == 2, "... and what it published is accepted")
+    check(mm.online_index(force=True)["format"] == 2 and mm.online_index()["unsigned"] is None, "... and what it published is accepted")
+    # --unsigned: index2.json alone, without a signature; the old list and its signature stay
+    legacy_before = [open(os.path.join(folder, n), "rb").read() for n in ("index.json", "index.json.sig")]
+    mm.SOURCE_DIR, sys.argv = folder, ["publish_modules.py", "--unsigned"]
+    try:
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            publish_modules.main()
+    finally:
+        mm.SOURCE_DIR, sys.argv = real_source, real_argv
+    check(not os.path.exists(os.path.join(folder, "index2.json.sig")) and "NOT SIGNED" in said.getvalue()
+          and sorted(json.load(open(os.path.join(folder, "index2.json")))["modules"]) == every,
+          "publish --unsigned: index2.json without a signature, and it says so")
+    check([open(os.path.join(folder, n), "rb").read() for n in ("index.json", "index.json.sig")] == legacy_before,
+          "... index.json and its signature are left alone")
+    check(mm.online_index(force=True)["unsigned"] == "it has no signature", "... and an install reads it as not signed")
     os.remove(os.path.join(repo, "modules", "index2.json"))
-    check(mm.online_index(force=True)["format"] == 1, "... both lists")
+    check(mm.online_index(force=True)["format"] == 1 and mm.online_index()["unsigned"] is None, "... both lists")
 
     srv.shutdown()
 
-    # the real published lists (those present) are signed by the key in module_manager.py
+    # the real published lists (those present): signed by the key in module_manager.py, or published without a
+    # signature (tools/publish_modules.py --unsigned), never with a signature that is not the key's
     import importlib
     fresh = importlib.reload(mm)
     for name in (fresh.LEGACY_INDEX_NAME, fresh.INDEX_NAME):
@@ -263,9 +351,12 @@ try:
         if not os.path.isfile(real):
             continue
         raw = open(real, "rb").read()
-        sig = open(real + ".sig").read()
-        fresh.check_index(raw, sig)
-        check(True, "modules/%s verifies with the embedded public key" % name)
+        if os.path.isfile(real + ".sig"):
+            fresh.check_index(raw, open(real + ".sig").read())
+            check(True, "modules/%s verifies with the embedded public key" % name)
+        else:
+            check(name == fresh.INDEX_NAME and fresh.check_index(raw, None, unsigned_ok=True)["unsigned"] == "it has no signature",
+                  "modules/%s has no signature: only index2.json may be published like that" % name)
         for mid, ent in json.loads(raw)["modules"].items():
             for rel in ent["files"]:
                 data = open(os.path.join(fresh.SOURCE_DIR, mid, *rel.split("/")), "rb").read()

@@ -1170,7 +1170,8 @@ async function renderCharacterBlacklist(view) {
 
 // Optional modules (module_manager.py, MODULE_SYSTEM_PLAN.md): browser-only feature folders such as the music
 // visualizer. Installed ones live in web_files/js/modules/; the online repo's list is signed, and the server checks
-// the signature and every file before it installs anything.
+// the signature and every file before it installs anything. A list that is not signed is said so above the table,
+// and every install from it asks first (renderModules); the server refuses one that comes without that yes.
 // -------------------------------------------------------------------- gpu --
 // The switch, the GPUs the vision worker sees, and which one does which job (gpu_control.py). Every change
 // is stored at once - there is no Save, a switch that needs one more click is not a switch.
@@ -1365,24 +1366,50 @@ async function renderModules(view) {
     button.disabled = true;
     try { draw(await api('GET', url)); } catch (err) { toast(`Not done: ${err.message}`, 'error'); button.disabled = false; }
   };
+  // The online list is not signed by the maintainer's key (ov.unsigned): nothing installs from it before the admin
+  // has read the warning and said yes. The server answers 409 to an install without "unsigned": true.
+  // The words are module_manager.UNSIGNED_WARNING.
+  const UNSIGNED = ['The upstream Github repository\'s module list is currently not properly signed.',
+    'The identity of the uploader is not verified. Proceed at your own risk.'];
+  const install = async (button, ov, m, from, ver, said) => {
+    let why = from === 'online' ? ov.unsigned : null;
+    button.disabled = true;
+    for (;;) {
+      if (why && !window.confirm(`${UNSIGNED.join(' ')}\n\nInstall "${m.name}" ${ver}?`)) break;
+      try {
+        const out = await api('POST', `/api/modules/${m.id}/install`, why ? { source: from, unsigned: true } : { source: from });
+        toast(said(out) + (why ? ' (not verified)' : ''), why ? 'error' : undefined);
+        draw(out.overview);
+        return;
+      } catch (err) {
+        // The list lost its signature after this page read it: ask now, then send it again.
+        if (!why && err.status === 409 && err.data && err.data.unsigned) { why = err.data.unsigned; continue; }
+        toast(`Not done: ${err.message}`, 'error');
+        break;
+      }
+    }
+    button.disabled = false;
+  };
   const draw = (ov) => {
     const rows = (ov.modules || []).map((m) => {
       const buttons = [];
-      const from = m.available ? 'online' : (m.local ? 'local' : null);
-      const ver = m.available || m.local;
+      // The same version from this server's own folder goes before one from a list that is not signed.
+      const from = m.available && !(ov.unsigned && m.local === m.available) ? 'online' : (m.local ? 'local' : null);
+      const ver = from === 'local' ? m.local : (m.available || m.local);
+      const mark = from === 'online' && ov.unsigned ? ', not signed' : '';
       // A module with server code is not in place after an install: it waits for the next start of the server.
       const p = m.pending;
       const waitsIn = p && p.action === 'install';
       const said = (o) => (o.pending ? `${m.name} ${o.installed}: starts with the next restart of the server`
         : `${m.name} ${o.installed} installed`);
       if (!m.installed && !waitsIn && from) {
-        const b = h('button', { type: 'button', class: 'btn', text: `Install ${ver}` });
-        b.addEventListener('click', () => act(b, 'POST', `/api/modules/${m.id}/install`, { source: from }, said));
+        const b = h('button', { type: 'button', class: 'btn', text: `Install ${ver}${mark}` });
+        b.addEventListener('click', () => install(b, ov, m, from, ver, said));
         buttons.push(b);
       }
       if ((m.installed || waitsIn) && (m.update || m.broken) && from) {
-        const b = h('button', { type: 'button', class: 'btn', text: m.broken ? `Repair (${ver})` : `Update to ${ver}` });
-        b.addEventListener('click', () => act(b, 'POST', `/api/modules/${m.id}/install`, { source: from }, said));
+        const b = h('button', { type: 'button', class: 'btn', text: m.broken ? `Repair (${ver}${mark})` : `Update to ${ver}${mark}` });
+        b.addEventListener('click', () => install(b, ov, m, from, ver, said));
         buttons.push(b);
       }
       // Also for a server part without its browser half, and for an install that only waits (Remove drops it).
@@ -1445,7 +1472,8 @@ async function renderModules(view) {
         'Optional features. Most run in the browser only; one marked as server code also runs on this server, ',
         'from the restart after it is installed. Installing one adds it for everyone on this server; ',
         'online modules come from ', h('code', {}, `${ov.repo} (${ov.branch})`),
-        ' and are only installed when their signature and every file check out.'),
+        ', and every file is checked against its module list.'),
+      ov.unsigned ? h('div', { class: 'settings-alert', role: 'alert' }, h('strong', {}, UNSIGNED[0]), UNSIGNED[1]) : null,
       ov.error ? h('p', { class: 'settings-error' }, ov.error) : null,
       ov.online_error ? h('p', { class: 'settings-error' }, `Online repo: ${ov.online_error}`) : null,
       (ov.restart_needed || []).length ? h('p', { class: 'settings-help' },

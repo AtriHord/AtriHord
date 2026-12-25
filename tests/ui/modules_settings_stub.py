@@ -11,6 +11,9 @@ through module_manager. Installs go into a temp folder; the "online repo" is thi
 No module code runs here. A module with server code waits for a restart, like on the real server; open
 /stub/restart to play that restart (what waits is put in place) and look at the page again.
 
+/stub/sign?none (the list has no signature), ?wrong (one that is not the key's) or ?ok plays an online list that is
+not signed: the page warns, and every install from it asks first.
+
 The GPU worker is a made-up answer; /stub/worker?ok (has everything), ?none (lacks everything), ?dll, or a state of
 server.py's worker_call (?not_configured, ?unavailable, ?unreachable, ?refused) changes it.
 """
@@ -43,6 +46,10 @@ def overview():
 
 
 WORKER = {"is": "none"}
+SIGN = {"is": "ok"}
+WRONG_SIG = os.path.join(TMP, "wrong.sig")
+with open(WRONG_SIG, "w") as f:
+    f.write("A" * 86 + "==\n")
 
 
 def worker_answer(state):
@@ -62,6 +69,8 @@ class H(SimpleHTTPRequestHandler):
     def translate_path(self, path):
         if path.startswith("/modules-src/"):
             rel = path[len("/modules-src/"):].split("?")[0]
+            if rel.endswith(".sig") and SIGN["is"] != "ok":
+                return WRONG_SIG if SIGN["is"] == "wrong" else os.path.join(TMP, "no-such-file")
             return os.path.join(ROOT, "modules", *rel.split("/"))
         return super().translate_path(path)
 
@@ -88,6 +97,13 @@ class H(SimpleHTTPRequestHandler):
         if self.path.startswith("/stub/worker?"):
             WORKER["is"] = self.path.split("?", 1)[1]
             return self._json(200, WORKER)
+        if self.path.startswith("/stub/sign?"):
+            SIGN["is"] = self.path.split("?", 1)[1]
+            try:
+                mm.online_index(force=True)
+            except mm.ModuleError:
+                pass
+            return self._json(200, SIGN)
         if self.path == "/stub/restart":
             return self._json(200, {"put in place": mm.apply_pending()})
         return super().do_GET()
@@ -106,7 +122,10 @@ class H(SimpleHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(n) or b"{}")
         try:
-            got = mm.install_local(m.group(1)) if body.get("source") == "local" else mm.install_online(m.group(1))
+            got = (mm.install_local(m.group(1)) if body.get("source") == "local"
+                   else mm.install_online(m.group(1), unsigned_ok=body.get("unsigned") is True))
+        except mm.Unsigned as e:
+            return self._json(409, {"error": str(e), "unsigned": e.why})
         except mm.ModuleError as e:
             return self._json(400, {"error": str(e)})
         return self._json(200, {"installed": got.get("version"), "pending": m.group(1) in mm.pending(),

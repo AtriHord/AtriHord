@@ -406,6 +406,14 @@ module unchanged (S7). S8 is what the owner asked for on top:
    points `MEDIA_MODULES_URL` / `MEDIA_MODULES_PUBKEY` elsewhere takes that source's risk knowingly.
    Kept as conditions: server code starts only with a restart, and Settings → Modules says "runs code on the server"
    before the install.
+   **Changed 2026-12-25 (owner): a list that is not signed installs too, under a warning.** A list without a
+   signature, or with one that is not the key's, is read and marked (`index["unsigned"]`, the overview's `unsigned`).
+   Nothing installs from it by itself: Settings shows a warning above the table and asks before every install or
+   update, and the server answers 409 to an install without `"unsigned": true`; the CLI prints the warning and
+   wants `--unsigned` or a typed yes. The files are still checked against the list's hashes, and the conditions
+   above stay. What is given up: with such a list nothing says who wrote it, so whoever can change the branch the
+   installs read from decides what is installed. `tools/publish_modules.py --unsigned` writes such a list
+   (`index2.json` alone; `index.json` stays signed for older installs, which refuse an unsigned list).
 
 Still open, with recommendations:
 

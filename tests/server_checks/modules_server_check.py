@@ -303,6 +303,31 @@ try:
     row = next(m for m in c.get("/api/modules").get_json()["modules"] if m["id"] == "echo")
     check("... and a module that fails at saying it can still be removed: the note is empty", row["leaves"] == "", row)
     check("the unreachable online repo is reported, not fatal", "offline" in (ov["online_error"] or ""), ov["online_error"])
+    check("... and no list is not an unsigned list", ov["unsigned"] is None, ov["unsigned"])
+
+    # ---- an online list that is not signed: only with the admin's yes ---------------------------------------------
+    asked = []
+
+    def from_unsigned_list(mid, index=None, unsigned_ok=False):
+        asked.append(unsigned_ok)
+        if not unsigned_ok:
+            raise mm.Unsigned("it has no signature")
+        return {"id": mid, "version": "9.9.9", "unsigned": "it has no signature"}
+
+    real_install, mm.install_online = mm.install_online, from_unsigned_list
+    try:
+        r = c.post("/api/modules/echo/install", json={"source": "online"})
+        check("an install from an unsigned list is refused with 409 and what is wrong with the signature",
+              r.status_code == 409 and r.get_json()["unsigned"] == "it has no signature" and "not signed" in r.get_json()["error"], r.get_json())
+        for word in ("yes", 1, "true"):
+            c.post("/api/modules/echo/install", json={"source": "online", "unsigned": word})
+        check("... and only true is the yes", asked == [False] * 4, asked)
+        r = c.post("/api/modules/echo/install", json={"source": "online", "unsigned": True})
+        check("with the yes it goes through", r.status_code == 200 and r.get_json()["installed"] == "9.9.9" and asked[-1] is True, r.get_json())
+        check("... and a local install never asks", c.post("/api/modules/echo/install", json={"source": "local", "unsigned": True}).status_code == 200
+              and len(asked) == 5, asked)
+    finally:
+        mm.install_online = real_install
     defined = set()
     for node in ast.parse(SRC).body:
         if isinstance(node, (ast.FunctionDef, ast.ClassDef)):

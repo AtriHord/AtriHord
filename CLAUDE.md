@@ -108,6 +108,9 @@ which of them the worker has (`GET /v1/features` there) and the `vision/install.
 machine (`worker_features.py`, check `worker_features_check.py`; the installer's own check is
 `tests/vision/install_check.py`). The signed online list is `modules/index2.json`; `modules/index.json`
 is the same without modules that have server code, for older installs (`tools/publish_modules.py` writes both).
+A list that is not signed is read and marked (`index["unsigned"]`), and an install from it needs a person's yes to
+a warning every time: `install_online(..., unsigned_ok=True)`, which only the Settings dialog (`"unsigned": true`,
+else 409) and the CLI's `--unsigned` or typed yes may pass; never pass it from code that nobody asked.
 Design and phases: `SERVER_MODULES_PLAN.md`. Checks: `module_host_check.py`, `modules_server_check.py`,
 `module_manager_check.py`.
 

@@ -7961,7 +7961,8 @@ def named_folder_rules(entries):
 
 # Optional modules (MODULE_SYSTEM_PLAN.md, module_manager.py): feature folders installed into
 # web_files/js/modules/<id>/. Online installs come from the signed index of the GitHub repo; module_manager checks the
-# signature and every file's hash before anything is written, and swaps a module in with one rename.
+# signature and every file's hash before anything is written, and swaps a module in with one rename. From a list
+# that is not signed it installs only with the admin's yes to the warning (the overview's "unsigned", 409 below).
 # A module may carry server code (SERVER_MODULES_PLAN.md): module_manager lets an install, update or removal of such
 # a module wait, and MODULES (module_host.py, made at the end of this file) puts it in place and loads it at the next
 # start. Installing or removing one here therefore only changes what the next restart does; each row's "pending" and
@@ -8014,14 +8015,25 @@ def modules_overview():
 @app.route("/api/modules/<mid>/install", methods=["POST"])
 @require_admin
 def modules_install(mid):
-    """Body {"source": "online" | "local"}: install or update from the online repo (default) or this checkout."""
-    source = (request.get_json(silent=True) or {}).get("source", "online")
+    """Body {"source": "online" | "local"}: install or update from the online repo (default) or this checkout.
+    When the online list is not signed by the maintainer's key the answer is 409 with "unsigned" (what is wrong with
+    the signature) and nothing is installed, unless the body has "unsigned": true: the admin read the warning that
+    Settings shows and wants it all the same."""
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    source = body.get("source", "online")
     try:
-        m = module_manager.install_local(mid) if source == "local" else module_manager.install_online(mid)
+        m = (module_manager.install_local(mid) if source == "local"
+             else module_manager.install_online(mid, unsigned_ok=body.get("unsigned") is True))
+    except module_manager.Unsigned as e:
+        return jsonify({"error": str(e), "unsigned": e.why}), 409
     except module_manager.ModuleError as e:
         return jsonify({"error": str(e)}), 400
-    app.logger.info("module %s %s installed (%s) by %s", mid, m.get("version"), source,
-                    (get_authenticated_user() or {}).get("username", "?"))
+    who = (get_authenticated_user() or {}).get("username", "?")
+    app.logger.info("module %s %s installed (%s) by %s", mid, m.get("version"), source, who)
+    if source != "local" and m.get("unsigned"):
+        print(f"[Warning] module {mid} {m.get('version')} was installed by {who} from a list that is NOT SIGNED "
+              f"({m['unsigned']})", flush=True)
     # "pending": it has server code (or replaces a module that has), so it is put in place at the next start.
     return jsonify({"installed": m.get("version"), "pending": mid in module_manager.pending(),
                     "overview": modules_overview_now()})

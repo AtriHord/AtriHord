@@ -29,7 +29,8 @@ MEDIA_SINGLE_USER=me venv/bin/python server.py
 `install.sh` does what the manual steps did (`apt install python3-venv ffmpeg git`, `python3 -m venv venv`,
 `venv/bin/pip install -r requirements.txt`) and then offers the **optional modules** (for now the music
 visualizer). Unattended: `./install.sh --modules visualizer` (or `all` / `none`). Modules can be added, updated
-or removed later in Settings → Server → Modules, from the signed list in the online repo, or with
+or removed later in Settings → Server → Modules, from the signed list in the online repo (a list that is not signed
+installs only after a warning and your yes), or with
 `python3 module_manager.py list|install|update|remove` (see `modules/README.md`). A module that needs something from
 root says so there; `python3 module_manager.py setup` shows it and asks before it uses `sudo`. The server itself never
 does: do not give its account a sudo rule, because the code of every installed module runs as that account.

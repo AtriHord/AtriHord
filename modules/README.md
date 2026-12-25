@@ -17,6 +17,12 @@ from a repo without an `index2.json`). Regenerate them with
 `python3 tools/publish_modules.py --key <secret key file>` after changing a module, and raise its `version`.
 See MODULE_SYSTEM_PLAN.md.
 
+Without the key, `python3 tools/publish_modules.py --unsigned` writes `index2.json` alone, with no signature. A
+server installs from a list that is not signed too, but never by itself: Settings → Modules shows a warning above
+the table and asks before every install or update, and `module_manager.py install --online` / `update` print the
+warning and want `--unsigned` or a typed yes. Every file is still checked against the list; what is missing is the
+proof of who wrote the list, so whoever can change the branch decides what gets installed.
+
 ## When a module needs something on the host
 
 Only modules with server code. Say it in `module.json`; the rules are in SERVER_MODULES_PLAN.md ("What a module needs on the
