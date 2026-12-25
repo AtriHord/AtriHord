@@ -9,7 +9,9 @@ served) and are loaded by server.py at its next start (module_host.py), never wh
 or removal of such a module waits in server_modules/.pending/ and server.py puts it in place when it starts
 (apply_pending), both halves together. Two sources:
   - the local checkout (modules/<id>/), used by install.sh, no network;
-  - the online repo (GitHub, raw files of a branch): modules/index2.json lists every module with each file's
+  - the online repo (GitHub), read where the server's own updates come from (core_update.py, the channel an admin
+    chose): on "release" from the commit of the last release, so that no module is newer than the AtriHord this
+    server can have, on "latest" from main. modules/index2.json lists every module with each file's
     SHA-256 and size and is signed (index2.json.sig, Ed25519). The signature is checked against the public key
     below before anything is downloaded, then every file against its hash, so neither a hijacked branch nor a
     tampered download can bring code onto the server. modules/index.json is the same list without the modules
@@ -62,10 +64,11 @@ REMOVED_DIR = os.path.join(INSTALL_DIR, ".removed")       # removed modules, kep
 
 REPO = os.environ.get("MEDIA_MODULES_REPO", "AtriHord/AtriHord").strip()
 BRANCH = os.environ.get("MEDIA_MODULES_BRANCH", "main").strip()
-# Where index.json and the module folders are read from; by default the raw files of REPO/BRANCH on GitHub. A mirror
-# or a test server can stand in (it must serve the same signed files; the signature is what is trusted, not the host).
-BASE_URL = (os.environ.get("MEDIA_MODULES_URL", "").strip()
-            or "https://raw.githubusercontent.com/%s/%s/modules/" % (REPO, BRANCH))
+# Where index.json and the module folders are read from on the channel "latest": the raw files of REPO/BRANCH on
+# GitHub. A mirror or a test server can stand in, on both channels then (it must serve the same signed files; the
+# signature is what is trusted, not the host). online_source() has the rest.
+MAIN_URL = "https://raw.githubusercontent.com/%s/%s/modules/" % (REPO, BRANCH)
+BASE_URL = os.environ.get("MEDIA_MODULES_URL", "").strip() or MAIN_URL
 # Public half of the maintainer's module signing key (the secret half never leaves the maintainer's machine).
 # A fork that publishes its own modules sets MEDIA_MODULES_PUBKEY to its own key (64 hex digits).
 PUBKEY_HEX = os.environ.get("MEDIA_MODULES_PUBKEY", "").strip() or "3ce0e3c9c4f542530d30b05940c5d30ed6ef2bd0d01781457fc0244bb9fa1902"
@@ -95,7 +98,14 @@ INDEX_NAME = "index2.json"            # format 2: may list modules with server c
 LEGACY_INDEX_NAME = "index.json"      # format 1: browser-only modules (see the top of this file)
 
 _lock = threading.Lock()
-_index_cache = {"at": 0.0, "index": None, "error": None}
+_index_cache = {"at": 0.0, "index": None, "error": None}     # the index knows where it is from: index["base"]
+
+
+class NoRelease(ModuleError):
+    """The channel is "release", and there is none yet."""
+
+    def __init__(self):
+        ModuleError.__init__(self, "no release has been published yet")
 
 
 class MissingRequirement(ModuleError):
@@ -659,8 +669,24 @@ def remove(mid):
 
 
 # ---- the online repo --------------------------------------------------------------------------------------------
-def raw_url(path):
-    return BASE_URL.rstrip("/") + "/" + path
+def online_source(force=False):
+    """(address of the modules/ folder, what to call it) of the online repo now. Raises ModuleError."""
+    if BASE_URL != MAIN_URL:
+        return BASE_URL, BRANCH                   # the owner named an address
+    import core_update                            # it imports this module where it needs it, too
+    if core_update.stored_channel() != "release":
+        return BASE_URL, BRANCH
+    try:
+        listing = core_update.check(force=force, channel="release")["list"]
+    except core_update.UpdateError as e:
+        raise ModuleError(str(e))
+    if not listing:
+        raise NoRelease()
+    return core_update.BASE_URL.rstrip("/") + "/" + listing["commit"] + "/modules/", "release " + listing["version"]
+
+
+def raw_url(path, base=None):
+    return (base or BASE_URL).rstrip("/") + "/" + path
 
 
 def _get(url, limit, timeout=20, too_big=None):
@@ -730,24 +756,27 @@ def online_index(force=False):
     """The online index (cached for INDEX_TTL seconds), its content checked. index["unsigned"] is None when the
     maintainer's key signed it, else what is wrong with the signature. Raises ModuleError when it cannot be had."""
     now = time.time()
-    if not force and _index_cache["index"] is not None and now - _index_cache["at"] < INDEX_TTL:
-        return _index_cache["index"]
+    base, called = online_source(force)
+    known = _index_cache["index"]
+    if not force and known is not None and known["base"] == base and now - _index_cache["at"] < INDEX_TTL:
+        return known
     try:
         name = INDEX_NAME
         try:
-            raw = _get(raw_url(name), MAX_INDEX_BYTES)
+            raw = _get(raw_url(name, base), MAX_INDEX_BYTES)
         except urllib.error.HTTPError as e:
             if e.code != 404:
                 raise
             name = LEGACY_INDEX_NAME              # a repo that has not published a format 2 index (yet)
-            raw = _get(raw_url(name), MAX_INDEX_BYTES)
+            raw = _get(raw_url(name, base), MAX_INDEX_BYTES)
         try:
-            sig = _get(raw_url(name + ".sig"), 1024).decode("ascii", "replace")
+            sig = _get(raw_url(name + ".sig", base), 1024).decode("ascii", "replace")
         except urllib.error.HTTPError as e:
             if e.code != 404:
                 raise
             sig = None                            # a list that was published without a signature
         idx = check_index(raw, sig, unsigned_ok=True)
+        idx.update(base=base, called=called)      # never what the list says of itself; its files come from there too
     except ModuleError as e:
         _index_cache.update(at=now, error=str(e))
         raise
@@ -779,7 +808,7 @@ def install_online(mid, index=None, unsigned_ok=False):
     for attempt in (0, 1):
         try:
             for rel in m["files"]:
-                data = _get(raw_url("%s/%s" % (mid, rel)), m["sizes"][rel], timeout=60,
+                data = _get(raw_url("%s/%s" % (mid, rel), idx.get("base")), m["sizes"][rel], timeout=60,
                             too_big="%s/%s does not match the index (larger)" % (mid, rel))
                 if len(data) != m["sizes"][rel] or hashlib.sha256(data).hexdigest() != m["sha256"][rel]:
                     raise ModuleError("%s/%s does not match the index" % (mid, rel))
@@ -885,10 +914,12 @@ def overview(online=True):
     except OSError as e:
         raise ModuleError("the modules folders cannot be read (%s)" % e)
     waits = pending()
-    idx, error = None, None
+    idx, error, no_release = None, None, False
     if online:
         try:
             idx = online_index()
+        except NoRelease:
+            no_release = True                     # no fault: this server's own modules/ folder has them meanwhile
         except ModuleError as e:
             error = str(e)
     avail = (idx or {}).get("modules", {})
@@ -925,7 +956,9 @@ def overview(online=True):
         })
     # "unsigned": what is wrong with the signature of the online list (None: signed, or no list); an install from
     # such a list wants a yes from the person who asks for it
-    return {"modules": rows, "online_error": error, "repo": REPO, "branch": BRANCH,
+    # "branch": the branch or release the online list is of, None without one; "no_release": the channel is "release"
+    # and there is none yet
+    return {"modules": rows, "online_error": error, "no_release": no_release, "repo": REPO, "branch": (idx or {}).get("called"),
             "unsigned": (idx or {}).get("unsigned")}
 
 
@@ -1043,6 +1076,8 @@ def _main(argv):
                 print("%-14s %-34s %s%s" % (r["id"], r["name"], state, extra))
             if ov["online_error"]:
                 print("online repo: " + ov["online_error"], file=sys.stderr)
+            if ov["no_release"]:
+                print("online repo: no release has been published yet. Install from this checkout, without --online.")
             if ov.get("unsigned"):
                 print("WARNING: " + UNSIGNED_WARNING, file=sys.stderr)
             return 0

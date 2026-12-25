@@ -139,6 +139,50 @@ try:
     row = lambda: next(m for m in mm.overview()["modules"] if m["id"] == "visualizer")    # other modules have rows too
     check(row()["installed"] == base["version"] and not row()["update"], "overview: installed, no update")
 
+    # ---- the channel of the server's updates says which commit the online modules come from -----------------------
+    import core_update
+    web, commit, said = mm.BASE_URL[:-len("modules/")], "c" * 40, {"channel": "release", "list": None}
+    shutil.copytree(os.path.join(repo, "modules"), os.path.join(repo, commit, "modules"))
+    older = json.loads(json.dumps(good))
+    older["modules"]["visualizer"]["version"] = "0.5.0"
+    raw = json.dumps(older).encode()
+    open(os.path.join(repo, commit, "modules", "index.json"), "wb").write(raw)
+    open(os.path.join(repo, commit, "modules", "index.json.sig"), "w").write(base64.b64encode(ed.sign(seed, raw)).decode())
+    was = mm.MAIN_URL, core_update.BASE_URL, core_update.stored_channel, core_update.check
+    mm.MAIN_URL, core_update.BASE_URL = mm.BASE_URL, web                # as if no address had been named
+    core_update.stored_channel = lambda: said["channel"]
+    core_update.check = lambda force=False, channel=None: {"list": said["list"]} if channel == "release" else None
+    try:
+        ov = mm.overview()
+        check(ov["no_release"] and ov["online_error"] is None and ov["branch"] is None and any(m["local"] for m in ov["modules"]),
+              "no release yet: no error, no online modules, this folder's own are there")
+        refused(mm.online_index, "... nothing to install online", "no release has been published")
+        check(mm.install_local("visualizer")["version"] == base["version"], "... installing from the folder works")
+        said["channel"] = "latest"
+        ov = mm.overview()
+        check(not ov["no_release"] and ov["branch"] == mm.BRANCH and mm.online_index()["modules"]["visualizer"]["version"] == base["version"],
+              "latest: the list of the branch")
+        said.update(channel="release", list={"commit": commit, "version": "1.4.0"})
+        ov = mm.overview()
+        check(ov["branch"] == "release 1.4.0" and mm.online_index()["modules"]["visualizer"]["version"] == "0.5.0",
+              "release: the list of the release's commit, at once and not the one kept from latest")
+        asked = []
+        get, mm._get = mm._get, lambda url, *a, **k: (asked.append(url), get(url, *a, **k))[1]
+        try:
+            idx = mm.online_index()
+            said["channel"] = "latest"                                      # changed between the list and the files
+            refused(lambda: mm.install_online("visualizer", index=idx), "a file that is not the one of the list", "")
+        finally:
+            mm._get = get
+        check(asked and all("/%s/modules/visualizer/" % commit in u for u in asked), "... and the files come from the same commit")
+        mm.BASE_URL = web + "modules/x/../"
+        said.update(channel="release", list=None)
+        check(mm.online_source() == (mm.BASE_URL, mm.BRANCH), "an address the owner named (MEDIA_MODULES_URL) wins on both channels")
+    finally:
+        mm.MAIN_URL, core_update.BASE_URL, core_update.stored_channel, core_update.check = was
+        mm.BASE_URL = web + "modules/"
+        mm.online_index(force=True)
+
     # a newer version online shows as an update
     newer = json.loads(json.dumps(good))
     newer["modules"]["visualizer"]["version"] = "9.0.0"

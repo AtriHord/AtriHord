@@ -753,12 +753,28 @@ if os.name != "nt":
     write_version("1.5.0", server="broken")
     publish("1.5.0")
     run("core_update.py", "fetch", "--unsigned")
-    r = run("server.py")
+    env["INVOCATION_ID"], real_env = "x", env                 # systemd runs this one: it is the parent, process 1 ...
+    one = "import core_update, os, runpy, sys\nos.getppid = lambda: 1\nsys.argv = ['server.py']\nrunpy.run_path('server.py', run_name='__main__')"
+    env["SYSTEMD_EXEC_PID"] = ""
+    r = run("-c", one)
     check("a version that ends while it starts", re.findall(r"^up (.*)$", r.stdout, re.M) == ["1.5.0"] and r.returncode == 3, r.stdout + r.stderr)
     check("... its executable files are", os.stat(folder + "/tool.sh").st_mode & stat.S_IXUSR)
-    r = run("server.py")
+    check("... and with systemd nobody else starts it", "nobody starts" not in r.stdout, r.stdout)
+    r = run("-c", one)
     check("... the next start is the old version again, without a hand", re.findall(r"^up (.*)$", r.stdout, re.M) == ["1.4.0"]
           and r.returncode == 0 and not os.path.exists(folder + "/tool.sh"), r.stdout + r.stderr)
+    del env["INVOCATION_ID"]
+    run("core_update.py", "fetch", "--unsigned")
+    r = run("-u", "server.py")
+    check("without systemd the old version comes back by itself, from one start by hand",
+          re.findall(r"^up (.*)$", r.stdout, re.M) == ["1.5.0", "1.4.0"] and "nobody starts the server" in r.stdout and r.returncode == 3, r.stdout + r.stderr)
+    ends = ("import atexit, core_update, os\ncore_update.at_start()\nprint('pid', os.getpid(), os.environ.get('MEDIA_X'), flush=True)\n"
+            "if not os.path.exists('../second'):\n    open('../second', 'w').close()\n    os.environ['MEDIA_X'] = 'read from atrihord.env'\n"
+            "    os.chdir('/')\n    atexit.register(print, 'saved', flush=True)\n    core_update.start_again()\n")
+    r = run("-c", ends)
+    pids = re.findall(r"^pid (\d+) (.*)$", r.stdout, re.M)
+    check("starting itself again: the same process, what a normal end saves is saved, and the environment is the one it was started with",
+          len(pids) == 2 and pids[0] == pids[1] and pids[0][1] == "None" and r.stdout.count("saved") == 1, r.stdout + r.stderr)
     r = run("core_update.py", "back")
     check("... from which going back to 1.0.0 is still possible", r.returncode == 0, r.stderr)
     r = run("server.py")
@@ -769,7 +785,9 @@ src = get(SERVER)
 code = re.sub(r"(?m)^#.*\n", "", src)
 check("server.py begins with it, before every other import", code.lstrip().startswith(
     'import core_update\nif __name__ == "__main__":\n    core_update.at_start()\n'), code[:120])
-check("... and confirms last, right before it serves", re.search(r"core_update\.confirm\(\).*\n\s+app\.run\(", src))
+check("... and confirms last, right before it serves", re.search(r"core_update\.confirm\(\).*\n\s+try:\n\s+app\.run\(", src))
+check("... after which it starts itself again only when an update asked for it",
+      re.search(r"finally:\n\s+if RESTART\.starts_again\(\):\n\s+core_update\.start_again\(\)\s*$", src))
 check("install.sh reads the packages from the same file", "system_packages.txt" in get(beside("install.sh"))
       and "missing+=(ffmpeg)" not in get(beside("install.sh")) and cu.parse_system(get(beside("system_packages.txt"))))
 

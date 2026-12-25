@@ -161,6 +161,26 @@ for mid, fn in (("downloads", "worker_loop"), ("downloads", "worker_fallback"), 
         funcs_mod = {n.name: n for n in ast.parse(fh.read()).body if isinstance(n, ast.FunctionDef)}
     check(f"{fn} (modules/{mid}) holds while draining", "HOLD()" in ast.unparse(funcs_mod[fn])
           and "HOLD = core.hold_while_draining" in ast.unparse(funcs_mod["register"]))
+with tempfile.TemporaryDirectory() as tmp:
+    out = []
+    c = gr.RestartCoordinator(exit_fn=lambda: out.append(1), state_dir=tmp, poll_s=0.02, log=lambda m: None)
+    busy = ["a download"]
+    c.add_probe("downloads", lambda: busy)
+    c.request(reason="update to 9.9.9", again=True)
+    check("starting itself again: not while the restart still waits", not c.starts_again())
+    c.cancel()
+    c.request(reason="ordinary")
+    busy.clear()
+    wait_for(lambda: out)
+    check("... an update that was called off leaves nothing to an ordinary restart", out and not c.starts_again())
+    c = gr.RestartCoordinator(exit_fn=lambda: out.append(1), state_dir=tmp, poll_s=0.02, log=lambda m: None)
+    out.clear()
+    c.add_probe("downloads", lambda: ["x"])
+    c.request(reason="ordinary")
+    c.request(reason="update to 9.9.9", force=True, again=True)
+    wait_for(lambda: out)
+    check("... an update that joins an ordinary restart counts", out and c.starts_again())
+
 check("restart route is admin-only", "admin_restart" in funcs and any(
     isinstance(d, ast.Name) and d.id == "require_admin" for d in funcs["admin_restart"].decorator_list))
 check("SIGUSR1/SIGUSR2 wired", "signal.SIGUSR1" in SRC and "signal.SIGUSR2" in SRC)

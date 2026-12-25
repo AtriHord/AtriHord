@@ -8044,7 +8044,7 @@ def modules_overview_now():
         ov = module_manager.overview(online=True)
     except module_manager.ModuleError as e:          # the folders of the installed modules cannot be read
         ov = {"modules": [], "online_error": None, "error": str(e),
-              "repo": module_manager.REPO, "branch": module_manager.BRANCH}
+              "repo": module_manager.REPO, "branch": None, "no_release": False}
     for row in ov["modules"]:
         row["server_state"] = state.get(row["id"])
         leaves = module_feature(row["id"] + ".leaves")
@@ -8135,8 +8135,9 @@ def modules_remove(mid):
 # the files are swapped when the server starts next, so starting an update means: fetch, then ask for the restart -
 # "safe" once running work has finished, "now" at once. The server never runs sudo: an update that needs a system
 # package this computer lacks waits, and the status names the command.
+# A server that systemd does not run starts itself again, for this restart only (the last lines of this file).
 def _core_update_restart(when, by, reason):
-    RESTART.request(by=by, reason=reason, force=when == "now")
+    RESTART.request(by=by, reason=reason, force=when == "now", again=core_update.starts_itself())
 
 
 def _core_update_run(found, unsigned_ok, when, by):
@@ -8182,7 +8183,7 @@ def core_update_route():
             return jsonify({"error": "An update is on its way: finish or discard it first"}), 409
         with _settings_write_lock:
             CONFIG["core_update"] = {"channel": channel}
-            _atomic_json_write(CONFIG_FILE, CONFIG, indent=4)
+            _save_config()
         print(f"[Info] updates of AtriHord come from \"{channel}\" now, chosen by {by}", flush=True)
         return jsonify(core_update_status(force=True))
     when = body.get("when", "safe")
@@ -8733,7 +8734,7 @@ ENVIRONMENT_SETTINGS = (
     ("MEDIA_BRIDGE_GITHUB_REPO", "Repo of the desktop bridge", "the project's repo"),
     ("MEDIA_BRIDGE_SOURCE", "Desktop bridge: github or local", "github"),
     ("MEDIA_MODULES_REPO", "Repo of the optional modules", "the project's repo"),
-    ("MEDIA_MODULES_BRANCH", "Its branch", "the main branch"),
+    ("MEDIA_MODULES_BRANCH", "Its branch for the update channel Latest", "the main branch"),
     ("MEDIA_MODULES_URL", "Address of the module list", "worked out from the repo"),
     ("MEDIA_MODULES_PUBKEY", "Key the modules are signed with", "the project's key"),
     ("MEDIA_RELEASE_BRANCH", "Branch of the releases of AtriHord", "release"),
@@ -11088,4 +11089,8 @@ if __name__ == "__main__":
                                 # rooms come back from disk here)
     print("[AtriHord] version %s%s" % (APP_VERSION or "unknown", " (commit %s)" % APP_COMMIT if APP_COMMIT else ""), flush=True)
     core_update.confirm()       # this version came up: an update that was just put in place stays
-    app.run(host=_bind, port=int(os.environ.get("MEDIA_PORT", "8000")), debug=False)
+    try:
+        app.run(host=_bind, port=int(os.environ.get("MEDIA_PORT", "8000")), debug=False)
+    finally:
+        if RESTART.starts_again():
+            core_update.start_again()

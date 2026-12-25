@@ -24,6 +24,7 @@ from flask import Flask, jsonify, request
 SERVER = os.path.abspath(sys.argv[1])
 sys.path.insert(0, os.path.dirname(SERVER))
 import core_update  # noqa: E402
+import media_ai  # noqa: E402
 import module_host  # noqa: E402
 import module_manager  # noqa: E402
 import worker_features  # noqa: E402
@@ -96,8 +97,9 @@ class FakeRestart:
         self.asked = []
         self.state = "idle"
 
-    def request(self, by="", reason="", timeout_s=None, force=False):
+    def request(self, by="", reason="", timeout_s=None, force=False, again=False):
         self.asked.append((by, reason, force))
+        self.again = again
         self.state = "draining"
 
     def cancel(self, by=""):
@@ -461,7 +463,10 @@ try:
     def write_json(path, data, indent=None):
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(data, fh)
-    ns.update(CONFIG_FILE=config, _settings_write_lock=threading.Lock(), _atomic_json_write=write_json)
+    saver = next(n for n in ast.parse(SRC).body if isinstance(n, ast.FunctionDef) and n.name == "_save_config")
+    ns.update(CONFIG_FILE=config, _settings_write_lock=threading.Lock(), _atomic_json_write=write_json, media_ai=media_ai, json=json)
+    exec(compile(ast.Module([saver], []), "server.py:_save_config", "exec"), ns)
+    open(config, "w").write(json.dumps({media_ai.DATA_DIR_KEY: "/mnt/ai"}))      # install.sh wrote it while the server ran
     ns["CONFIG"]["other"] = 1
     U = "/api/core/update"
     USER["who"] = guest
@@ -473,10 +478,10 @@ try:
           and not s["update"] and not s["error"], s)
     check("... nor started", c.post(U, json={"unsigned_ok": True}).status_code == 409 and core_update.progress["state"] == "idle")
     check("a channel that is none", {c.put(U, json=b).status_code for b in ({"channel": "nightly"}, {"channel": ["latest"]}, {}, [])} == {400}
-          and not os.path.exists(config))
+          and json.load(open(config)) == {media_ai.DATA_DIR_KEY: "/mnt/ai"})
     r = c.put(U, json={"channel": "latest"})
     check("the other channel: stored, and asked at once", r.status_code == 200 and r.get_json()["channel"] == "latest" and r.get_json()["update"]
-          and json.load(open(config)) == ns["CONFIG"] and ns["CONFIG"]["other"] == 1
+          and json.load(open(config)) == dict(ns["CONFIG"], **{media_ai.DATA_DIR_KEY: "/mnt/ai"}) and ns["CONFIG"]["other"] == 1
           and ns["CONFIG"]["core_update"] == {"channel": "latest"}, r.get_data(as_text=True))
     s = c.get(U + "?refresh=1").get_json()
     check("the status: what runs, what is newer, what it changes", s["running"] == APP_VERSION and s["latest"] == "1.1.0" and s["update"]
@@ -503,6 +508,8 @@ try:
     s = c.get(U + "?online=0").get_json()
     check("then it waits, and the restart is asked for at once, by name", s["waiting"]["version"] == "1.1.0"
           and ns["RESTART"].asked == [("boss", "update to 1.1.0", True)] and s["restart"]["state"] == "draining", (s, ns["RESTART"].asked))
+    check("... and that the server starts itself again, where systemd does not", ns["RESTART"].again == core_update.starts_itself()
+          and s["starts_itself"] == (os.name != "nt" and not s["supervised"]), (ns["RESTART"].again, s))
     check("discarded: nothing waits, and the restart is called off", c.delete(U).get_json()["waiting"] is None
           and ns["RESTART"].state == "idle")
     c.post(U, json={"unsigned_ok": True})

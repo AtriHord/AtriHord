@@ -1456,7 +1456,7 @@ async function renderUpdate(view) {
         `${s.last.action === 'back' ? 'Going back' : 'The update'} to ${s.last.version} failed ${fmtAgo(s.last.at)}: ${s.last.error}.`) : null,
       s.last && s.last.ok ? help(`${s.last.action === 'back' ? 'Went back' : 'Updated'} from ${s.last.from} ${fmtAgo(s.last.at)}.`,
         s.last.unsigned ? ' Its file list was not signed.' : '') : null,
-      away ? help(h('strong', {}, 'The server is restarting.'), s.supervised ? '' : ' If nothing starts it again, start it by hand.')
+      away ? help(h('strong', {}, 'The server is restarting.'), s.supervised || s.starts_itself ? '' : ' If nothing starts it again, start it by hand.')
         : fetching ? help(h('strong', {}, `${p.step}${p.total ? ` (${p.done} of ${p.total})` : ''}…`))
         : w ? [
           h('p', {}, h('strong', {}, `${w.version} ${w.missing.length ? 'is fetched, but cannot start yet.' : 'starts with the next restart.'}`)),
@@ -1478,8 +1478,10 @@ async function renderUpdate(view) {
           s.update && c.missing.length ? commandLine(c.missing, c.command) : null,
           s.update && s.unsigned ? h('div', { class: 'settings-alert', role: 'alert' }, s.warning) : null,
         ],
-      !away && !s.supervised && (w || s.update || s.previous) ? h('p', { class: 'settings-warning' },
-        'This server was not started by systemd: it stops for the restart, and somebody has to start it again.') : null,
+      !away && !s.supervised && (w || s.update || s.previous) ? (s.starts_itself
+        ? help('This server was not started by systemd. For an update it starts itself again; any other restart stops it.')
+        : h('p', { class: 'settings-warning' },
+          'This server was not started by systemd: it stops for the restart, and somebody has to start it again.')) : null,
       buttons.some((b) => b.textContent.endsWith('when idle')) ? help('"When idle" waits up to 20 minutes for running downloads and conversions.') : null,
       h('div', { class: 'settings-row-actions' }, buttons),
       away ? null : channels(s, fetching || !!w),
@@ -1665,8 +1667,10 @@ async function renderModules(view) {
     fill(box, h('h3', {}, 'Modules'),
       h('p', { class: 'settings-help' },
         'Optional features, added for everyone on this server. One marked as server code starts with the next restart. ',
-        'Online modules come from ', h('code', {}, `${ov.repo} (${ov.branch})`),
-        ', and every file is checked against its module list.'),
+        ov.no_release ? '' : ['Online modules come from ', h('code', {}, ov.branch ? `${ov.repo} (${ov.branch})` : ov.repo),
+          ', and every file is checked against its module list.']),
+      ov.no_release ? h('p', { class: 'settings-help' }, h('strong', {}, 'No release has been published yet. '),
+        'Until then modules are installed from this server\'s own folder. The channel Latest, under Update, has online ones.') : null,
       ov.unsigned ? h('div', { class: 'settings-alert', role: 'alert' }, h('strong', {}, UNSIGNED[0]), UNSIGNED[1]) : null,
       ov.error ? h('p', { class: 'settings-error' }, ov.error) : null,
       ov.online_error ? h('p', { class: 'settings-error' }, `Online repo: ${ov.online_error}`) : null,

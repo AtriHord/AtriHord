@@ -22,6 +22,8 @@ An update has two halves:
 - at_start(), the first thing server.py does: what is replaced is kept, the new files are put in place, and the process
   starts again as the new version. The server calls confirm() once it is up. A start that finds an update in place
   that was never confirmed puts the old version back. So does anything that fails on the way.
+Both starts are systemd's. A server that systemd does not run (a private trial) starts itself again for an update,
+and _watch() is the one that starts it once more when the new version does not come up.
 
 This never runs sudo while the server runs it. An update that needs a system package this computer lacks waits, and
 status() names the command for a person to type; `core_update.py setup` runs it for a person at a terminal.
@@ -30,6 +32,7 @@ Standard library only, and at the top nothing of AtriHord either: at_start() has
 was cut off half-way. The other modules are imported where they are used.
 """
 import argparse
+import atexit
 import concurrent.futures
 import contextlib
 import fnmatch
@@ -38,6 +41,7 @@ import http.client
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import subprocess
@@ -824,10 +828,16 @@ def _check_files_back(p):
 
 
 # ---- the start of the server --------------------------------------------------------------------------------------
+_begun = None                         # the environment and folder this process was started with
+WATCH_GRACE_S = 5
+
+
 def at_start():
     """The first thing server.py does. Puts in place what waits, and puts back what did not come up. Returns when
     this process goes on as it is; nothing in here keeps the server from starting."""
+    global _begun
     started = os.environ.pop(STARTED, None)
+    _begun = (dict(os.environ), os.getcwd())
     try:
         if not os.path.exists(STATE_FILE):
             return
@@ -1020,8 +1030,54 @@ def _undo(st, why, cut_off=False):
     return True
 
 
+def start_again():
+    """The server has ended for an update, and nobody else starts it: this process does, as it was started itself
+    (server.py has read atrihord.env into the environment since, and that may say something else by now)."""
+    atexit._run_exitfuncs()               # what a normal end runs: replacing the process skips it
+    env, folder = _begun
+    os.environ.clear()
+    os.environ.update(env)
+    os.chdir(folder)
+    _start_again("")
+
+
+def _watch(uid):
+    """Going back takes a second start, and nobody gives one to a server that systemd does not run. So a process looks
+    on, with the code that runs now, until the new version is up. When it ends before that, this one becomes the
+    server: its start puts the old version back. It belongs to the same terminal, so Ctrl-C ends both."""
+    ends, held = os.pipe()                # the other process has `held` open as long as it lives
+    pid = os.fork()
+    if pid:
+        os.close(ends)
+        os.set_inheritable(held, True)    # also as the new version
+        os.waitpid(pid, 0)
+        return
+    try:
+        os.close(held)
+        if os.fork():                     # so that it is nobody's child, and leaves nothing behind when it is done
+            os._exit(0)
+        waits = lambda: (_load().get("placed") or {}).get("id") == uid
+        while waits():
+            if select.select([ends], [], [], 0.5)[0]:
+                time.sleep(WATCH_GRACE_S)      # a loop in a shell or another supervisor may start it as well
+                if waits():
+                    log("the new version ended before it was up, and nobody starts the server: the old one comes back, "
+                        "in the background as process %d (kill %d stops it)" % (os.getpid(), os.getpid()), "Error")
+                    _start_again("")
+                break
+    except BaseException:                 # Ctrl-C too
+        pass
+    finally:
+        os._exit(0)
+
+
 def _start_again(uid):
     """This process becomes the version that is in place now. Same process id: systemd sees no restart."""
+    if uid and starts_itself():
+        try:
+            _watch(uid)
+        except OSError as e:
+            log("nobody will notice if the new version does not start (%s)" % e, "Warning")
     env = dict(os.environ)
     if uid:
         env[STARTED] = uid
@@ -1066,6 +1122,11 @@ def supervised():
     return bool(os.environ.get("INVOCATION_ID")) and hasattr(os, "getppid") and os.getppid() == 1
 
 
+def starts_itself():
+    """Whether the server starts itself again for an update: systemd does not, and this system can."""
+    return not supervised() and hasattr(os, "fork")
+
+
 _change_cache = {"key": None, "value": None}
 
 
@@ -1102,7 +1163,8 @@ def status(force=False, online=True, channel=None):
     out = {"version": now, "kind": "git" if is_git() else "files", "repo": REPO, "channel": channel or stored_channel(),
            "latest": None, "update": False, "no_release": False, "ahead": False,
            "unpublished": None, "unsigned": None, "warning": UNSIGNED_WARNING, "error": None, "change": None,
-           "progress": dict(progress), "waiting": None, "previous": None, "last": st.get("last"), "supervised": supervised()}
+           "progress": dict(progress), "waiting": None, "previous": None, "last": st.get("last"), "supervised": supervised(),
+           "starts_itself": starts_itself()}
     known = _cache.get(out["channel"]) or {}
     found = None if online or st.get("waiting") or progress["state"] == "fetching" else known.get("found")
     if not online:
