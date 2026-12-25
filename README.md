@@ -24,13 +24,16 @@ see [`vr-bindings/README.md`](vr-bindings/README.md).
 
 ```bash
 git clone <this repository> atrihord && cd atrihord
-./install.sh                      # system packages, venv, Python packages, then asks for optional modules
+./install.sh                      # a full-screen installer: what is here, which modules, the plan, then the install
 MEDIA_SINGLE_USER=me venv/bin/python server.py
 ```
 
 `install.sh` does what the manual steps did (`apt install python3-venv ffmpeg git`, `python3 -m venv venv`,
-`venv/bin/pip install -r requirements.txt`) and then offers the **optional modules** (below), some of them
-pre-ticked. Unattended: `./install.sh --modules downloads,music` (or `all` / `none` / `default`).
+`venv/bin/pip install -r requirements.txt`) and installs the **optional modules** (below) you tick, some of them
+pre-ticked. At a terminal it works on a full screen, with the arrow keys: it shows what is on the machine, lets you
+choose the modules, shows the plan with the one command that needs root, and only then installs, in a pane where
+`sudo` asks for your password. `./install.sh --plain` asks the same line by line (it does so by itself where a full
+screen cannot be drawn). Unattended: `./install.sh --modules downloads,music` (or `all` / `none` / `default`).
 
 Open <http://127.0.0.1:8000/>. The server binds to localhost only unless you set `MEDIA_BIND`.
 Downloaded files go to `web_files/downloads/`; more libraries can be added as "roots" in the settings page.
@@ -110,7 +113,8 @@ motion and 3D), from a checkout of this repository:
 
 ```bash
 bash vision/install.sh --dry-run    # looks at the machine and shows the plan; changes nothing
-bash vision/install.sh              # asks what you want, then installs it
+bash vision/install.sh              # asks what you want on a full screen, shows the plan, then installs it
+bash vision/install.sh --plain      # the same, asked line by line
 ```
 
 It picks the packages for your card, downloads and checks the models (the worker never downloads any itself), tries
@@ -181,6 +185,12 @@ Environment (see `deploy/atrihord.env.example`): `MEDIA_BIND`, `MEDIA_PORT`, `ME
 `MEDIA_ADMIN_GROUPS`, `MEDIA_GUEST_GROUPS`, `MEDIA_SINGLE_USER`, `MEDIA_AUTH_URL`, `MEDIA_PUBLIC_URL`,
 `MEDIA_VISION_WORKER`, `MEDIA_LIBRARY_DIR`, `MEDIA_CACHE_DIR`, `MEDIA_PREVIEW_DIR`, `MEDIA_3D_CACHE` (stored media, big rebuildable media, thumbnails; the interpolation cache is set on the vision worker with `interp_cache_dir`). Everything else is in the settings page and stored in `config.json`,
 `roots.json`, `users.json` (all git-ignored).
+
+## Version
+
+`VERSION` holds the server's version. The main page shows it at the top left beside the name (the tooltip adds the
+commit when the folder is a git checkout), and so do Settings → Server → Modules, the installer's title and the
+server's first log line. `GET /api/me` returns both as `version` and `commit`.
 
 ## Layout
 

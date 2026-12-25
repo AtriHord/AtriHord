@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""The full-screen installer of the server (install.sh -> install_wizard.py).
+
+    python3 tests/server_checks/install_wizard_check.py [server.py]      a few seconds; tests the installer next to
+                                                                         that server.py, else this checkout's
+
+The screens are drawn on the stand-in terminal (console_ui.Scripted) over a temp folder that holds this
+checkout's module manifests and a stand-in install.sh, so nothing is installed and nothing here is changed. On
+Linux the install runs in its pane, and the real install.sh is started in a real pty to see when it shows the full
+screen and when it asks line by line (python3, pip and the screens are stand-ins there). The screens themselves
+are checked in tests/vision/console_ui_check.py.
+"""
+import contextlib
+import io
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if len(sys.argv) > 1 and os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "install_wizard.py")):
+    REPO = os.path.dirname(os.path.abspath(sys.argv[1]))                # a staged copy, as run_all.sh passes it
+sys.path.insert(0, REPO)
+import install_wizard as iw                         # it finds vision/console_ui.py itself
+import console_ui as ui
+import module_manager as mm
+
+FAILED = []
+TMP = tempfile.mkdtemp(prefix="install_wizard_check_")
+HERE = os.path.join(TMP, "atrihord")
+LINUX = ui.termios is not None and bool(shutil.which("bash"))
+
+
+def check(label, cond, detail=""):
+    print(("PASS " if cond else "FAIL ") + label + ("" if cond else "   -> %s" % (detail,)), flush=True)
+    if not cond:
+        FAILED.append(label)
+
+
+def put(path, text, mode=None):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+    if mode:
+        os.chmod(path, mode)
+
+
+# The checkout's module manifests (that is all the screens read), and nothing installed.
+SOURCES = mm.local_sources(os.path.join(REPO, "modules"))
+for mid in SOURCES:
+    shutil.copytree(os.path.join(REPO, "modules", mid), os.path.join(HERE, "modules", mid),
+                    ignore=lambda folder, names: [n for n in names if n != "module.json"])
+mm.INSTALL_DIR = os.path.join(TMP, "installed")
+# install.sh's stand-in: says what it was asked, asks one thing, ends as told.
+put(os.path.join(HERE, "install.sh"), """#!/bin/bash
+echo "$*" > "$(dirname "$0")/asked"
+echo; echo "== Python environment (venv/)"; echo "packages"
+echo; echo "== Installing modules"
+read -r -p "Go on? [y/N] " answer; echo "answered: $answer"
+[ -e "$(dirname "$0")/fails" ] && { echo "pip: no matching distribution"; exit 4; }
+echo; echo "== Done"; echo "Start a private trial"
+""")
+DEFAULTS = [mid for mid, m in SOURCES.items() if m.get("install_default")]
+ORDER = list(SOURCES)
+
+
+def wizard(script, lacking=(), apt=True, venv=False, no_apt=False):
+    term = ui.Scripted(script, cols=120, rows=50, patience=60)
+    w = iw.Wizard(term, no_apt, here=HERE)
+    w.lacking, w.apt, w.venv = list(lacking), apt and not no_apt, venv
+    return term, w
+
+
+def go(w):
+    """-> (exit code, what it printed once the screens were gone)."""
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        code = w.go()
+    return code, said.getvalue()
+
+
+def screen(term, n=-1):
+    return "\n".join(term.seen[n][1])
+
+
+def asked():
+    try:
+        with open(os.path.join(HERE, "asked"), encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return None
+
+
+QUIT = ["right", "right", "enter"]                  # the plan's third button
+check("this checkout has modules to offer, some ticked by default", len(SOURCES) >= 10 and DEFAULTS and "sync" in SOURCES and "downloads" in SOURCES, DEFAULTS)
+
+# ------------------------------------------------------------------ the screens --
+term, w = wizard([("is made new", ["enter"]), ("Which optional modules?", ["enter"]), ("Nothing is changed before", QUIT)], lacking=["ffmpeg"])
+code, said = go(w)
+plan = screen(term)
+check("leaving at the plan: nothing ran, and it says so", code == 1 and said.strip() == "Nothing was changed." and asked() is None, said)
+check("the first screen says what is on the machine and what is missing",
+      "Folder    " in screen(term, 0) and os.path.basename(TMP) in screen(term, 0) and "Missing   ffmpeg: the installer adds them with apt" in screen(term, 0)
+      and "Python    %d.%d" % sys.version_info[:2] in screen(term, 0), screen(term, 0))
+check("a first install ticks the modules that are meant for everybody",
+      all(("[x] %s" % SOURCES[mid]["name"] in screen(term, 1)) == (mid in DEFAULTS) for mid in SOURCES), screen(term, 1))
+check("... and says of each what it is and what it brings", SOURCES[ORDER[0]]["description"][:40] in screen(term, 1) and "Carries server code" in screen(term, 1), screen(term, 1))
+check("the plan: packages with the root command, the modules with their versions, those with server code",
+      "As root    sudo apt-get install -y ffmpeg" in plan and "%s %s" % (SOURCES["downloads"]["name"], SOURCES["downloads"]["version"]) in plan
+      and "with server code, which runs as this account" in plan and "sudo asks for your password on the next screen" in plan, plan)
+check("... and what works on the GPU worker", "work on the GPU worker (features:" in plan and "vision/install.sh" in plan, plan)
+check("the choice becomes install.sh's own option", w.command() == ["bash", os.path.join(HERE, "install.sh"), "--plain", "--modules", ",".join(DEFAULTS)], w.command())
+
+rows = {mid: i for i, mid in enumerate(ORDER)}
+keys = ["home"] + ["down"] * rows["downloads"] + ([] if "downloads" not in DEFAULTS else ["space"]) + ["home"] + ["down"] * rows["sync"] + ["space"]
+term, w = wizard([("is made new", ["enter"]), ("Which optional modules?", keys),
+                  ("Ticked as well, because it is needed: Downloads", ["home"] + ["down"] * rows["downloads"] + ["space"]),
+                  ("Unticked as well, because it needs this: Pixiv sync", ["enter"]), ("Nothing is changed before", QUIT)])
+code, said = go(w)
+check("a module takes the one it needs with it, and goes with the one it needs", code == 1 and "sync" not in w.picked and "downloads" not in w.picked and len(term.seen) == 5, w.picked)
+
+term, w = wizard([("is made new", ["enter"]), ("Which optional modules?", ["enter"]), ("Nothing is changed before", QUIT)], no_apt=True, lacking=["ffmpeg"])
+code, said = go(w)
+check("--no-apt: what is missing is named, not installed, and the option is passed on",
+      "ffmpeg missing, and not installed by this" in screen(term) and "As root" not in screen(term) and w.command()[-1] == "--no-apt", screen(term))
+
+put(os.path.join(mm.INSTALL_DIR, "downloads", "module.json"), json.dumps(dict(SOURCES["downloads"], version="0.9.0")))
+put(os.path.join(mm.INSTALL_DIR, "music", "module.json"), json.dumps(SOURCES["music"]))
+term, w = wizard([("this is an update", ["enter"]), ("Which optional modules?", ["enter"]), ("Nothing is changed before", QUIT)], venv=True)
+code, said = go(w)
+check("an update ticks what is installed, not the defaults again", sorted(w.picked) == ["downloads", "music"], w.picked)
+check("... shows the installed version and the newer one", "0.9.0, update to %s" % SOURCES["downloads"]["version"] in screen(term, 1)
+      and "installed %s" % SOURCES["music"]["version"] in screen(term, 1) and "Unticking does not remove it" in screen(term, 1), screen(term, 1))
+check("... and the plan says a running server takes server code at its next restart", "safe_restart.py" in screen(term) and "venv/ is brought up to date" in screen(term), screen(term))
+shutil.rmtree(mm.INSTALL_DIR)
+
+put(os.path.join(HERE, "modules", "broken", "module.json"), "{")
+term, w = wizard([("is made new", ["enter"]), ("Which optional modules?", ["home"] + ["down"] * sorted(ORDER + ["broken"]).index("broken")),
+                  ("It cannot be installed", ["space", "enter"]), ("Nothing is changed before", QUIT)])
+code, said = go(w)
+check("a module whose manifest is broken is shown, and cannot be ticked", "broken" not in w.picked and "[-] broken" in screen(term, 2), screen(term, 2))
+shutil.rmtree(os.path.join(HERE, "modules", "broken"))
+
+term, w = wizard([("too old", ["enter"])])
+w.python_ok = False
+code, said = go(w)
+check("a Python too old for AtriHord: said on the first screen, and there is only the way out",
+      code == 1 and "[ Continue ]" not in screen(term) and "cannot be installed here" in screen(term), screen(term))
+term, w = wizard([("cannot be installed here", ["enter"])], lacking=["python3-venv"], apt=False)
+code, said = go(w)
+check("no venv module and nothing to install it with: the same", code == 1 and "[ Continue ]" not in screen(term), screen(term))
+term, w = wizard([("is made new", ["enter"]), ("Which optional modules?", ["enter"]), ("Nothing is changed before", QUIT)], lacking=["ffmpeg"], apt=False)
+code, said = go(w)
+check("ffmpeg missing where there is no apt: a warning, and the install can go on", "[ Install ]" in screen(term) and "ffmpeg missing, and not installed by this" in screen(term), screen(term))
+
+try:
+    iw.main(["--bogus"])
+    refused = ""
+except SystemExit as exc:
+    refused = str(exc)
+check("install_wizard.py takes no options of its own but --no-apt", "started by install.sh" in refused, refused)
+
+if not LINUX:
+    print("SKIP the install in its pane, and install.sh in a terminal: they need Linux (WSL will do)")
+    shutil.rmtree(TMP, ignore_errors=True)
+    print("ALL PASS (without the Linux part)" if not FAILED else "%d FAILED: %s" % (len(FAILED), "; ".join(FAILED)))
+    sys.exit(bool(FAILED))
+
+# ------------------------------------------------------------------ the install in its pane (Linux) --
+check("without a terminal there is no full screen: exit code 98, for install.sh to ask line by line",
+      subprocess.run([sys.executable, "-B", os.path.join(REPO, "install_wizard.py")], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                     stderr=subprocess.STDOUT).returncode == ui.NO_CONSOLE == 98)
+
+WHOLE = [("is made new", ["enter"]), ("Which optional modules?", ["enter"]), ("Nothing is changed before", ["enter"]), ("Go on? [y/N]", "y\r")]
+free = socket.socket()
+free.bind(("127.0.0.1", 0))
+os.environ["MEDIA_PORT"] = str(free.getsockname()[1])          # bound, not listening: nothing answers there
+term, w = wizard(WHOLE + [("Finished.", "\r"), ("AtriHord is installed", ["enter"])])
+code, said = go(w)
+check("a whole install: install.sh runs with the choice, and its question is answered in the pane",
+      code == 0 and asked() == "--plain --modules " + ",".join(DEFAULTS) and "answered: y" in screen(term, 4), (code, asked(), screen(term, 4)))
+check("... its steps tick off, and what it said at the end is printed once the screens are gone",
+      "ok  Installing modules" in screen(term, 4) and said.startswith("== Done\nStart a private trial") and "\x1b" not in said, said)
+check("... afterwards it offers to leave, or to start a private trial that it warns about",
+      "(*) Leave the installer" in screen(term, 5) and "there is no login" in screen(term, 5) and not w.start, screen(term, 5))
+
+started = []
+real_execve, real_chdir = os.execve, os.chdir
+os.execve = lambda path, argv, env: started.append((path, argv, env.get("MEDIA_SINGLE_USER")))
+os.chdir = lambda path: started.append(path)
+try:
+    term, w = wizard(WHOLE + [("Finished.", "\r"), ("AtriHord is installed", ["down", "enter"])])
+    code, said = go(w)
+finally:
+    os.execve, os.chdir = real_execve, real_chdir
+check("the private trial starts the server of this folder, for this machine only",
+      started == [HERE, (os.path.join(HERE, "venv", "bin", "python"), ["python", "server.py"], "me")] and "without a login" in said, started)
+
+free.listen(1)
+term, w = wizard(WHOLE + [("Finished.", "\r"), ("Something already answers on port", ["enter"])])
+code, said = go(w)
+check("where a server already answers, no second one is offered: it says how that one takes the modules",
+      code == 0 and "safe_restart.py" in screen(term) and "(*)" not in screen(term), screen(term))
+free.close()
+os.environ.pop("MEDIA_PORT")
+
+put(os.path.join(HERE, "fails"), "")
+term, w = wizard(WHOLE + [("exit code 4", "\r")])
+code, said = go(w)
+check("an install that fails: its exit code, its last lines, and nothing is offered after it",
+      code == 4 and "pip: no matching distribution" in said and "did not finish (exit code 4)" in said and len(term.seen) == 5, said)
+os.remove(os.path.join(HERE, "fails"))
+
+# ------------------------------------------------------------------ install.sh at a terminal (Linux) --
+import pty
+import select
+import time
+
+BOX = os.path.join(TMP, "box")
+os.makedirs(BOX + "/app")
+shutil.copy(os.path.join(REPO, "install.sh"), BOX + "/app/install.sh")
+put(BOX + "/app/requirements.txt", "")
+put(BOX + "/app/install_wizard.py", "")
+put(BOX + "/bin/python3", """#!/bin/bash
+# python3's stand-in: the full screen ends as $BOX/code says, and "-m venv" makes a venv of stubs.
+case "$*" in
+  "-B install_wizard.py"*) echo "WIZARD [$*]"; exit "$(cat "$BOX/code")" ;;
+  "-m venv venv") mkdir -p venv/bin; printf '#!/bin/bash\\nexit 0\\n' > venv/bin/pip; printf '#!/bin/bash\\ncat > /dev/null\\n' > venv/bin/python; chmod +x venv/bin/pip venv/bin/python ;;
+esac
+""", 0o755)
+
+
+def install_sh(code, *args, tty=True):
+    """The real install.sh over the stand-ins. -> (exit code, what it wrote)."""
+    put(BOX + "/code", str(code))
+    shutil.rmtree(BOX + "/app/venv", ignore_errors=True)
+    env = {"PATH": BOX + "/bin:/usr/bin:/bin", "BOX": BOX, "TERM": "xterm-256color", "HOME": BOX}
+    cmd = ["bash", BOX + "/app/install.sh"] + list(args)
+    if not tty:
+        r = subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        return r.returncode, r.stdout.decode()
+    pid, fd = pty.fork()
+    if not pid:
+        os.execve("/bin/bash", cmd, env)
+    text, until = "", time.time() + 60
+    while time.time() < until:
+        if select.select([fd], [], [], 0.2)[0]:
+            try:
+                got = os.read(fd, 65536)
+            except OSError:
+                break
+            if not got:
+                break
+            text += got.decode("utf-8", "replace")
+    else:
+        os.kill(pid, 9)
+    return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), text.replace("\r\n", "\n")
+
+
+rc, text = install_sh(0)
+check("install.sh at a terminal starts the full screen, and is done when that is", rc == 0 and "WIZARD [-B install_wizard.py]" in text and "== Python environment" not in text, text)
+rc, text = install_sh(7)
+check("... with its exit code", rc == 7 and "== Python environment" not in text, text)
+rc, text = install_sh(98, "--no-apt")
+check("... where no full screen can be drawn (98) it goes on as it always did, and --no-apt reaches the screens too",
+      rc == 0 and "WIZARD [-B install_wizard.py --no-apt]" in text and "== Python environment" in text and text.rstrip().endswith("see README.md."), text)
+rc, text = install_sh(0, "--plain", "--no-apt")
+check("--plain asks line by line", rc == 0 and "WIZARD" not in text and "== Done" in text, text)
+rc, text = install_sh(0, "--modules", "none", "--no-apt")
+check("--modules has said it all: no screens", rc == 0 and "WIZARD" not in text and "== Done" in text, text)
+rc, text = install_sh(0, "--no-apt", tty=False)
+check("without a terminal there are no screens", rc == 0 and "WIZARD" not in text and "== Done" in text, text)
+helped = subprocess.run(["bash", os.path.join(REPO, "install.sh"), "--help"], stdout=subprocess.PIPE).stdout.decode()
+check("--help names the full screen, --plain and the rest", "--plain" in helped and "--modules" in helped and "--no-apt" in helped and "Settings" in helped, helped)
+
+shutil.rmtree(TMP, ignore_errors=True)
+print("ALL PASS" if not FAILED else "%d FAILED: %s" % (len(FAILED), "; ".join(FAILED)))
+sys.exit(bool(FAILED))
