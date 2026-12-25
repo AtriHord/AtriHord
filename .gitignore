@@ -12,6 +12,7 @@ venv_wsl/
 *.pre-*
 *.orig
 *.tmp
+*.part
 # --- logs, locks, runtime data
 *.log
 *.lock
@@ -59,7 +60,19 @@ PixivUtil2/
 *.mp4
 *.mka
 *.m4a
+# (no slash: install.sh makes it a link when the library is somewhere else)
 web_files/downloads
+# --- what the server makes from it, where no other folder is chosen for that
+media_thumb_cache/
+media_face_cache/
+media_ugoira_cache/
+media_mka_cache/
+media_tracks_cache/
+media_upscale_cache/
+video_trim_cache/
+web_files/atrihord-upscale-cache/
+web_files/app/spatial-bridge/
+web_files/app/spatial-bridge-cache/
 
 # private security notes (findings, known limits): never publish
 SECURITY_PRIVATE.md

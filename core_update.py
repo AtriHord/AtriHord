@@ -79,7 +79,10 @@ STARTED = "ATRIHORD_CORE_UPDATE"      # in the environment of the start that fol
 # (.gitignore has the same names; core_update_check.py compares them).
 FORBIDDEN_DIRS = (".git", ".claude", "venv", "venv_wsl", ".venv", "server_modules", "web_files/downloads",
                   "web_files/js/modules", "core_update_files", "ai_data", "pixivutil2", "private_notes", "stage",
-                  "scratchpad", "watch_skip_fp", "watch_cache", "music_cover_cache", "cover_work", "cache")
+                  "scratchpad", "watch_skip_fp", "watch_cache", "music_cover_cache", "cover_work", "cache",
+                  "media_thumb_cache", "media_face_cache", "media_ugoira_cache", "media_mka_cache", "media_tracks_cache",
+                  "media_upscale_cache", "video_trim_cache", "web_files/atrihord-upscale-cache",
+                  "web_files/app/spatial-bridge", "web_files/app/spatial-bridge-cache")
 FORBIDDEN_NAMES = (
     "users.json", "auth.txt", "cookies_*.txt", "config.json", "*_config.json", "*.env", "security_private.md",
     "tasks.json", "tool_success.json", "tool_updates.json", "download_volume.json", "restart_status.json",
@@ -87,7 +90,7 @@ FORBIDDEN_NAMES = (
     "pipeline_usage.json", "youtube_download_events.json", "recent_media*.json", "media_dimensions.json", "shares.json",
     "roots.json", "watch_*.json", "music_*.json", "music_*.sqlite*", "song_*.json", "video_offsets.json", "genre_categories.json",
     "module_*_*.json", "core_update_state.json*", "*.sqlite", "*.sqlite-*", "*.sqlite3", "*.sqlite3-*", "*.lock",
-    "*.log", "*.tmp", "*.pyc", "*.bak", "*.bak_*", "*.bak-*", "*.pre-*", "*.orig")
+    "*.log", "*.tmp", "*.part", "*.pyc", "*.bak", "*.bak_*", "*.bak-*", "*.pre-*", "*.orig")
 
 # What a person reads before installing from a list that is not signed. The owner's wording (module_manager.py has the
 # same for modules); Settings -> Update shows it from status().

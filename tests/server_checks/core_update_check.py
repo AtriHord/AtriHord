@@ -239,6 +239,13 @@ for pattern in ignored:
             lacking.append(pattern)
 check("what git ignores (state, secrets, folders of the server) no update may write", not lacking, lacking)
 
+import install_storage  # noqa: E402
+here = ["atrihord.env", "atrihord.env.part", "config.json", "config.json.part", "web_files/downloads", "web_files/downloads/a.jpg", "web_files/Downloads"]
+for setting in install_storage.SETTINGS:
+    here += [os.path.relpath(p, "/app").replace(os.sep, "/") for p in install_storage.places("/app", setting[0], {}) or []]
+free = [p for p in here if not p.startswith("..") and not cu.path_fault(p)]
+check("... nor what the installer's storage stage writes, or the folders it speaks of", not free and len(here) > 9, free)
+
 good = json.loads(get(PROJECT + "/core.json"))
 check("publish_core.py writes a list that an install accepts", cu.parse_list(json.dumps(good).encode())["version"] == "1.0.0")
 check("... of exactly the files of the commit it names, without itself",
@@ -627,6 +634,36 @@ put(folder + "/.git/index.lock", "somebody commits")
 cu.at_start()
 check("the lock of somebody else's git stays theirs", get(folder + "/.git/index.lock") == "somebody commits" and head() == BASE_COMMIT)
 os.remove(folder + "/.git/index.lock")
+
+# ---- a library that is a link (install.sh --library-dir) ---------------------------------------------------------------
+if os.name != "nt":
+    for clone in (False, True):
+        folder, cu = install("linked-%s" % clone, clone=clone)
+        library = os.path.join(TMP, "library-%s" % clone)
+        put(library + "/pixiv/a.jpg", "a picture")
+        put(library + "/VERSION", "not AtriHord's")
+        put(folder + "/atrihord.env", "MEDIA_CACHE_DIR=%s\n" % library)
+        os.symlink(library, folder + "/web_files/downloads")
+        what = "a checkout" if clone else "a folder"
+        cu.fetch(unsigned_ok=True)
+        cu.at_start()
+        there = lambda: (os.path.islink(folder + "/web_files/downloads") and os.readlink(folder + "/web_files/downloads") == library
+                         and sorted(os.listdir(library)) == ["VERSION", "pixiv"] and get(library + "/pixiv/a.jpg") == "a picture"
+                         and get(library + "/VERSION") == "not AtriHord's" and get(folder + "/atrihord.env") == "MEDIA_CACHE_DIR=%s\n" % library)
+        check("%s whose library is a link is updated, and the link and what it points to stay" % what,
+              len(cu.again) == 1 and get(folder + "/VERSION") != "1.0.0\n" and there(), cu._load())
+        started(cu)
+        cu.back()
+        cu.at_start()
+        check("... also when going back", get(folder + "/VERSION") == "1.0.0\n" and there(), cu._load())
+        if clone:
+            check("... and git does not list it", b"downloads" not in git(folder, "status", "--porcelain"), git(folder, "status", "--porcelain"))
+    folder, cu = install("dangling")
+    os.symlink(os.path.join(TMP, "no-such-drive"), folder + "/web_files/downloads")
+    cu.fetch(unsigned_ok=True)
+    cu.at_start()
+    check("a link to a drive that is not there is not in the way either", len(cu.again) == 1 and os.path.islink(folder + "/web_files/downloads")
+          and not os.path.exists(os.path.join(TMP, "no-such-drive")), cu._load())
 
 # ---- the channel "release": the same lists, on the branch of the releases ----------------------------------------------
 folder, cu = install("channels")
