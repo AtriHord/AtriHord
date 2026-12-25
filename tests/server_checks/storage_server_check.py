@@ -91,6 +91,12 @@ finally:
     server.wait(timeout=30)
     log.close()
 
+os.rename(BULK + "/library", BULK + "/away")
+stopped = subprocess.run([sys.executable, "-u", "server.py"], cwd=APP, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+said = stopped.stdout.decode()
+check("the library's drive is not there: the server says so and stops, without a traceback",
+      stopped.returncode != 0 and "Is its drive mounted?" in said and BULK + "/library" in said and "Traceback" not in said, said[-1500:])
+
 shutil.rmtree(TMP, ignore_errors=True)
 print("\n%s" % ("ALL PASS" if not FAILED else "%d FAILED: %s" % (len(FAILED), ", ".join(FAILED))))
 sys.exit(1 if FAILED else 0)
