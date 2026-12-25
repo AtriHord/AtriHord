@@ -2,10 +2,14 @@
 
 /api/media/review* (the queue and the pass), /api/media/training* and /api/media/labels* (the person's own answers, by
 which the rules are measured) and /api/media/profiles* (what an account posts, and what its files are exempt from).
-Every route is the admin's. The rules themselves are in media_review.py; they look at the tags that the indexer
-gets from the vision worker.
+Every route is the admin's. The rules themselves are data (builtin_rules.py, rules.py); most look at the tags
+that the indexer gets from the vision worker.
 
-Nothing runs by itself: the pass starts after a scan, for the rules that Settings, Image processing trusts.
+/api/media/rules* is the rule designer (designer.py): what the rules are, what one would do to the library, and which
+may trash without a person (rule_store.py).
+
+Nothing runs by itself: the pass starts after a scan, for the rules that are trusted to trash: in Settings, Image
+processing, until the designer has saved once, and in the designer from then on.
 
 Moved out of server.py as it was (SERVER_MODULES_PLAN.md, phase S7): the names of server.py it uses are NAMES below,
 bound by register(); its routes are collected in `routes` and put on the module's blueprint there. The key
@@ -22,13 +26,20 @@ from flask import Response, jsonify, request
 import media_ai
 import module_host
 
+from . import designer as rule_designer
+from . import files
 from . import media_review
+from . import rule_store
+from . import rules
 
 # What this file uses of server.py (the exports where MODULES is made).
-NAMES = ("BASE_DIR", "CONFIG", "DELETE_BAN", "DELETE_RELEASE", "build_entries_for", "get_authenticated_user",
-         "require_admin", "resolve_media_path", "root_visible_to", "roots_for_user", "trash_resolved")
+NAMES = ("BASE_DIR", "CONFIG", "DELETE_BAN", "DELETE_RELEASE", "_favorites_data", "_favorites_lock",
+         "_read_shares_unlocked", "build_entries_for", "get_authenticated_user", "media_dimensions_map",
+         "path_allowed_by_share", "require_admin", "resolve_media_path", "root_visible_to", "roots_for_user",
+         "share_root_of", "trash_resolved")
 require_admin = module_host.late_decorator(globals(), "require_admin")
 routes = module_host.Routes()
+DESIGNER = None         # designer.Designer, made by register()
 
 # The setting: a field in Settings, Image processing (core.settings).
 # Rules whose pending suggestions are trashed without review. Everything else waits in the review queue.
@@ -40,12 +51,83 @@ FIELDS = [
 ]
 
 
-def auto_trash_reasons():
-    """The rules trusted to trash without review: config.json, known rules only."""
+def configured_reasons():
+    """The rules that config.json trusts to trash without review, known rules only."""
     configured = CONFIG.get("auto_trash_reasons")
     if not isinstance(configured, list):
         return tuple(media_review.AUTO_TRASH_REASONS)
     return tuple(r for r in media_review.RULES if r in configured)
+
+
+def auto_trash_reasons():
+    """The rules that trash without review: the rule file's once there is one, else config.json's."""
+    store = media_review.STORE
+    store.state()                       # looks whether the file is there, or another one
+    return store.trusted() if store.custom else configured_reasons()
+
+
+def shown_reasons():
+    """What the settings field shows: of the rules it offers, those that trash without review."""
+    return [r for r in media_review.RULES if r in auto_trash_reasons()]
+
+
+def check_settings(values):
+    """Once the designer has saved, this field would be a way round the step that shows what a rule trashes."""
+    if (media_review.STORE.state()["custom"] and "auto_trash_reasons" in values
+            and set(values["auto_trash_reasons"] or ()) != set(shown_reasons())):
+        return {"auto_trash_reasons": "The rules are kept in the rule designer now (media page, Rules): change it there."}
+    return {}
+
+
+# ---------------------------------------------------------------------------
+# What the rules may know besides the AI index, and what they may never trash
+# ---------------------------------------------------------------------------
+
+def all_favourites():
+    """{(root, path), ...} of every account."""
+    with _favorites_lock:
+        return {(root, path) for roots in _favorites_data().values() for root, paths in roots.items() for path in paths}
+
+
+def shared_test():
+    """A function (root, path) -> is it within a link that works now; None if there is no such link. An unreadable
+    list of links raises: whoever asks because of it wants to trash something."""
+    now = time.time()
+    fixed, live = set(), []
+    for share in _read_shares_unlocked():
+        if share.get("revoked") or (share.get("expires_at") and now >= float(share["expires_at"])):
+            continue
+        if share["kind"] == "query":
+            live.append(share)
+        else:
+            for item in share.get("items", []) if share["kind"] == "pool" else [share]:
+                fixed.add((share_root_of(item), item["path"].strip("/")))
+    if not fixed and not live:
+        return None
+
+    def test(root, path):
+        end = len(path)
+        while end > 0:                  # the file itself, then every folder it is in
+            if (root, path[:end]) in fixed:
+                return True
+            end = path.rfind("/", 0, end)
+        return (root, "") in fixed or any(path_allowed_by_share(share, path, root) for share in live)
+    return test
+
+
+def may_trash(conn, reason, media_ids, shapes):
+    """(ids the automatic pass may trash for this reason, how many are protected, how many the rules of today do not
+    give it any more). Protected: anybody's favourite, and what a working share link reaches."""
+    table = files.Library(conn, media_review.WORLD, shapes or {}, media_ids)
+    kept = table.flag("favourite", None)[0] | table.flag("shared", None)[0]
+    wanted = [True] * table.n
+    if shapes is not None:
+        decision = rules.Decision(media_review.rules_in_force(), table)
+        wanted = [i >= 0 and decision.rules[i]["reason"] == reason and decision.rules[i]["outcome"] == "trash"
+                  for i in decision.winner.tolist()]
+    go = {mid for mid, k, w, d in zip(table.ids.tolist(), kept.tolist(), wanted, table.decided.tolist())
+          if w and not k and not d}
+    return go, int(sum(1 for k, w in zip(kept.tolist(), wanted) if k and w)), wanted.count(False)
 
 
 # ---------------------------------------------------------------------------
@@ -114,6 +196,7 @@ def media_profile_mark(source, handle):
             " updated_at=excluded.updated_at",
             (source, handle, now_kind, ",".join(sorted(now_exempt)), time.time()))
     conn.commit()
+    DESIGNER.accounts_changed()
     return jsonify({"ok": True, "source": source, "handle": handle,
                     "kind": now_kind or None, "exempt": sorted(now_exempt)})
 
@@ -135,14 +218,22 @@ def auto_trash_pending():
     judgement, and counting the rule's own actions as confirmations would let
     its precision grade itself. Chunks of AUTO_TRASH_CHUNK keep one trash batch
     to a size a restore can still be reasoned about.
+
+    Left alone, and left in the queue for a person: anybody's favourite, and
+    what a working share link reaches (may_trash). Once the owner has saved
+    rules of their own, every file is asked about again first: a suggestion from before a
+    change is not trashed on the strength of the rule as it was.
     """
     reasons = auto_trash_reasons()
     st = _review_auto
+    for key in ("protected", "outdated"):   # only there when there were any
+        st.pop(key, None)
     st.update({"running": True, "started": time.time(), "finished": 0.0, "total": 0,
                "done": 0, "trashed": 0, "missing": 0, "failed": 0,
                "batches": [], "by_reason": {}, "error": None})
     try:
         conn = media_ai.connect(BASE_DIR)
+        shapes = media_review.profile_shapes(conn) if media_review.STORE.touched() else None
         holes = ",".join("?" * len(reasons))
         rows = conn.execute(
             "SELECT s.media_id, s.reason, m.root, m.path FROM suggestions s"
@@ -160,7 +251,13 @@ def auto_trash_pending():
         for reason, chunk in work:
             user = {"username": "auto: " + reason}
             resolved, ids = [], {}
+            go, protected, outdated = may_trash(conn, reason, [r["media_id"] for r in chunk], shapes)
+            for key, n in (("protected", protected), ("outdated", outdated)):
+                if n:
+                    st[key] = st.get(key, 0) + n
             for r in chunk:
+                if r["media_id"] not in go:
+                    continue
                 full = resolve_media_path(r["root"], r["path"])
                 if not full or not os.path.exists(full):
                     st["missing"] += 1
@@ -353,6 +450,8 @@ def media_review_decide():
     except Exception:
         pass
 
+    facts = media_review.facts_of(conn, ids)
+
     def label_all(verdict, acted, only=None):
         for r in rows:
             if only is not None and (r["root"], r["path"]) not in only:
@@ -360,7 +459,7 @@ def media_review_decide():
             try:
                 media_review.record_label(
                     conn, r["id"], r["path"], r["root"], "review", verdict,
-                    acted=acted, by=user["username"], shapes=shapes)
+                    acted=acted, by=user["username"], shapes=shapes, facts=facts.get(r["id"]))
             except Exception as exc:
                 print(f"[Warning] label not recorded for {r['path']}: {exc}")
 
@@ -522,6 +621,7 @@ def media_training_decide():
     except Exception:
         shapes = {}
 
+    facts = media_review.facts_of(conn, list(wanted))
     recorded, refused = 0, []
     for row in rows:
         if not root_visible_to(user, row["root"]):
@@ -529,7 +629,7 @@ def media_training_decide():
             continue
         media_review.record_label(conn, row["id"], row["path"], row["root"],
                                   "training", wanted[row["id"]], acted="none",
-                                  by=user["username"], shapes=shapes)
+                                  by=user["username"], shapes=shapes, facts=facts.get(row["id"]))
         recorded += 1
     if refused:
         return jsonify({"error": "Forbidden", "paths": refused}), 403
@@ -567,7 +667,8 @@ def media_labels_mine():
         print(f"[Warning] suspect labels failed: {exc}")
         suspects = {}
 
-    sql = ("SELECT id, root, path, profile, verdict, tags, decided_at FROM labels"
+    media_review.facts_column(conn)
+    sql = ("SELECT id, root, path, profile, verdict, tags, facts, decided_at FROM labels"
            " WHERE queue = 'training'")
     args = []
     if verdict not in ("all", "disagree"):
@@ -587,15 +688,7 @@ def media_labels_mine():
         shapes = media_review.profile_shapes(conn)
     except Exception:
         shapes = {}
-    opinions = {}
-    for r in rows:
-        try:
-            snapshot = json.loads(r["tags"] or "{}")
-        except (ValueError, TypeError):
-            snapshot = {}
-        who = media_review.profile_of(r["path"])
-        kind = (shapes.get(who) or {}).get("kind") if who else None
-        opinions[r["id"]] = media_review.judge(r["path"], snapshot, kind)
+    opinions = dict(zip((r["id"] for r in rows), media_review.judge_many(media_review.as_labelled(rows, shapes))))
 
     if verdict == "disagree":
         # A disagreement in either direction: something the rules missed, or
@@ -667,15 +760,7 @@ def media_labels_mine():
     # than this page, so the header can say it without a second request.
     missed = kept = 0
     try:
-        for r in conn.execute("SELECT id, path, verdict, tags FROM labels"
-                              " WHERE queue='training' AND verdict != 'unsure'"):
-            try:
-                snap = json.loads(r["tags"] or "{}")
-            except (ValueError, TypeError):
-                snap = {}
-            who = media_review.profile_of(r["path"])
-            kind = (shapes.get(who) or {}).get("kind") if who else None
-            flagged = bool(media_review.judge(r["path"], snap, kind))
+        for r, flagged in zip(*media_review.judged_labels(conn, shapes)):
             if r["verdict"] == media_review.VERDICT_NOT and not flagged:
                 missed += 1
             elif r["verdict"] != media_review.VERDICT_NOT and flagged:
@@ -743,7 +828,13 @@ def media_label_export():
 
 
 def register(core):
+    global DESIGNER
     core.bind(globals(), NAMES)
+    media_review.STORE = rule_store.Store(core.data_path("rules.json"), configured_reasons)
+    media_review.WORLD = files.World(BASE_DIR, media_dimensions_map, all_favourites, shared_test)
+    DESIGNER = rule_designer.Designer(BASE_DIR, media_review.WORLD, media_review.STORE)
+    rule_designer.register(routes, require_admin, "/api/media/rules", lambda: get_authenticated_user()["username"],
+                           build_entries_for, lambda: {r["id"] for r in roots_for_user(get_authenticated_user())}, DESIGNER)
     routes.attach(core.blueprint())
     core.settings("image_processing", FIELDS, defaults=DEFAULTS, after="indexer.prep_workers",
-                  read={"auto_trash_reasons": lambda: list(auto_trash_reasons())})
+                  read={"auto_trash_reasons": shown_reasons}, check=check_settings)

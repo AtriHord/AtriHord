@@ -45,99 +45,27 @@ trust without review ("no subject" and "screenshot in a photo profile", since
 2026-09-11). __init__.py trashes
 their pending hits after each scan - still through the trash-and-ban path, so
 every file stays restorable, and without writing labels.
+
+The rules themselves are data: builtin_rules.py has those that come with the
+module, rule_store.py what a person made of them, rules.py says what a rule is
+and asks it. Here is what surrounds them: the shape of an account, the sweep,
+the labels.
 """
 from __future__ import annotations
 
 import json
-import re
 import time
 
 import media_ai
 
-# --------------------------------------------------------------------------
-# The vocabulary, and what it means
-# --------------------------------------------------------------------------
+from . import builtin_rules
+from . import files
+from . import rules
 
-# A photograph. Every one of these is 0.0% on pixiv.
-# NOT cosplay. On danbooru `cosplay` means "character A wearing character B's
-# outfit" and is applied to DRAWINGS constantly - 277 of 1054 files carrying it
-# have no other photographic marker at all. It cost a false positive on a pixiv
-# illustration of Lumine, which the rule announced as a photograph. It is a
-# costume marker, not a camera one.
-PHOTO_MARKERS = {
-    "realistic": 1.0,
-    "photo_background": 0.9,
-    "lips": 0.7,
-    "depth_of_field": 0.5,
-}
-
-# A drawing. Weak individually - these are ~1% of anything - so two are wanted
-# before this counts as evidence.
-DRAWN_MARKERS = {
-    "comic": 0.8,
-    "monochrome": 0.6,
-    "sketch": 1.0,
-    "traditional_media": 1.0,
-    "greyscale": 0.4,
-}
-
-# Not a person at all. `no_humans` alone is not enough: a landscape shot in a
-# cosplayer's feed is still theirs. Paired with food or text it is a snack
-# photo or a screenshot of an announcement.
-NO_SUBJECT_MARKERS = ("food", "english_text", "comic", "text_focus",
-                      "still_life", "animal", "scenery")
-
-# Unfinished work. An artist's black-and-white sketch is workbench output, not
-# what the feed is followed for - but manga and 4-koma are black and white by
-# convention, so they are excluded rather than caught.
-SKETCH_MARKERS = ("monochrome", "greyscale", "sketch", "traditional_media")
-MANGA_MARKERS = ("comic", "4koma")
-
-# A photograph OF printed photographs: a convention stall, a photobook cover, a
-# price list, a poster wall. Advertising rather than a cosplay photo, and wrong
-# in an art feed too.
-MERCH_MARKERS = ("photo_(object)", "poster_(object)", "poster_(medium)",
-                 "magazine_cover", "magazine_(object)", "merchandise",
-                 "collage", "album_cover")
-# NOT multiple_views: 6 of 322 pixiv files carry it, because artists really do
-# post multi-view sheets of their own characters. It supports a verdict, it
-# cannot make one.
-
-# Official or promotional art: a company credit line, a game logo, a voice
-# actor billing. The tell is the copyright, which is what an artist's own work
-# does not have - copyright_name is on 1 pixiv file of 322, and logo on 0.
-PROMO_MARKERS = ("copyright_name", "logo")
-
-# A game screenshot. Thin - `gameplay_mechanics` is on 106 files and
-# `video_game` on 18 - so this catches the ones with UI furniture and misses a
-# clean character render. The training labels are what will fix that.
-SCREENSHOT_MARKERS = ("gameplay_mechanics", "video_game", "fake_screenshot",
-                      "fake_phone_screenshot")
-
-# A reaction image or macro. `meme` is on 172 twitter files and exactly 1 pixiv
-# file, which is the same near-zero false positive rate that makes the photo
-# markers usable.
-MEME_MARKERS = ("meme",)
-# ...but `meme` alone is not enough. It scored 0.29 against the labels: five
-# of seven were ordinary cosplay photos of the poster herself that WD14 called
-# a meme at up to 0.97, so no threshold separates them. What a reaction image
-# actually has is a CAPTION, and none of those five did.
-MEME_CAPTION_MARKERS = ("english_text", "text_focus", "subtitled", "speech_bubble",
-                        "chinese_text", "korean_text")
-# A like-goal / strip-game post ("every 1,000 likes...") is the artist's OWN
-# drawing with counters written on it, not a reaction image. WD14 names the
-# format, and the user marked both such files as misfires.
-STRIP_GAME_MARKERS = ("twitter_strip_game_(meme)", "like_and_retweet")
-# What makes a meme a GENERIC reaction image - a photographed person or an
-# animal. An account exempt from the meme rule posts game-render and anime
-# memes on purpose, but its generic memes are still unwanted (user,
-# 2026-09-11, about @example_memes: "keep the anime and/or game ones and
-# discard the rest").
-# NOT photo_background or lips: 3D game renders carry both, and with them in
-# the list 13 of that account's 17 still-flagged files were game renders. On
-# the 79 files classified by eye this list flags 14 of 20 generic memes and 0
-# of 59 renders; a CGI film still and a cartoon clip slip through as kept.
-PHOTOGRAPHIC_MEME_MARKERS = ("realistic", "photorealistic", "cat", "animal", "animal_focus")
+# Set by register(): the rules in force (rule_store.Store) and what the server knows of the files (files.World). Without a
+# store the rules that come with the module hold.
+STORE = None
+WORLD = None
 
 # Positive evidence that a picture was DRAWN. `blush` carries this set: 59.1%
 # of 401 pixiv drawings against 0.2% of 2199 photographs, because a pink cheek
@@ -148,14 +76,11 @@ PHOTOGRAPHIC_MEME_MARKERS = ("realistic", "photorealistic", "cat", "animal", "an
 DRAWN_PROFILE_MARKERS = ("blush", "sketch", "monochrome", "greyscale",
                          "traditional_media", "comic", "4koma", "chibi")
 
-MIN_MARKER_P = 0.5          # below this the tagger is guessing
-STRONG_MARKER_P = 0.6       # what a suggestion needs
+MIN_MARKER_P = builtin_rules.MIN_MARKER_P
 MIN_PROFILE_FILES = 8       # a shape needs enough files to be a shape
 PHOTO_PROFILE_SHARE = 0.35  # photographic share at or above: a photo profile
 ANIME_PROFILE_SHARE = 0.15  # photographic share must be at or below this...
 DRAWN_PROFILE_SHARE = 0.40  # ...AND this much of it must look hand-drawn
-
-PROFILE_PATH = re.compile(r"^(?P<source>[^/]+)/(?P<handle>@[^/]+)/")
 
 KIND_PHOTO = "cosplayer"
 KIND_ANIME = "anime"
@@ -169,7 +94,7 @@ def profile_of(path: str):
     `twitter/@handle/...`. pixiv files by numeric member id and is handled by
     its own rule, not by this one.
     """
-    m = PROFILE_PATH.match(path or "")
+    m = files.PROFILE_PATH.match(path or "")
     return (m.group("source"), m.group("handle")) if m else None
 
 
@@ -180,115 +105,6 @@ def profile_of(path: str):
 def _tags_of(conn, media_id):
     return {r["tag"]: r["p"] or 0.0 for r in conn.execute(
         "SELECT tag, p FROM media_tags WHERE media_id = ?", (media_id,))}
-
-
-def photo_evidence(tags: dict):
-    """(score, [markers]) - how strongly this looks like a photograph."""
-    hits = [(t, tags[t]) for t in PHOTO_MARKERS if tags.get(t, 0) >= MIN_MARKER_P]
-    if not hits:
-        return 0.0, []
-    score = max(p * PHOTO_MARKERS[t] for t, p in hits)
-    return score, [t for t, _ in sorted(hits, key=lambda h: -h[1])]
-
-
-def drawn_evidence(tags: dict):
-    """(score, [markers]) - how strongly this looks drawn.
-
-    Deliberately harder to satisfy than photo_evidence: these markers are rare
-    and individually unconvincing, so one of them is not enough.
-    """
-    hits = [(t, tags[t]) for t in DRAWN_MARKERS if tags.get(t, 0) >= MIN_MARKER_P]
-    if len(hits) < 2:
-        return 0.0, []
-    score = max(p * DRAWN_MARKERS[t] for t, p in hits)
-    return score, [t for t, _ in sorted(hits, key=lambda h: -h[1])]
-
-
-def _any_marker(tags: dict, markers, threshold=MIN_MARKER_P):
-    """(score, [markers]) for the strongest of a set that is present."""
-    hits = [(t, tags[t]) for t in markers if tags.get(t, 0) >= threshold]
-    if not hits:
-        return 0.0, []
-    hits.sort(key=lambda h: -h[1])
-    return hits[0][1], [t for t, _ in hits]
-
-
-# Cues that a picture with a person as its subject was photographed. Weak as
-# photo DETECTORS (see PHOTO_MARKERS for why cosplay is not one), but here
-# they only have to say "not a drawing" about a picture that already has a
-# person in it.
-PERSON_PHOTO_CUES = ("realistic", "photorealistic", "photo_background", "lips",
-                     "cosplay", "selfie", "asian")
-
-
-def person_with_decor(tags: dict) -> bool:
-    """A photographed person with printed goods only in the background.
-
-    The merch rule's commonest misfire - 14 of its first 19 'wrong' answers:
-    a cosplayer in their room or at a shop, posters on the wall, figures on a
-    shelf. Unlike a booth (see judge), this one is separable: either the only
-    strong merch marker is a poster and there is one strong subject, or it is
-    a selfie / mirror selfie. It must also look photographic, so a drawing
-    with a poster in it stays flagged - the user called those toss-ups.
-    """
-    strong = {m for m in MERCH_MARKERS if tags.get(m, 0) >= STRONG_MARKER_P}
-    decor = strong <= {"poster_(object)"} and max(
-        tags.get("solo", 0), tags.get("1girl", 0), tags.get("1boy", 0)) >= 0.85
-    selfie = tags.get("selfie", 0) >= MIN_MARKER_P or (
-        tags.get("holding_phone", 0) >= MIN_MARKER_P
-        and max(tags.get("mirror", 0), tags.get("reflection", 0)) >= MIN_MARKER_P)
-    photo = max(tags.get(t, 0) for t in PERSON_PHOTO_CUES) >= MIN_MARKER_P
-    return (decor or selfie) and photo
-
-
-def drawn_on_photo_background(tags: dict) -> bool:
-    """A drawing composited onto a photographed background.
-
-    photo_background is a photo marker because the background IS a photo; when
-    it is the only one (no realistic, no lips) and the picture carries drawn
-    cues, the subject is drawn. The user marked the example a misfire.
-    """
-    return (tags.get("photo_background", 0) >= MIN_MARKER_P
-            and max(tags.get("realistic", 0), tags.get("lips", 0)) < MIN_MARKER_P
-            and max(tags.get(t, 0) for t in ("spot_color", "speech_bubble", "blush",
-                                              "english_text")) >= MIN_MARKER_P)
-
-
-def sketch_evidence(tags: dict):
-    """Black and white, and not a comic. See SKETCH_MARKERS."""
-    if _any_marker(tags, MANGA_MARKERS)[0]:
-        return 0.0, []          # manga is meant to be black and white
-    return _any_marker(tags, SKETCH_MARKERS)
-
-
-# Somebody is in the picture. Used to VETO the no-subject rule rather than to
-# support anything, for videos: merge_video unions the tags of four sampled
-# frames, so one frame of a chopping board and one of the cosplayer produce
-# `no_humans` 0.99 AND `1girl` 1.00 on the same record. A still cannot say
-# both, so this only bites where the union happens.
-PERSON_MARKERS = ("1girl", "1boy", "2girls", "multiple_girls", "multiple_boys",
-                  "solo", "solo_focus")
-
-
-def no_subject_evidence(tags: dict):
-    """(score, [markers]) - nobody is in this picture.
-
-    `no_humans` ALONE is enough, and the labels are what settled that. This
-    rule used to demand a second marker - food, text - on the theory that a
-    landscape in a cosplayer's feed is still theirs. The user's own answers
-    disagree: `no_humans` is on 22.7% of the files they said do not fit and
-    on 0.2% of the files they kept, a lift of 120. It was the single largest
-    blind spot, 20 of 88 misses.
-
-    The supporting markers still ride along in the detail line, because "no
-    humans, food" reads better in a queue than "no humans".
-    """
-    if tags.get("no_humans", 0) < MIN_MARKER_P:
-        return 0.0, []
-    if _any_marker(tags, PERSON_MARKERS)[0]:
-        return 0.0, []          # some frame of this had a person in it
-    hits = [(t, tags[t]) for t in NO_SUBJECT_MARKERS if tags.get(t, 0) >= MIN_MARKER_P]
-    return tags["no_humans"], ["no_humans"] + [t for t, _ in hits]
 
 
 # --------------------------------------------------------------------------
@@ -377,8 +193,9 @@ def profile_shapes(conn, min_files=MIN_PROFILE_FILES):
 # user discarded 39 of 40 such screenshots.
 AUTO_TRASH_REASONS = ("no subject", "screenshot in a photo profile")
 
-# Every rule judge() can name. The settings page offers exactly these as rules
-# that may trash without review; the defaults are AUTO_TRASH_REASONS above.
+# The rules that the settings page offers as rules that may trash without review, by what the queue calls them (8 of
+# the 10: it always was so). The rule designer has every rule; once it has saved, that field only shows. The defaults are
+# AUTO_TRASH_REASONS above.
 RULES = ("no subject", "screenshot in a photo profile", "reaction meme",
          "official or promotional art", "photo in a drawn profile",
          "sketch in an art profile", "drawing in a photo profile", "photo on pixiv")
@@ -405,181 +222,64 @@ def parse_exempt(raw):
             if p.strip() in EXEMPT_KEYS}
 
 
+def rules_in_force():
+    """The rules that are switched on, in their order."""
+    if STORE is not None:
+        return STORE.enabled()
+    return [dict(r, outcome="suggest") for r in builtin_rules.RULES]
+
+
+def judge_many(given, ruleset=None):
+    """(reason, detail, score) or None for each of [{"path", "tags", "kind", "exempt"?, "facts"?}, ...]: what the rules
+    say about files as they are described here. `kind` is what the profile is expected to contain."""
+    out = [None] * len(given)
+    if given:
+        decision = rules.Decision(rules_in_force() if ruleset is None else ruleset, files.Given(given))
+        for place, rule, detail, score in decision.findings():
+            out[place] = (rule["reason"], detail, score)
+    return out
+
+
 def judge(path: str, tags: dict, kind: str, exempt=()):
-    """(reason, detail, score) if this file does not belong, else None.
-
-    `kind` is what the profile is expected to contain. Every branch fires on a
-    marker being PRESENT - see the module docstring for why the absence of one
-    is never enough.
-
-    `exempt` is the set of rules this account is excused from - see
-    EXEMPT_KEYS. Some artists publish rough black-and-white work deliberately;
-    some accounts exist to post captioned game-render memes. In each case the
-    picture is exactly what the rule fires on and exactly what the account is
-    for, and no tag separates "posted on purpose" from "escaped". Only a
-    person knows, so it is recorded per account rather than inferred.
-    """
-    exempt = exempt if isinstance(exempt, (set, frozenset)) else set(exempt or ())
-    # Only where an expectation exists. A youtube video with no people and
-    # some on-screen text is a video the user chose to download, not a
-    # mistake - the first dry run flagged 149 files and most were exactly
-    # that. This whole feature is about a file disagreeing with the profile
-    # it came from, so no profile means nothing to disagree with.
-    if kind or path.startswith("pixiv/"):
-        # A reaction image is not what any of these accounts are for, and the
-        # marker is as clean as the photographic ones - so it goes first.
-        score, markers = _any_marker(tags, MEME_MARKERS)
-        caption, cap_markers = _any_marker(tags, MEME_CAPTION_MARKERS)
-        photographic, _ = _any_marker(tags, PHOTOGRAPHIC_MEME_MARKERS)
-        strip_game, _ = _any_marker(tags, STRIP_GAME_MARKERS)
-        if ((EXEMPT_MEME not in exempt or photographic)
-                and not strip_game
-                and score >= STRONG_MARKER_P and caption >= MIN_MARKER_P):
-            return ("reaction meme",
-                    "a meme with a caption (%s)" % ", ".join(cap_markers[:2]), score)
-
-        # Official or promotional art - a game announcement card, a character
-        # sheet with a voice-actor credit. It IS a drawing, so no drawn/photo
-        # rule would ever catch it, and it is not the artist's own work.
-        score, markers = _any_marker(tags, PROMO_MARKERS)
-        if EXEMPT_PROMO not in exempt and score >= STRONG_MARKER_P:
-            return ("official or promotional art",
-                    "carries a company credit (%s)" % ", ".join(markers[:2]), score)
-
-        # A photograph OF printed photographs - a stall, a photobook, a price
-        # list. Wrong in either kind of profile, so it is not gated on kind.
-        #
-        # A cosplayer standing at their own booth is wanted, but nothing here
-        # can tell that from a table of prints. Three gates were measured on
-        # the 282 files with merch markers and somebody in frame:
-        #
-        #   no_humans < 0.5     kept all 282 - a HAND holding polaroids counts
-        #                       as a human, so the commonest unwanted shot
-        #                       walked straight through
-        #   a person tag        275 of 282 carry one - the printed photos are
-        #                       OF people, so `1girl` fires on the print
-        #   a detected face     210 of 282 - the detector finds the faces on
-        #                       the prints too
-        #
-        # The subject and the merchandise are the same thing to every signal
-        # available. So booths are excluded outright, which is what the user
-        # asked for if it proved too hard: the ones where they really are
-        # present get Keep-anyway in the review queue, and that now records as
-        # a correct catch rather than a false positive.
-        score, markers = _any_marker(tags, MERCH_MARKERS)
-        if score >= STRONG_MARKER_P and not person_with_decor(tags):
-            return ("merchandise, not a photo of a person",
-                    "printed goods on display (%s)" % ", ".join(markers[:3]), score)
-
-        score, markers = no_subject_evidence(tags)
-        if score >= STRONG_MARKER_P:
-            return ("no subject",
-                    "nobody in the picture (%s)" % ", ".join(markers[:3]), score)
-
-    if kind == KIND_ANIME:
-        score, markers = photo_evidence(tags)
-        if score >= STRONG_MARKER_P and not drawn_on_photo_background(tags):
-            # Said separately when there is nobody in it: a photograph of the
-            # desk or the con hall is the commonest stray in an art feed, and
-            # naming it that way makes the queue quicker to work through.
-            if tags.get("no_humans", 0) >= MIN_MARKER_P:
-                return ("photo of no-one in an art profile",
-                        "photographic, nobody in it (%s)" % ", ".join(markers[:2]),
-                        score)
-            return ("photo in a drawn profile",
-                    "photographic (%s)" % ", ".join(markers[:3]), score)
-
-        if EXEMPT_SKETCH not in exempt:
-            score, markers = sketch_evidence(tags)
-            if score >= STRONG_MARKER_P:
-                return ("sketch in an art profile",
-                        "black and white, not a comic (%s)" % ", ".join(markers[:3]),
-                        score)
-
-    if kind == KIND_PHOTO:
-        # One marker, not two: `chibi` is on 12.5% of the missed files and 1.5%
-        # of the kept ones, and a chibi drawing in a feed of photographs is not
-        # ambiguous the way a lone `monochrome` is.
-        # ...unless it is a sticker ON a photo: chibi_inset / reference_inset
-        # mean a small drawing pasted onto the picture. The user marked all
-        # three such photos as misfires, and the nine discarded ones were the
-        # same thing slipping past.
-        if (tags.get("chibi", 0) >= STRONG_MARKER_P
-                and max(tags.get("chibi_inset", 0),
-                        tags.get("reference_inset", 0)) < MIN_MARKER_P):
-            return ("drawing in a photo profile", "a chibi drawing",
-                    tags["chibi"])
-
-        score, markers = _any_marker(tags, SCREENSHOT_MARKERS)
-        # A cosplay video with a game HUD edited over it fires through
-        # gameplay_mechanics while the tagger does not think it is a screenshot
-        # at all. The one such file was a misfire; nothing discarded matched.
-        overlay_on_cosplay = tags.get("cosplay", 0) >= 0.9 and max(
-            tags.get("fake_screenshot", 0),
-            tags.get("fake_phone_screenshot", 0)) < STRONG_MARKER_P
-        if (EXEMPT_SCREENSHOT not in exempt and score >= STRONG_MARKER_P
-                and not overlay_on_cosplay):
-            return ("screenshot in a photo profile",
-                    "game or app capture (%s)" % ", ".join(markers[:3]), score)
-
-        score, markers = drawn_evidence(tags)
-        if score >= STRONG_MARKER_P:
-            return ("drawing in a photo profile",
-                    "drawn (%s)" % ", ".join(markers[:3]), score)
-
-    # pixiv is illustration by definition - the user's own rule - so a
-    # photograph there is wrong regardless of any profile shape.
-    if path.startswith("pixiv/"):
-        score, markers = photo_evidence(tags)
-        if score >= STRONG_MARKER_P:
-            return ("photo on pixiv",
-                    "photographic (%s)" % ", ".join(markers[:3]), score)
-
-    return None
+    """judge_many for one file. `exempt` is the set of rules this account is excused from - see EXEMPT_KEYS. Some
+    artists publish rough black-and-white work deliberately; some accounts exist to post captioned game-render memes. In
+    each case the picture is exactly what the rule fires on and exactly what the account is for, and no tag separates
+    "posted on purpose" from "escaped". Only a person knows, so it is recorded per account rather than inferred."""
+    return judge_many([{"path": path, "tags": tags, "kind": kind, "exempt": exempt}])[0]
 
 
-def sweep(conn, limit=None, progress=None):
-    """Look at every tagged file and record what does not fit. Returns counts.
+def sweep(conn):
+    """Look at every file and record what does not fit. Returns counts.
 
     Only ever writes rows with state 'pending'. A file already decided on is
     left alone - re-suggesting something the user kept would make the queue
     impossible to finish.
+
+    With rules of the owner's own, a suggestion that no rule makes any more is
+    taken back: it was made by a rule that has changed since. Without them it
+    stays until a person decides, as it always did.
     """
     shapes = profile_shapes(conn)
-    decided = {r["media_id"] for r in conn.execute(
-        "SELECT media_id FROM suggestions WHERE state != 'pending'")}
-
-    sql = ("SELECT id, path FROM media"
-           " WHERE tags IS NOT NULL AND tags != '' AND trashed IS NULL")
-    if limit:
-        sql += " LIMIT %d" % int(limit)
-
-    found, looked = 0, 0
-    now = time.time()
-    for row in conn.execute(sql).fetchall():
-        looked += 1
-        if progress and looked % 500 == 0:
-            progress(looked, found)
-        if row["id"] in decided:
-            continue
-        who = profile_of(row["path"])
-        shape = (shapes.get(who) or {}) if who else {}
-        kind = shape.get("kind")
-        verdict = judge(row["path"], _tags_of(conn, row["id"]), kind,
-                        exempt=set(shape.get("exempt") or ()))
-        if not verdict:
-            continue
-        reason, detail, score = verdict
+    library = files.Library(conn, WORLD, shapes)
+    found, now = 0, time.time()
+    rows = []
+    for place, rule, detail, score in rules.Decision(rules_in_force(), library).findings():
+        if not library.decided[place]:
+            rows.append((int(library.ids[place]), rule["reason"], detail, score, now))
+    # In the order of the index, as they always were written.
+    rows.sort()
+    for row in rows:
         conn.execute(
             "INSERT INTO suggestions (media_id, reason, detail, score, state,"
             " created_at) VALUES (?, ?, ?, ?, 'pending', ?)"
             " ON CONFLICT(media_id) DO UPDATE SET reason=excluded.reason,"
             " detail=excluded.detail, score=excluded.score,"
-            " created_at=excluded.created_at WHERE suggestions.state='pending'",
-            (row["id"], reason, detail, score, now))
+            " created_at=excluded.created_at WHERE suggestions.state='pending'", row)
         found += 1
+    if STORE is not None and STORE.custom:
+        conn.execute("DELETE FROM suggestions WHERE state = 'pending' AND created_at < ?", (now,))
     conn.commit()
-    return {"looked": looked, "suggested": found,
+    return {"looked": int(library.tagged.sum()) + library.music, "suggested": found,
             "profiles": sum(1 for s in shapes.values() if s["kind"])}
 
 
@@ -592,14 +292,38 @@ VERDICT_NOT = "not_belongs"
 VERDICT_UNSURE = "unsure"
 
 
+_facts_column = set()           # the databases whose labels are known to have it
+
+
+def facts_column(conn):
+    """The column labels.facts: what was known of a file besides its tags, when it was labelled. A rule about lengths or
+    faces can be measured only against answers that recorded them."""
+    where = conn.execute("PRAGMA database_list").fetchone()[2]
+    if where not in _facts_column:
+        media_ai._add_column(conn, "labels", "facts", "TEXT")
+        _facts_column.add(where)
+
+
+def facts_of(conn, ids):
+    """{media id: what a label keeps of it}. Never in the way of an answer: what cannot be read is not recorded."""
+    out = {}
+    try:
+        for i in range(0, len(ids), files.FEW):
+            out.update(files.Library(conn, WORLD, {}, ids[i:i + files.FEW]).facts())
+    except Exception as exc:
+        print(f"[Warning] facts not recorded with the labels: {exc}")
+    return out
+
+
 def record_label(conn, media_id, path, root, queue, verdict, acted=None,
-                 by=None, shapes=None):
+                 by=None, shapes=None, facts=None):
     """Write down one judgement, with everything it needs to outlive the file.
 
     The tag vector is snapshotted rather than referenced: a re-sweep can
     change a file's tags, and a training example whose features moved after
-    the fact is worse than no example.
+    the fact is worse than no example. `facts` (facts_of) likewise.
     """
+    facts_column(conn)
     tags = _tags_of(conn, media_id) if media_id else {}
     who = profile_of(path)
     kind = None
@@ -609,13 +333,32 @@ def record_label(conn, media_id, path, root, queue, verdict, acted=None,
                        (media_id,)).fetchone() if media_id else None
     conn.execute(
         "INSERT INTO labels (queue, root, path, media_id, profile, profile_kind,"
-        " reason, score, flagged, verdict, acted, tags, decided_at, decided_by)"
-        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        " reason, score, flagged, verdict, acted, tags, decided_at, decided_by, facts)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (queue, root, path, media_id, who[1] if who else None, kind,
          row["reason"] if row else None, row["score"] if row else None,
          1 if row else 0, verdict, acted, json.dumps(tags, sort_keys=True),
-         time.time(), by))
+         time.time(), by, json.dumps(facts, sort_keys=True) if facts else None))
     conn.commit()
+
+
+def as_labelled(rows, shapes):
+    """What judge_many takes, for rows of labels with root, path, tags and facts: the tags as they were when the answer
+    was given, the account as it is now."""
+    given = []
+    for r in rows:
+        who = profile_of(r["path"])
+        given.append({"path": r["path"], "tags": _vec(r), "kind": (shapes.get(who) or {}).get("kind") if who else None,
+                      "facts": _vec(r, "facts"), "root": r["root"]})
+    return given
+
+
+def judged_labels(conn, shapes):
+    """(the blind answers that say something, what the rules of today say about each)."""
+    facts_column(conn)
+    rows = conn.execute("SELECT id, root, path, verdict, tags, facts FROM labels"
+                        " WHERE queue = 'training' AND verdict != 'unsure'").fetchall()
+    return rows, judge_many(as_labelled(rows, shapes))
 
 
 def sample_for_training(conn, limit=24):
@@ -665,15 +408,8 @@ def label_stats(conn):
     # longer what the numbers are built on.
     shapes = profile_shapes(conn)
     t = {}
-    for row in conn.execute("SELECT path, verdict, tags FROM labels"
-                            " WHERE queue = 'training' AND verdict != 'unsure'"):
-        try:
-            snapshot = json.loads(row["tags"] or "{}")
-        except (ValueError, TypeError):
-            snapshot = {}
-        who = profile_of(row["path"])
-        kind = (shapes.get(who) or {}).get("kind") if who else None
-        key = ("f" if judge(row["path"], snapshot, kind) else "u")             + ("n" if row["verdict"] == VERDICT_NOT else "b")
+    for row, said in zip(*judged_labels(conn, shapes)):
+        key = ("f" if said else "u") + ("n" if row["verdict"] == VERDICT_NOT else "b")
         t[key] = t.get(key, 0) + 1
     # The review queue's own precision: every file there was flagged, so the
     # verdict alone says whether the flag was right.
@@ -720,9 +456,9 @@ SUSPECT_SIMILARITY = 0.92     # cosine over the tag vector
 SUSPECT_MIN_ACCOUNT = 5       # labels in an account before an odd one out counts
 
 
-def _vec(row):
+def _vec(row, column="tags"):
     try:
-        return json.loads(row["tags"] or "{}")
+        return json.loads(row[column] or "{}")
     except (ValueError, TypeError):
         return {}
 

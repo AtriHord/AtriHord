@@ -75,9 +75,9 @@ async function wide() {
   await start("wide", {}, "/media.html?path=pics");
   await waitFor(() => $("reviewBadge").textContent === "7");
   await same("the admin's rows, in this order", [...d.querySelectorAll("#nxAdminGroup > *")].map((e) => e.id || e.textContent.trim()),
-    ["Admin", "reviewBtn", "trainingBtn", "checkBtn", "navLibraries", "settingsLink"]);
+    ["Admin", "reviewBtn", "rulesBtn", "trainingBtn", "checkBtn", "navLibraries", "settingsLink"]);
   await same("the cards, in this order", [...d.querySelectorAll("#nxMain > .media-browser-card")].map((e) => e.id).filter((x) => !x.startsWith("demo")),
-    ["charactersCard", "reviewCard", "trainingCard", "checkCard", "peopleCard"]);
+    ["charactersCard", "reviewCard", "trainingCard", "checkCard", "rulesCard", "peopleCard"]);
   await check("the number waiting is on the row before anyone opens it", shown($("reviewBadge")) && !shown($("reviewCard")) && folderShown());
   await look("the sidebar", $("nxNav"));
 

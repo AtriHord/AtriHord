@@ -1,5 +1,5 @@
 """Harness: the review queue, auto-trash, the training queue, the account profiles and the labels - the 12 routes,
-who may use them, the automatic trash pass and its settings field.
+who may use them, the automatic trash pass and its settings field; the rules and the rule designer.
 
     python tests/server_checks/review_check.py <staged server.py>
 
@@ -10,7 +10,9 @@ It runs the same checks against either form of the feature and says which one it
   module      they are not: modules/review (next to the staged file, else in $LIVE_DIR, else in the repo this file is
               in) is installed by module_manager into a temp folder and loaded by module_host, through the staged
               server.py's own MODULES line, so a name it does not export is found here. The feature must then also be
-              gone from a server without the module.
+              gone from a server without the module. Only this form has the rules as data and their designer (/api/media/rules):
+              the built-in rules against the code they were (review_rules_before.py), every fact, the dry run, the
+              rule file, and what it takes to let a rule trash by itself.
 
 Everything is driven over HTTP on a Flask app of the check's own. Real: the routes, require_admin, root visibility,
 path resolving, the settings routes, load_config, media_ai and its database. Faked: who is signed in, the list of
@@ -52,6 +54,7 @@ except ImportError:                 # not Linux: server.py's settings import mod
 import media_ai  # noqa: E402
 import module_host  # noqa: E402
 import module_manager as mm  # noqa: E402
+import review_rules_before as before  # noqa: E402
 from flask import Flask, jsonify, request  # noqa: E402
 
 SRC = open(SERVER, encoding="utf-8").read()
@@ -897,6 +900,694 @@ def label_checks(w, lib):
     check("... names as they are written", UMLAUT in text)
 
 
+# ---------------------------------------------------------------- the rules as data, and their designer
+RULES_URL = "/api/media/rules"
+RULE_ROUTES = {
+    "": {"GET", "PUT"}, "/preview": {"POST"}, "/preview/<run_id>/files": {"GET"}, "/explain": {"POST"},
+    "/vocabulary": {"GET"}, "/library": {"GET", "POST"}, "/<rule_id>/arm": {"POST"},
+}
+
+
+def leaf(fact, **rest):
+    return dict({"fact": fact}, **rest)
+
+
+def tags_of(least, *names, **rest):
+    return dict({"fact": "tag", "tags": {n: 1 for n in names}, "min": least}, **rest)
+
+
+def own_rule(*of, unless=(), match="all", outcome="suggest", name="my rule", rule_id="r-aaaaaa", enabled=True):
+    return {"id": rule_id, "name": name, "enabled": enabled, "outcome": outcome,
+            "when": {"match": match, "of": list(of)}, "unless": list(unless)}
+
+
+class Designer:
+    """The designer's requests, and the files around them."""
+
+    def __init__(self, w):
+        self.w = w
+        self.part = w.code["rule_designer"], w.code["rule_store"], w.code["rules"], w.code["files"]
+        self.file = os.path.join(TMP, "module_review_rules.json")
+        self.good = os.path.join(TMP, "module_review_rules_good.json")
+
+    def call(self, method, path="", body=None, user="ann"):
+        return self.w.call(method, RULES_URL + path, body, user)
+
+    def read(self):
+        self.call("POST", "/library")
+        for _ in range(1000):
+            status, st = self.call("GET", "/library")
+            if st["ready"] and not st["reading"]:
+                return st
+            if st["error"]:
+                raise RuntimeError(st["error"])
+            time.sleep(0.01)
+        raise RuntimeError("the library was not read")
+
+    def state(self):
+        return self.call("GET")[1]
+
+    def for_save(self, rules=None):
+        """The list a page would send back."""
+        out = []
+        for r in rules if rules is not None else self.state()["rules"]:
+            keep = ("id", "enabled", "outcome", "builtin") + (() if r["builtin"] else ("name",))
+            out.append({k: r[k] for k in keep + (("when", "unless") if not r["builtin"] or r.get("changed") else ())})
+        return out
+
+    def save(self, rules, revision=None):
+        return self.call("PUT", "", {"rules": rules, "revision": self.state()["revision"] if revision is None else revision})
+
+    def preview(self, rule, **more):
+        return self.call("POST", "/preview", dict({"rule": rule}, **more))
+
+    def listed(self, run, name, limit=200):
+        out, offset = [], 0
+        while True:
+            status, page = self.call("GET", "/preview/%s/files?list=%s&offset=%d&limit=%d" % (run, name, offset, limit))
+            if status != 200:
+                raise RuntimeError(page)
+            out += page["items"]
+            offset += limit
+            if not page["has_more"]:
+                return out
+
+    def files(self, rule, name="goes"):
+        """The paths a rule gets, as the page shows them."""
+        status, out = self.preview(rule)
+        if status != 200:
+            raise RuntimeError(out)
+        return {i["path"] for i in self.listed(out["run"], name)}
+
+    def drop_file(self):
+        for path in (self.file, self.good):
+            if os.path.exists(path):
+                os.remove(path)
+
+    def write(self, data):
+        with open(self.file, "w", encoding="utf-8") as fh:
+            fh.write(data if isinstance(data, str) else json.dumps(data))
+        os.utime(self.file, ns=(time.time_ns(), time.time_ns()))
+
+    def content(self):
+        with open(self.file, encoding="utf-8") as fh:
+            return json.load(fh)
+
+
+def was_checks(w):
+    """The built-in rules say what the code they were says (review_rules_before.py)."""
+    import random
+    review, builtin = w.code["media_review"], sys.modules["atri_module_review.builtin_rules"]
+    rules = w.code["rules"]
+    for r in builtin.RULES:
+        if rules.check_body(r) != {"when": r["when"], "unless": r["unless"]}:
+            check("the built-in rule %s is a well-formed rule" % r["id"], False)
+    used = {t for r in builtin.RULES for _w, c in rules.conditions(r) if c["fact"] == "tag" for t in c["tags"]}
+    tags = sorted(used | set(before.NO_SUBJECT_MARKERS) | {"hat"})
+    chance = random.Random(20261224)
+    # On, just under and just over every threshold there is, with and without the weights.
+    near = [0.3, 0.49999, 0.5, 0.55, 0.59999, 0.6, 0.66, 0.67, 0.7, 0.75, 0.84999, 0.85, 0.857, 0.8572, 0.89999, 0.9, 1.0]
+    given = []
+    for i in range(24000):
+        some = chance.sample(tags, chance.randint(0, 7))
+        if i % 2:           # half of them close to one rule
+            pool = sorted({t for _w, c in rules.conditions(chance.choice(builtin.RULES)) if c["fact"] == "tag" for t in c["tags"]})
+            some = chance.sample(pool, min(len(pool), chance.randint(1, 6))) + some[:2]
+        given.append({"path": chance.choice(("twitter/@a/%d.jpg", "pixiv/7/%d.jpg", "youtube/%d.mp4", "%d.jpg")) % i,
+                      "tags": {t: chance.choice(near) for t in some},
+                      "kind": chance.choice(("cosplayer", "anime", "mixed", None)),
+                      "exempt": set(chance.sample(before.EXEMPT_KEYS, chance.choice((0, 0, 1, 2))))})
+    want = [before.judge(g["path"], g["tags"], g["kind"], g["exempt"]) for g in given]
+    got = review.judge_many(given)
+    bad = [(g, a, b) for g, a, b in zip(given, got, want) if a != b]
+    check("the built-in rules are the rules that were: 24,000 files, the same reason, detail and score", not bad, bad[:1])
+    seen = {}
+    for said in want:
+        if said:
+            key = (said[0], said[1].split(" (")[0])
+            seen[key] = seen.get(key, 0) + 1
+    check("... with every one of the 11 rules among the answers", len(seen) == 11 and min(seen.values()) > 5, seen)
+    check("... and one file by itself", all(review.judge(g["path"], g["tags"], g["kind"], g["exempt"]) == a
+                                            for g, a in zip(given[:200], want)))
+    shapes, off = review.profile_shapes(db()), []
+    table = w.code["files"].Library(db(), review.WORLD, shapes)
+    said = {int(table.ids[p]): (r["reason"], d, s) for p, r, d, s in rules.Decision(review.rules_in_force(), table).findings()}
+    rows = db().execute("SELECT id, path FROM media WHERE trashed IS NULL AND kind != 'audio'").fetchall()
+    for r in rows:
+        shape = shapes.get(review.profile_of(r["path"])) or {}
+        old = before.judge(r["path"], review._tags_of(db(), r["id"]), shape.get("kind"), shape.get("exempt") or ())
+        if said.get(r["id"]) != old:
+            off.append((r["path"], said.get(r["id"]), old))
+    check("... and the library as the scan reads it", not off and len(rows) == table.n and said, off[:2])
+
+
+HOUSE = "house/"            # an own folder for the files of these checks: no account, so no built-in rule looks at them
+
+
+def furnish(w, lib):
+    """Files with something of every fact, and what the server knows of them."""
+    w.house = facts = {"favourites": set(), "dims": {}}
+    world = w.code["media_review"].WORLD
+    # The dimensions store locks a file, which this check does without on Windows. The rest is the server's own.
+    world.dimensions = lambda: facts["dims"]
+    now = time.time()
+    conn = db()
+
+    def put(name, tags, kind="image", dims=None, faces=None, text=None, size=2000000, ino=None, tagged=True):
+        mid = lib.add(HOUSE + name, tags, tagged=tagged)
+        conn.execute("UPDATE media SET kind = ?, size = ?, ino = ?, face_model = ?, ocr_model = ?, ocr = ? WHERE id = ?",
+                     (kind, size, ino, None if faces is None else "m", None if text is None else "m", text or None, mid))
+        for person in faces or ():
+            conn.execute("INSERT INTO faces (media_id, cluster_id) VALUES (?, ?)", (mid, person))
+        if dims:
+            facts["dims"]["downloads|" + HOUSE + name] = dims
+        return mid
+    conn.execute("INSERT INTO clusters (id, name, face_count) VALUES (901, 'Rin Aoki', 2)")
+    conn.execute("INSERT INTO clusters (id, name, face_count) VALUES (902, NULL, 1)")
+    put("a.jpg", {"hat": 0.9}, dims=[4000, 3000, 1], faces=(901, 902), text="SALE 50% off today")
+    put("b.jpg", {"hat": 0.7, "sword": 0.6}, dims=[600, 900, 1], faces=(), text="")
+    put("c.mp4", {"hat": 0.55}, kind="video", dims=[1920, 1080, 1, 30, 3.5], size=90000000)
+    put("d.mp4", {"sword": 0.95}, kind="video", dims=[1920, 1080, 1, 30, 600.0], faces=(901,))
+    put("deep/e.jpg", {"hat": 0.6, "sword": 0.45}, ino="1:77")
+    put("deep/e2.jpg", {"hat": 0.6, "sword": 0.45}, ino="1:77")
+    put("f_none.jpg", {}, tagged=False)
+    put("song.mp3", {"hat": 0.99}, kind="audio")
+    conn.execute("INSERT INTO media_tags (media_id, tag, category, p) VALUES (?, 'explicit', 'rating', 0.9)", (lib.ids[HOUSE + "d.mp4"],))
+    conn.execute("INSERT INTO media_tags (media_id, tag, category, p) VALUES (?, 'general', 'rating', 0.9)", (lib.ids[HOUSE + "b.jpg"],))
+    conn.commit()
+    try:
+        media_ai.index_text(conn, lib.ids[HOUSE + "a.jpg"])
+    except AttributeError:
+        pass
+    import sqlite3
+    dates = sqlite3.connect(os.path.join(TMP, w.code["files"].media_dates.DB_NAME))
+    dates.execute("CREATE TABLE IF NOT EXISTS dates (root TEXT, path TEXT, ts REAL, PRIMARY KEY (root, path)) WITHOUT ROWID")
+    dates.executemany("INSERT OR REPLACE INTO dates (root, path, ts) VALUES ('downloads', ?, ?)",
+                      [(HOUSE + "a.jpg", now - 400 * 86400), (HOUSE + "b.jpg", now - 2 * 86400)])
+    dates.commit()
+    dates.close()
+
+
+def favourites(w, *paths, who="gus"):
+    w.ns["_favorites"].update(loaded=True, data={who: {"downloads": {p: 1.0 for p in paths}}})
+
+
+def links(w, *shares):
+    with open(w.ns["SHARES_FILE"], "w", encoding="utf-8") as fh:
+        json.dump(list(shares), fh)
+
+
+def fact_checks(w, d):
+    h = lambda *names: {HOUSE + n for n in names}  # noqa: E731
+    here = leaf("folder", **{"in": [HOUSE]})
+    favourites(w, HOUSE + "a.jpg")
+    links(w, {"id": "s1", "kind": "folder", "root": "downloads", "path": HOUSE + "deep"},
+          {"id": "s2", "kind": "file", "root": "downloads", "path": HOUSE + "b.jpg", "revoked": True},
+          {"id": "s3", "kind": "file", "root": "downloads", "path": HOUSE + "c.mp4", "expires_at": time.time() - 5},
+          {"id": "s4", "kind": "pool", "items": [{"root": "second", "path": HOUSE + "d.mp4"}, {"path": HOUSE + "d.mp4"}]})
+    d.read()
+    every = h("a.jpg", "b.jpg", "c.mp4", "d.mp4", "deep/e.jpg", "deep/e2.jpg", "f_none.jpg")
+    wanted = [
+        ("folder", here, every),
+        ("folder, turned round", leaf("folder", **{"in": [HOUSE + "deep"], "not": True}), every - h("deep/e.jpg", "deep/e2.jpg")),
+        ("library", leaf("library", **{"in": ["second"]}), set()),
+        ("source", leaf("source", **{"in": ["house"]}), every),
+        ("account", leaf("account", **{"in": ["@cos"]}), set()),
+        ("account_kind", leaf("account_kind", **{"in": ["none"]}), every),
+        ("excused", leaf("excused", **{"in": ["sketch"], "not": True}), every),
+        ("media", leaf("media", **{"in": ["video"]}), h("c.mp4", "d.mp4")),
+        ("tag", tags_of(0.6, "hat"), h("a.jpg", "b.jpg", "deep/e.jpg", "deep/e2.jpg")),
+        ("tag, the one that is on the threshold", tags_of(0.7, "hat"), h("a.jpg", "b.jpg")),
+        ("tag with weights", {"fact": "tag", "tags": {"hat": 0.5, "sword": 1}, "min": 0.6}, h("b.jpg", "d.mp4")),
+        ("two of the tags", tags_of(0.1, "hat", "sword", count=2), h("b.jpg")),
+        ("tag, not there: not the file nobody has tagged", tags_of(0.5, "hat", **{"not": True}), h("d.mp4")),
+        ("rating", leaf("rating", **{"in": ["sex"]}), h("d.mp4")),
+        ("rating, not known is no answer", leaf("rating", **{"in": ["sex"], "not": True}), h("b.jpg")),
+        ("faces, at least", leaf("faces", min=1), h("a.jpg", "d.mp4")),
+        ("faces, none: only where somebody looked", leaf("faces", max=0), h("b.jpg")),
+        ("person, by name", leaf("person", **{"in": ["Rin Aoki"]}), h("a.jpg", "d.mp4")),
+        ("person, not", leaf("person", **{"in": ["Rin Aoki"], "not": True}), h("b.jpg")),
+        ("text_length", leaf("text_length", min=5), h("a.jpg")),
+        ("no text", leaf("text_length", max=0), h("b.jpg")),
+        ("width", leaf("width", max=1000), h("b.jpg")),
+        ("height", leaf("height", min=1080, max=3000), h("a.jpg", "c.mp4", "d.mp4")),
+        ("short_side", leaf("short_side", max=600), h("b.jpg")),
+        ("shape", leaf("shape", max=1), h("b.jpg")),
+        ("duration", leaf("duration", max=4), h("c.mp4")),
+        ("size_mb", leaf("size_mb", min=50), h("c.mp4")),
+        ("age_days", leaf("age_days", min=365), h("a.jpg")),
+        ("age_days, young", leaf("age_days", max=30), h("b.jpg")),
+        ("name", leaf("name", **{"in": ["E2", "NONE"]}), h("deep/e2.jpg", "f_none.jpg")),
+        ("copies", leaf("copies", min=1), h("deep/e.jpg", "deep/e2.jpg")),
+        ("favourite", leaf("favourite"), h("a.jpg")),
+        ("shared: working links only", leaf("shared"), h("deep/e.jpg", "deep/e2.jpg", "d.mp4")),
+    ]
+    facts = w.code["rules"].FACTS
+    text = leaf("text", **{"in": ["sale"]})
+    if d.files(own_rule(here, text)):
+        wanted.append(("text", text, h("a.jpg")))
+    check("every fact has a check here", {c["fact"] for _n, c, _w in wanted} | {"text"} == set(facts),
+          set(facts) ^ {c["fact"] for _n, c, _w in wanted})
+    few_off = []
+    table = w.code["files"].Library
+    review, rules = w.code["media_review"], w.code["rules"]
+    ids = [r[0] for r in db().execute("SELECT id FROM media WHERE path LIKE 'house/%' AND trashed IS NULL")]
+    for name, one, want in wanted:
+        rule = own_rule(here, one)
+        got = d.files(rule)
+        check("a condition on %s" % name, got == want, got ^ want)
+        few = table(db(), review.WORLD, review.profile_shapes(db()), ids)
+        alone = {few.names[i][1] for i in rules.Verdict(rules.check_body(rule), few).yes.nonzero()[0].tolist()}
+        if alone != want:
+            few_off.append((name, alone ^ want))
+    check("... and all of them the same when only these files are read", not few_off, few_off[:3])
+    got = d.files(own_rule(tags_of(0.95, "sword"), leaf("name", **{"in": ["e2.jpg"]}), match="any"))
+    check("any of", got == h("d.mp4", "deep/e2.jpg"), got)
+    check("a group inside", d.files(own_rule(here, {"match": "any", "of": [leaf("duration", max=4), leaf("width", max=600)]}))
+          == h("b.jpg", "c.mp4"))
+    check("an exception", d.files(own_rule(here, tags_of(0.5, "hat"), unless=[{"match": "all", "of": [leaf("media", **{"in": ["video"]})]}]))
+          == h("a.jpg", "b.jpg", "deep/e.jpg", "deep/e2.jpg"))
+    check("... that cannot be answered spares the file", d.files(own_rule(here, tags_of(0.5, "hat"),
+          unless=[{"match": "all", "of": [leaf("faces", min=1)]}])) == h("b.jpg"))
+    check("music is never looked at", not d.files(own_rule(leaf("name", **{"in": ["song"]}))))
+    links(w, {"id": "q", "kind": "query", "query": {}})
+    w.ns["query_share_files"] = lambda share: ([], {("downloads", HOUSE + "c.mp4")})
+    d.read()
+    check("a live link shares what it finds now", d.files(own_rule(here, leaf("shared"))) == h("c.mp4"))
+    favourites(w)
+    links(w)
+
+
+def dry_run_checks(w, lib, d):
+    here = leaf("folder", **{"in": [HOUSE]})
+    rule = own_rule(here, tags_of(0.6, "hat"), unless=[{"match": "all", "of": [leaf("height", min=2000)]}])
+    kept, listing, trashed = everything(), sorted(os.listdir(TMP)), len(w.trash.calls)
+    w.code["DESIGNER"].forget()
+    status, out = d.preview(rule)
+    check("a dry run before the library is read says so and starts reading", status == 202 and out["reading"] is True, (status, out))
+    st = d.read()
+    n = db().execute("SELECT COUNT(*) FROM media WHERE trashed IS NULL AND kind != 'audio'").fetchone()[0]
+    check("... which then has every file but the music and the trash", st["files"] == n, (st, n))
+    favourites(w, HOUSE + "b.jpg")
+    d.read()
+    status, out = d.preview(rule)
+    # a: 0.9 but tall. b: 0.7. c: 0.55. d: no hat. e, e2: 0.6, height not known: spared. f: not tagged.
+    check("a dry run counts what goes, what stays and what is not known", status == 200 and (out["files"], out["reach"], out["goes"],
+          out["stays"], out["unknown"]) == (n, 7, 1, 6, 3), {k: out.get(k) for k in ("files", "reach", "goes", "stays", "unknown")})
+    goes, stays = d.listed(out["run"], "goes"), d.listed(out["run"], "stays")
+    check("... and shows them", [i["path"] for i in goes] == [HOUSE + "b.jpg"] and len(stays) == 6
+          and goes[0]["shown"] == "hat 0.70" and goes[0]["type"] == "image", goes)
+    check("... a favourite that the rule finds is marked, and would not be trashed", goes[0]["becomes"] == {"what": "favourite"}
+          and out["favourites"] == 1 and out["open"] == out["would_trash"] == 0, (goes[0]["becomes"], out["favourites"]))
+    hat = next(c for c in out["conditions"] if c["where"] == ["when", 1])
+    tall = next(c for c in out["conditions"] if c["where"] == ["unless", 0, 0])
+    check("a condition's own files are those it alone decides", hat["rests"] == 3 and sum(hat["decided"]) == 2
+          and hat["nothing"] == 1 and hat["meeting_goes"] is True and len(hat["edges"]) == 41, hat)
+    check("... an exception works the other way round", tall["meeting_goes"] is False and tall["rests"] == 4, tall)
+    edge = d.listed(out["run"], "edge:when.1")
+    check("the borderline: nearest to the threshold first, from both sides", [(i["path"], i["goes"]) for i in edge]
+          == [(HOUSE + "c.mp4", False), (HOUSE + "b.jpg", True)], [(i["path"], i["shown"]) for i in edge])
+
+    wide = own_rule(tags_of(0.01, "1girl", "no_humans", "realistic", "blush", "hat"))
+    status, big = d.preview(wide)
+    once, again = d.listed(big["run"], "goes", 7), d.listed(big["run"], "goes", 50)
+    seen = {i["path"] for i in once}
+    visible = {r[0] for r in db().execute(
+        "SELECT DISTINCT m.path FROM media m JOIN media_tags t ON t.media_id = m.id WHERE m.trashed IS NULL AND m.kind != 'audio'"
+        " AND t.p >= 0.01 AND t.tag IN ('1girl','no_humans','realistic','blush','hat')")} - {GONE, MISSING, "twitter/@pair/c.jpg"}       # not in a library, not on the disk
+    check("the list can be paged: every file once, in the same order", len(once) == len(seen) and seen == visible
+          and [i["path"] for i in once] == [i["path"] for i in again], (len(once), len(seen), len(visible), seen ^ visible))
+    check("... mixed, not one account after the other", len({i["path"].rsplit("/", 1)[0] for i in once[:12]}) > 2)
+    check("a rule in front of it takes files first, a decided file is no longer asked about",
+          any(t["id"] == "no-subject" for t in big["taken"]) and big["own"] == big["goes"] - sum(t["n"] for t in big["taken"]), big["taken"])
+    status, first = d.preview(wide, place=0)
+    check("... unless it is put in front itself", status == 200 and not first["taken"], first.get("taken"))
+    check("the person's own answers are the measure", big["answers"]["bad"] + big["answers"]["good"]
+          == len(labels("verdict != 'unsure'")) and 0 < big["answers"]["bad_found"] <= big["answers"]["bad"], big["answers"])
+    check("a list that does not exist", d.call("GET", "/preview/%s/files?list=nothing" % big["run"])[0] == 400)
+    check("... a dry run that does not exist", d.call("GET", "/preview/abc/files")[0] == 410)
+    check("... an offset that is no number", d.call("GET", "/preview/%s/files?offset=x" % big["run"])[0] == 400)
+    for bad in (None, [], {"when": 3}, own_rule()):
+        check("a dry run of what is no rule: %.30r" % (bad,), d.preview(bad)[0] == 400)
+    check("a dry run changes nothing: no suggestion, no label, no file, nothing in the trash, no rule",
+          everything() == kept and len(w.trash.calls) == trashed and not os.path.exists(d.file)
+          and set(os.listdir(TMP)) - set(listing) <= {"module_review_rules.json"}, sorted(set(os.listdir(TMP)) - set(listing)))
+    favourites(w)
+
+    status, why = d.call("POST", "/explain", {"media_id": lib.ids[HOUSE + "b.jpg"], "rule": rule})
+    this = why.get("this") or {}
+    check("why: each condition with what the file has", status == 200 and this["applies"] is True
+          and [(c["where"], c["met"], c["shown"]) for c in this["conditions"]]
+          == [(["when", 0], True, "Folder: house"), (["when", 1], True, "hat 0.70"), (["unless", 0, 0], False, "Height 900 px")], this)
+    check("... and the ones that decided", this["decided"] == [["when", 0], ["when", 1], ["unless", 0, 0]], this["decided"])
+    status, why = d.call("POST", "/explain", {"media_id": lib.ids[HOUSE + "c.mp4"], "rule": rule})
+    check("... for a file that stays: the one that kept it", why["this"]["applies"] is False and why["this"]["decided"] == [["when", 1]], why["this"])
+    status, why = d.call("POST", "/explain", {"media_id": lib.ids[HOUSE + "deep/e.jpg"], "rule": rule})
+    check("... or that nobody knows", why["this"]["applies"] is False and why["this"]["unknown"] is True, why["this"])
+    status, why = d.call("POST", "/explain", {"media_id": lib.ids[ART + "photo.jpg"]})
+    check("... and without a rule: what the rules in force say", status == 200 and why["this"] is None
+          and why["winner"]["name"] == "photo in a drawn profile" and len(why["rules"]) == 11 and why["account"]["kind"] == "anime", why.get("winner"))
+    check("... no such file, or no number, or one in a library that is gone",
+          d.call("POST", "/explain", {"media_id": 10 ** 9})[0] == 404 and d.call("POST", "/explain", {"media_id": "1"})[0] == 400
+          and d.call("POST", "/explain", {"media_id": lib.ids[GONE]})[0] == 404)
+    names = lambda fact, q: [i["name"] for i in d.call("GET", "/vocabulary?fact=%s&q=%s" % (fact, q))[1]["items"]]  # noqa: E731
+    check("names to choose from: tags, people, accounts, sources", names("tag", "ha")[:1] == ["hat"] and names("tag", "no%20hum") == ["no_humans"]
+          and names("person", "rin") == ["Rin Aoki"] and names("account", "art") == ["twitter/@art"] and "house" in names("source", ""),
+          (names("tag", "ha"), names("person", "rin"), names("account", "art"), names("source", "")))
+
+
+BAD_RULES = [
+    ("no conditions", own_rule()), ("an unknown fact", own_rule(leaf("colour", **{"in": ["red"]}))),
+    ("an unknown entry in a condition", own_rule(tags_of(0.5, "hat", floor=1))),
+    ("an unknown entry in a rule", dict(own_rule(tags_of(0.5, "hat")), colour="red")),
+    ("a threshold above 1", own_rule(tags_of(1.5, "hat"))), ("a threshold that is a text", own_rule(tags_of("0.5", "hat"))),
+    ("a threshold that is true", own_rule(tags_of(True, "hat"))), ("no tag", own_rule(tags_of(0.5))),
+    ("more tags wanted than named", own_rule(tags_of(0.5, "hat", count=2))),
+    ("a weight of nothing", own_rule({"fact": "tag", "tags": {"hat": 0}, "min": 0.5})),
+    ("a number without an end", own_rule(leaf("duration"))), ("ends the wrong way round", own_rule(leaf("duration", min=5, max=2))),
+    ("a choice there is not", own_rule(leaf("media", **{"in": ["music"]}))), ("no choice", own_rule(leaf("media", **{"in": []}))),
+    ("the whole library as a folder", own_rule(leaf("folder", **{"in": ["/"]}))),
+    ("a group in a group in a group", own_rule({"match": "all", "of": [{"match": "any", "of": [tags_of(0.5, "hat")]}]})),
+    ("a match there is not", own_rule(tags_of(0.5, "hat"), match="none")),
+    ("an outcome there is not", own_rule(tags_of(0.5, "hat"), outcome="delete")),
+    ("no name", own_rule(tags_of(0.5, "hat"), name=" ")), ("a name that is too long", own_rule(tags_of(0.5, "hat"), name="x" * 81)),
+    ("the name of a built-in rule", own_rule(tags_of(0.5, "hat"), name="No subject")),
+    ("an id that is none", own_rule(tags_of(0.5, "hat"), rule_id="../x")),
+    ("a built-in rule there is not", {"id": "nothing", "builtin": True, "outcome": "suggest"}),
+    ("trash automatically, by saving", own_rule(tags_of(0.5, "hat"), outcome="trash")),
+]
+
+
+def store_checks(w, lib, d):
+    w.set_rules([SCREENSHOT])
+    state = d.state()
+    check("without a rule file: the 11 built-in rules, the ones that Settings trusts trash", state["custom"] is False and state["revision"] == 0
+          and [r["id"] for r in state["rules"] if r["outcome"] == "trash"] == ["screenshot-in-photos"] and len(state["rules"]) == 11
+          and {r["reason"] for r in state["rules"]} >= set(OPTIONS), [(r["id"], r["outcome"]) for r in state["rules"]])
+    check("... with their record", next(r for r in state["rules"] if r["id"] == "screenshot-in-photos")["wrong"] == 1
+          and next(r for r in state["rules"] if r["id"] == "merchandise")["right"] == 1)
+    plain = d.for_save()
+    for what, bad in BAD_RULES:
+        status, out = d.save(plain + [bad])
+        check("refused: " + what, status == 400 and out["error"] and out["where"][:1] == [len(plain)] and not os.path.exists(d.file), (status, out))
+    status, out = d.save(plain + [own_rule(tags_of(0.5, "hat")), own_rule(tags_of(0.6, "hat"), name="another")])
+    check("refused: one id twice", status == 400, out)
+    status, out = d.save(plain + [own_rule(tags_of(0.5, "hat")), own_rule(tags_of(0.6, "hat"), name="My Rule", rule_id="r-bbbbbb")])
+    check("refused: one name twice", status == 400, out)
+    split = [dict(r, outcome="keep") if r["id"] == "chibi-in-photos" else r for r in plain]
+    check("refused: two rules that say the same, with different outcomes", d.save(split)[0] == 400 and not os.path.exists(d.file))
+
+    status, out = d.save(plain + [own_rule(tags_of(0.5, "hat"))])
+    check("a save is the first revision", status == 200 and out["custom"] is True and out["revision"] == 1 and out["saved_by"] == "ann"
+          and out["disarmed"] == [] and out["rules"][-1]["name"] == "my rule", out)
+    check("... the rule that trashed still does", w.call("GET", "/api/media/review/auto")[1]["reasons"] == [SCREENSHOT])
+    data = d.content()
+    check("... the file has a version, and of an unchanged built-in rule only its switch", data["version"] == 1
+          and data["rules"][0] == {"id": "reaction-meme", "enabled": True, "outcome": "suggest", "builtin": True}, data["rules"][0])
+    status, out = d.save(plain, revision=0)
+    check("two pages open: the older one is told", status == 409 and out["revision"] == 1 and d.content() == data, out)
+    status, out = w.call("PUT", "/api/settings", {"values": {KEY: [NO_SUBJECT, SCREENSHOT]}})
+    check("the settings field can no longer be a way round", status == 400 and "designer" in out["errors"][KEY], out)
+    check("... and shows what holds", w.call("GET", "/api/settings")[1]["values"][KEY] == [SCREENSHOT]
+          and w.call("PUT", "/api/settings", {"values": {KEY: [SCREENSHOT]}})[0] == 200)
+
+    for what, text in (("no JSON", "{"), ("a list", "[]"), ("no version", {"revision": 1, "rules": []}),
+                       ("a later version", dict(data, version=99)), ("one bad rule", dict(data, rules=data["rules"] + [BAD_RULES[1][1]])),
+                       ("no rules", {"version": 1, "revision": 3})):
+        d.write(text)
+        state = d.state()
+        check("a file by hand that is wrong (%s) is refused and what was in force stays" % what, state["problem"]
+              and "module_review_rules.json" in state["problem"] and [r["id"] for r in state["rules"]] == [r["id"] for r in out_rules(data)]
+              and w.call("GET", "/api/media/review/auto")[1]["reasons"] == [SCREENSHOT], state["problem"])
+    new = lambda: d.part[1].Store(d.file, lambda: (NO_SUBJECT,))  # noqa: E731
+    fresh = new()
+    check("... at the next start too: the last good one", fresh.trusted() == (SCREENSHOT,) and fresh.problem and fresh.custom
+          and fresh.all()[-1]["name"] == "my rule", fresh.problem)
+    os.remove(d.good)
+    fresh = new()
+    check("... and with no good one left nothing is trashed by itself", fresh.trusted() == () and len(fresh.all()) == 11
+          and "nothing is trashed" in fresh.problem, fresh.problem)
+    d.write(dict(data, revision=7))
+    state = d.state()
+    check("a file by hand that is right counts at once", state["revision"] == 7 and state["problem"] is None and os.path.exists(d.good), state["problem"])
+    d.write(dict(data, revision=8, rules=data["rules"][:3]))
+    check("a built-in rule the file does not name is there and suggests", len(d.state()["rules"]) == 11
+          and w.call("GET", "/api/media/review/auto")[1]["reasons"] == [], d.state()["problem"])
+    store = d.part[1]
+    store.VERSION, store.UPGRADES[1] = 2, lambda old: dict(old, rules=[dict(r, outcome=r["outcome"].lower()) for r in old["rules"]])
+    try:
+        d.write(dict(data, revision=9, rules=[dict(r, outcome=r["outcome"].upper()) for r in data["rules"]]))
+        state = d.state()
+        check("a file of an older version is read through its upgrade", state["problem"] is None and state["revision"] == 9
+              and len(state["rules"]) == 12, state["problem"])
+    finally:
+        store.VERSION = 1
+        store.UPGRADES.clear()
+    d.drop_file()
+    state = d.state()
+    check("without the file Settings counts again", state["custom"] is False
+          and w.call("GET", "/api/media/review/auto")[1]["reasons"] == [SCREENSHOT], state["custom"])
+    changed = [dict(r, when={"match": "all", "of": [tags_of(0.9, "no_humans")]}, unless=[]) if r["id"] == "no-subject" else r for r in plain]
+    d.save(changed)
+    rule = next(r for r in d.state()["rules"] if r["id"] == "no-subject")
+    check("a changed built-in rule is in the file with its conditions and says so", rule["changed"] is True
+          and "when" in next(r for r in d.content()["rules"] if r["id"] == "no-subject"))
+    status, out = d.save([r if r["id"] != "no-subject" else {k: r[k] for k in ("id", "builtin", "enabled", "outcome")}
+                          for r in d.for_save()])
+    rule = next(r for r in d.state()["rules"] if r["id"] == "no-subject")
+    check("... and is itself again without them", status == 200 and "changed" not in rule and len(rule["when"]["of"]) == 3, (status, out.get("error")))
+    d.drop_file()
+    w.set_rules([])
+
+
+def out_rules(data):
+    return data["rules"]
+
+
+def arm_checks(w, lib, d):
+    """Trash automatically: what it takes, and that nothing goes that is protected, whatever a rule says."""
+    paths = [HOUSE + "arm/%02d.jpg" % i for i in range(12)]
+    for i, path in enumerate(paths):
+        lib.add(path, {"junk": round(0.5 + i / 25, 2)})
+    fav, shared, kept, live, late = paths[11], paths[10], paths[9], paths[8], paths[7]
+    favourites(w, fav)
+    links(w, {"id": "s", "kind": "folder", "root": "downloads", "path": HOUSE + "arm/10.jpg"}, {"id": "q", "kind": "query", "query": {}})
+    w.ns["query_share_files"] = lambda share: ([], {("downloads", live)})
+    db().execute("INSERT INTO suggestions (media_id, reason, state) VALUES (?, 'x', 'kept')", (lib.ids[kept],))
+    db().commit()
+    rule = own_rule(leaf("folder", **{"in": [HOUSE + "arm"]}), tags_of(0.6, "junk"), name="junk", rule_id="r-cccccc")
+    plain = d.for_save()
+    d.save(plain + [rule])
+    d.read()
+    arm = lambda run, count, **more: d.call("POST", "/r-cccccc/arm", dict(  # noqa: E731
+        {"run": run, "count": count, "revision": d.state()["revision"]}, **more))
+    reasons = lambda: w.call("GET", "/api/media/review/auto")[1]["reasons"]  # noqa: E731
+    status, out = d.preview(rule)
+    # 0.62 to 0.94 match: 3..11, nine files; one a favourite, two shared, one kept by a person: five are left
+    check("what it would trash leaves out favourites, shared files and what a person decided", status == 200
+          and (out["goes"], out["favourites"], out["shared"], out["decided"], out["would_trash"]) == (9, 1, 2, 1, 5),
+          {k: out.get(k) for k in ("goes", "favourites", "shared", "decided", "would_trash")})
+    run = out["run"]
+    refused = [("without a dry run", arm("nothing", 5)), ("before the files were looked at", arm(run, 5))]
+    d.listed(run, "goes")
+    refused.append(("... the list of what goes is not the list of what would be trashed", arm(run, 5)))
+    listed = {i["path"] for i in d.listed(run, "trash")}
+    check("the list of what it would trash", listed == set(paths[3:8]), listed ^ set(paths[3:8]))
+    refused += [("another number than the one shown", arm(run, 4)), ("a larger number than the one shown", arm(run, 50)),
+                ("no number", arm(run, None)), ("a page that is out of date", arm(run, 5, revision=0))]
+    other = d.preview(dict(rule, when={"match": "all", "of": [tags_of(0.5, "junk")]}))[1]["run"]
+    d.listed(other, "trash")
+    refused.append(("a dry run of conditions that were not saved", arm(other, 7)))
+    refused.append(("... whatever the number", arm(other, d.preview(dict(rule, when={"match": "all", "of": [tags_of(0.5, "junk")]}))[1]["would_trash"])))
+    designer = w.code["DESIGNER"]
+    designer.runs[run].at -= 3700
+    refused.append(("a dry run from more than an hour ago", arm(run, 5)))
+    designer.runs[run].at += 3700
+    designer.library.at -= 7 * 3600
+    refused.append(("a library that was read this morning", arm(run, 5)))
+    designer.library.at += 7 * 3600
+    for what, (status, got) in refused:
+        check("trash automatically is refused: " + what, status == 409 and got["error"], (status, got))
+    check("... and none of it switched anything on", reasons() == [] and d.state()["rules"][-1]["outcome"] == "suggest")
+    keeper = own_rule(tags_of(0.6, "junk"), name="stays", rule_id="r-abcdef", outcome="keep")
+    d.save(d.for_save() + [keeper])
+    run = d.preview(keeper)[1]["run"]
+    d.listed(run, "trash")
+    status, out = d.call("POST", "/r-abcdef/arm", {"run": run, "count": 0, "revision": d.state()["revision"]})
+    check("... and a rule that keeps can never be made to trash", status == 400 and out["error"] and reasons() == []
+          and [r["outcome"] for r in d.state()["rules"] if r["id"] == "r-abcdef"] == ["keep"], (status, out.get("error")))
+    d.save([r for r in d.for_save() if r["id"] != "r-abcdef"])
+    run = d.preview(rule)[1]["run"]
+    d.listed(run, "trash")
+    lib.add(HOUSE + "arm/99.jpg", {"junk": 0.99})
+    db().execute("DELETE FROM suggestions WHERE media_id = ?", (lib.ids[kept],))
+    db().commit()
+    status, out = arm(run, 5)
+    check("... when there are more files now than were seen", status == 409 and "6" in out["error"], out)
+    d.read()
+    status, out = d.preview(rule)
+    d.listed(out["run"], "trash")
+    check("... a new dry run has them", out["would_trash"] == 7, out["would_trash"])
+    status, armed = arm(out["run"], 7)
+    check("then it is accepted, with who, when and how many", status == 200 and armed["count"] == 7 and reasons() == ["junk"]
+          and armed["rules"][-1]["armed"]["by"] == "ann" and armed["rules"][-1]["armed"]["count"] == 7, (status, armed.get("error")))
+    check("... and nothing is trashed by the switch itself", all(lib.there(p) for p in paths) and not w.call("GET", "/api/media/review/auto")[1]["running"])
+    db().execute("INSERT INTO suggestions (media_id, reason, state) VALUES (?, 'x', 'kept')", (lib.ids[kept],))
+    db().commit()
+
+    # a rule is trusted for what was seen: what could make it catch more takes that away
+    ruleset = d.for_save()
+    front = own_rule(leaf("name", **{"in": ["zzz"]}), name="in front", rule_id="r-dddddd")
+    safe = own_rule(leaf("name", **{"in": ["yyy"]}), name="keeper", rule_id="r-eeeeee", outcome="keep")
+    with_front = ruleset[:-1] + [front, ruleset[-1], safe]
+    status, out = d.save(with_front)
+    check("a rule in front of it, or one that keeps, can only take files away: it stays on", out["disarmed"] == [] and reasons() == ["junk"], out)
+    armed_file = d.content()
+    renamed = [dict(r, name="renamed") if r["id"] == "r-dddddd" else r for r in with_front]
+    check("... renaming another one changes nothing", d.save(renamed)[1]["disarmed"] == [])
+    cases = {
+        "its own conditions changed": [dict(r, when={"match": "all", "of": [tags_of(0.7, "junk")]}) if r["id"] == "r-cccccc" else r for r in with_front],
+        "the one in front removed": [r for r in with_front if r["id"] != "r-dddddd"],
+        "the one in front switched off": [dict(r, enabled=False) if r["id"] == "r-dddddd" else r for r in with_front],
+        "the one in front changed": [dict(r, when={"match": "all", "of": [leaf("name", **{"in": ["xxx"]})]}) if r["id"] == "r-dddddd" else r for r in with_front],
+        "moved in front of the other": ruleset[:-1] + [ruleset[-1], front, safe],
+        "the keeper removed": with_front[:-1],
+        "the keeper made to suggest": with_front[:-1] + [dict(safe, outcome="suggest")],
+        "switched off itself": [dict(r, enabled=False) if r["id"] == "r-cccccc" else r for r in with_front],
+        "renamed": [dict(r, name="other junk") if r["id"] == "r-cccccc" else r for r in with_front],
+    }
+    for what, now in cases.items():
+        d.write(dict(armed_file, revision=d.state()["revision"] + 1))
+        check("... (on again)", reasons() == ["junk"], d.state()["problem"])
+        status, out = d.save(now)
+        check("back to suggest, by name: " + what, status == 200 and len(out["disarmed"]) == 1 and "junk" in out["disarmed"][0]
+              and reasons() == [], (status, out.get("disarmed"), out.get("error")))
+
+    # the pass itself
+    d.write(dict(armed_file, revision=d.state()["revision"] + 1))
+    w.trash.calls = []
+    status, out = w.call("POST", "/api/media/review/scan")
+    st = w.wait_auto()
+    gone = {p for c in w.trash.calls for _r, p in c["items"]}
+    want = set(paths[3:8]) | {HOUSE + "arm/99.jpg"}
+    check("the pass trashes what the rule finds", out["auto_trash_started"] is True and gone == want and st["trashed"] == 6, gone ^ want)
+    check("... in the rule's name, with a ban", w.trash.calls[0]["user"] == {"username": "auto: junk"} and w.trash.calls[0]["mode"] == "ban")
+    states = suggestions()
+    check("... and never a favourite or a shared file: they wait for a person", st["protected"] == 3
+          and all(lib.there(p) and states[p][3] == "pending" for p in (fav, shared, live)), st)
+    check("... nor what a person kept", lib.there(kept) and states[kept][3] == "kept")
+
+    # a person keeps a file while the pass is at work on the batch before it
+    slow = [HOUSE + "arm/slow%d.jpg" % i for i in range(2)]
+    for path in slow:
+        lib.add(path, {"junk": 0.9})
+        db().execute("INSERT INTO suggestions (media_id, reason, state, created_at) VALUES (?, 'junk', 'pending', 1)", (lib.ids[path],))
+    db().commit()
+    w.trash.calls, w.trash.gate, chunk = [], threading.Event(), w.code["AUTO_TRASH_CHUNK"]
+    w.code["AUTO_TRASH_CHUNK"] = 1
+    w.call("POST", "/api/media/review/auto")
+    end = time.time() + 10
+    while not w.trash.calls and time.time() < end:
+        time.sleep(0.01)
+    first = {p for c in w.trash.calls for _r, p in c["items"]}
+    w.call("POST", "/api/media/review/decide", {"media_ids": [lib.ids[p] for p in slow if p not in first], "decision": "keep"})
+    w.trash.gate.set()
+    w.wait_auto()
+    w.trash.gate, w.code["AUTO_TRASH_CHUNK"] = None, chunk
+    check("a file that somebody keeps while the pass runs stays", len(first & set(slow)) == 1
+          and {p for c in w.trash.calls for _r, p in c["items"]} == first, [c["items"] for c in w.trash.calls])
+
+    # every rule there is, all of them set to trash, on a protected file that all of them would take
+    review, rules = w.code["media_review"], w.code["rules"]
+    store, state = review.STORE, dict(vars(review.STORE))
+    try:
+        store.custom, store._seen = True, store._stat()
+        everything_goes = own_rule(tags_of(0.01, "junk", "no_humans", "realistic", "meme"), name="junk", outcome="trash")
+        store._rules = [dict(everything_goes, reason="junk", builtin=False)]
+        w.trash.calls = []
+        w.call("POST", "/api/media/review/auto")
+        w.wait_auto()
+        check("a rule that takes everything trashes no protected file either", not {fav, shared, live, kept}
+              & {p for c in w.trash.calls for _r, p in c["items"]})
+    finally:
+        vars(store).update(state)
+
+    # a suggestion from before a change is asked about again
+    old = HOUSE + "arm/old.jpg"
+    lib.add(old, {"junk": 0.2})
+    db().execute("INSERT INTO suggestions (media_id, reason, state, created_at) VALUES (?, 'junk', 'pending', 1)", (lib.ids[old],))
+    db().commit()
+    w.trash.calls = []
+    w.call("POST", "/api/media/review/auto")
+    st = w.wait_auto()
+    check("a suggestion the rules no longer make is not trashed", lib.there(old) and st.get("outdated") == 1 and not w.trash.calls, st)
+    w.call("POST", "/api/media/review/scan")
+    w.wait_auto()
+    check("... and the next scan takes it back", old not in suggestions())
+    broken = open(w.ns["SHARES_FILE"], "w", encoding="utf-8")
+    broken.write("{")
+    broken.close()
+    lib.add(HOUSE + "arm/late.jpg", {"junk": 0.95})
+    w.call("POST", "/api/media/review/scan")
+    st = w.wait_auto()
+    check("when the links cannot be read nothing is trashed", st["error"] and lib.there(HOUSE + "arm/late.jpg"), st)
+    links(w)
+    keep = own_rule(leaf("name", **{"in": ["late"]}), name="keep late", rule_id="r-ffffff", outcome="keep")
+    d.save(d.for_save() + [keep])
+    check("a rule that keeps, last in the list, is asked first", reasons() == ["junk"])
+    w.call("POST", "/api/media/review/scan")
+    w.wait_auto()
+    check("... and the file stays, out of the queue", lib.there(HOUSE + "arm/late.jpg") and HOUSE + "arm/late.jpg" not in suggestions())
+    favourites(w)
+    os.remove(d.file)                       # by hand; what the owner's rules suggested still waits under a reason Settings trusts
+    wide = HOUSE + "arm/wide.jpg"
+    lib.add(wide, {"no_humans": 0.4})
+    db().execute("INSERT INTO suggestions (media_id, reason, state, created_at) VALUES (?, ?, 'pending', 1)", (lib.ids[wide], NO_SUBJECT))
+    db().commit()
+    w.set_rules([NO_SUBJECT])
+    w.call("POST", "/api/media/review/auto")
+    st = w.wait_auto()
+    check("the rule file deleted: Settings decides again, but old suggestions are asked about first",
+          d.state()["custom"] is False and st.get("outdated", 0) >= 1 and lib.there(wide), st)
+    w.set_rules([])
+    db().execute("DELETE FROM suggestions WHERE media_id = ?", (lib.ids[wide],))
+    db().commit()
+    d.drop_file()
+    w.call("POST", "/api/media/training/decide", {"media_id": lib.ids[HOUSE + "a.jpg"], "verdict": "belongs"})
+    facts = json.loads(labels()[-1]["facts"] or "{}")
+    check("an answer keeps what was known of the file", facts.get("faces") == 2 and facts.get("width") == 4000
+          and facts.get("favourite") is False and facts.get("media") == "image" and facts.get("age_days", 0) >= 399, facts)
+
+
+def rule_access_checks(w, d):
+    found = {}
+    for rule in w.app.url_map.iter_rules():
+        if rule.rule.startswith(RULES_URL):
+            found.setdefault(rule.rule[len(RULES_URL):], set()).update(rule.methods - {"HEAD", "OPTIONS"})
+    check("the designer's 7 routes with their methods", found == RULE_ROUTES, found)
+    kept = everything()
+    for path, methods in RULE_ROUTES.items():
+        for method in sorted(methods):
+            url = path.replace("<run_id>", "x").replace("<rule_id>", "no-subject")
+            body = None if method == "GET" else {"rules": [], "revision": 0, "rule": own_rule(tags_of(0.5, "hat")), "media_id": 1}
+            for who, status in ((None, 401), ("gus", 403)):
+                got = d.call(method, url, body, user=who)[0]
+                check("%s %s: %s gets %d" % (method, RULES_URL + url, who or "nobody signed in", status), got == status, got)
+    check("... and none of those requests changed anything or read the library", everything() == kept
+          and not os.path.exists(d.file) and not w.code["DESIGNER"].reading and w.code["DESIGNER"].library is None)
+
+
+def rule_checks(w, lib):
+    d = Designer(w)
+    was_checks(w)
+    rule_access_checks(w, d)
+    furnish(w, lib)
+    fact_checks(w, d)
+    dry_run_checks(w, lib, d)
+    store_checks(w, lib, d)
+    arm_checks(w, lib, d)
+
+
 def absent_checks():
     """The feature is a module: a server without it has none of it."""
     w = World("without", with_module=False)
@@ -949,6 +1640,7 @@ try:
     training_checks(world, library)
     label_checks(world, library)
     if MODE == "module":
+        rule_checks(world, library)
         absent_checks()
 except Exception:
     traceback.print_exc()
