@@ -838,6 +838,9 @@ class Console:
         else:
             status, style = "It ended with an error (exit code %d). The lines below say why." % code, "bad"
         c.put(x, row, status, style, w)
+        if code is not None:                        # it is over, however it ended: say how to go on
+            row += 1
+            c.put(x, row, "Press ENTER to continue.", "bold", w)
         row += 2
         # what the command writes, in a box of its own
         top, bottom, inner = row, y + h - 1, max(1, w - 4)

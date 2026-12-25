@@ -185,6 +185,9 @@ term, rc, out, _ = at_work([("Go on? [y/N]", b"y\r"), ("Finished.", b"\r")],
                            "print('== Asking'); a = input('Go on? [y/N] '); print('you said: ' + a)")
 check("run: a question of the command is answered in the pane", rc == 0 and "you said: y" in out.text(), out.text())
 check("run: ... and while it runs the keys are said to go to the installer", "keys go to the installer" in screen(term, 0), screen(term, 0))
+rows = [row.strip() for row in screen(term).splitlines()]
+check("run: once it is over, the line under the result says to press ENTER",
+      rows[rows.index("Finished.") + 1] == "Press ENTER to continue." and "Press ENTER" not in screen(term, 0), screen(term))
 boxed = [row.strip() for row in screen(term).splitlines()]
 check("run: what the command writes is in a box, with no caption",
       any(r.startswith("┌─") and r.endswith("─┐") for r in boxed) and any(r.startswith("└─") and r.endswith("─┘") for r in boxed)
@@ -202,6 +205,7 @@ check("run: ... and the screen says that it is a password and where it goes", "t
 term, rc, out, _ = at_work([("exit code 3", b"\r")], "import sys; print('== One'); print('it broke'); sys.exit(3)")
 check("run: a command that fails says so, with its exit code", rc == 3 and "It ended with an error (exit code 3)" in screen(term) and "it broke" in screen(term), screen(term))
 check("run: ... and the step it failed in is not ticked off", "!!  One" in screen(term) and "ok  One" not in screen(term), screen(term))
+check("run: ... and it says to press ENTER there too", "Press ENTER to continue." in screen(term), screen(term))
 term, rc, out, _ = at_work([("something is left", b"\r")], "import sys; print('== One'); sys.exit(3)", partly={3: "Installed, something is left."})
 check("run: an exit code that means 'done, with something left' is not called an error", rc == 3 and "error" not in screen(term) and "ok  One" in screen(term), screen(term))
 

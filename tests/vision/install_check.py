@@ -328,7 +328,10 @@ with open(SRC + "/vidinterp/install.sh", "w") as fh:
              '[ "$4" = --dll ] && cp "$5" "$2/lsfg-vk.dll"; exit 0\n')
 with open(TMP + "/lossless one.dll", "w") as fh:
     fh.write("dll")
+# i.PYTHON_NAMES: only the stand-in python3. A real python3.12 with its venv module (the machine this runs on may
+# have one) would be picked instead, and its real pip would download the real packages.
 START = "import sys; sys.path.insert(0, %r); import installer as i; i.SYS = %r; i.ENV_GB = {'worker': 0, 'stereo': 0}\n" \
+        "i.PYTHON_NAMES = ['python3']\n" \
         "try: sys.exit(i.main(sys.argv[1:]))\nexcept (i.Stop, i.fetch_models.FetchError) as e: sys.exit('error: %%s' %% e)"
 # The full-screen installer on the stand-in terminal (console_ui.Scripted). argv: the script as JSON, where the screens
 # it saw go, then the installer's options. In the script a list is keys for a screen, a string is typed to the command.
@@ -337,6 +340,7 @@ sys.path.insert(0, %r)
 import installer as i, worker_wizard as w, console_ui as ui
 i.SYS = %r
 i.ENV_GB = {'worker': 0, 'stereo': 0}
+i.PYTHON_NAMES = ['python3']
 term = ui.Scripted(json.loads(sys.argv[1]), cols=120, rows=60, patience=150)
 try:
     wizard = w.Wizard(i, i.parse(sys.argv[3:]), term)
