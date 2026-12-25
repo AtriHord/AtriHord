@@ -8,6 +8,10 @@
 #   ./install.sh --no-apt                skip the apt packages (python3-venv, ffmpeg, git; what modules need is only named)
 #   ./install.sh --worker / --no-worker  install the GPU worker on this machine too, or not, without asking.
 #                                        Without a terminal and without one of these: not.
+#   ./install.sh --bulk-dir D            where the downloads and big rebuildable files go (not moved if already there)
+#   ./install.sh --fast-dir D            where thumbnails and the AI index go; best on an SSD
+#                                        One folder each: --library-dir --cache-dir --preview-dir --ai-dir
+#                                        --music-originals-dir --3d-cache-dir. "default" = back inside the app folder.
 #
 # Modules can be added or removed later in Settings -> Server -> Modules, or with module_manager.py.
 set -euo pipefail
@@ -17,6 +21,10 @@ MODULES="ask"
 APT=1
 PLAIN=0
 WORKER=ask
+STORAGE=()
+say() { printf '\n== %s\n' "$*"; }
+die() { printf '\ninstall.sh: %s\n' "$*" >&2; exit 1; }
+
 while [ $# -gt 0 ]; do
   case "$1" in
     --modules) MODULES="${2:?--modules needs a list, all, none or default}"; shift 2 ;;
@@ -24,19 +32,23 @@ while [ $# -gt 0 ]; do
     --no-apt) APT=0; shift ;;
     --plain) PLAIN=1; shift ;;
     --worker) WORKER=1; shift ;;
+    --bulk-dir|--fast-dir|--library-dir|--cache-dir|--preview-dir|--ai-dir|--music-originals-dir|--3d-cache-dir)
+      [ -n "${2:-}" ] || die "$1 needs a folder"
+      STORAGE+=("$1" "$2"); shift 2 ;;
     --no-worker) WORKER=0; shift ;;
-    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
-
-say() { printf '\n== %s\n' "$*"; }
-
+# Folders given as options are checked before anything is installed (a module's own folder again, once it is picked).
+if [ ${#STORAGE[@]} -gt 0 ] && command -v python3 >/dev/null 2>&1; then
+  found=$(python3 -B install_storage.py check "${STORAGE[@]}") || { printf '%s\n' "$found" >&2; die "the folders were refused; nothing was changed"; }
+fi
 # The full screen (install_wizard.py): it asks, then runs this script again with --plain --modules. 98 means it could
 # not draw here (a small window, a dumb terminal), and the questions below are asked instead.
 if [ "$PLAIN" = 0 ] && [ "$MODULES" = ask ] && [ -t 0 ] && [ -t 1 ] && command -v python3 >/dev/null 2>&1; then
   rc=0
-  python3 -B install_wizard.py $([ "$APT" = 0 ] && echo --no-apt) $([ "$WORKER" = 1 ] && echo --worker) $([ "$WORKER" = 0 ] && echo --no-worker) || rc=$?
+  python3 -B install_wizard.py $([ "$APT" = 0 ] && echo --no-apt) $([ "$WORKER" = 1 ] && echo --worker) $([ "$WORKER" = 0 ] && echo --no-worker) ${STORAGE[@]+"${STORAGE[@]}"} || rc=$?
   [ "$rc" = 98 ] || exit "$rc"
 fi
 
@@ -118,6 +130,16 @@ if [ "$ASK_WORKER" = 1 ]; then
   case "${ans:-$def}" in [yY]*) WORKER=1 ;; *) WORKER=0 ;; esac
 fi
 
+# Where the data goes: asked where a person is there to answer; checked before anything is installed.
+if [ ${#STORAGE[@]} -eq 0 ] && [ -t 0 ] && { [ "$PLAIN" = 1 ] && [ "$MODULES" = ask ]; }; then
+  answers=$(python3 -B install_storage.py ask --modules "$(IFS=,; echo "${PICK[*]-}")") || die "the folders could not be asked for"
+  if [ -n "$answers" ]; then mapfile -t STORAGE <<<"$answers"; fi
+fi
+if [ ${#STORAGE[@]} -gt 0 ]; then
+  say "Folders"
+  python3 -B install_storage.py check --modules "$(IFS=,; echo "${PICK[*]-}")" "${STORAGE[@]}" || die "the folders were refused; nothing was changed"
+fi
+
 if [ ${#ROWS[@]} -gt 0 ]; then
   if [ ${#PICK[@]} -gt 0 ]; then
     say "Installing modules: ${PICK[*]}"
@@ -130,6 +152,11 @@ if [ ${#ROWS[@]} -gt 0 ]; then
   else
     say "No optional modules installed"
   fi
+fi
+
+if [ ${#STORAGE[@]} -gt 0 ]; then
+  say "Writing down the folders"
+  python3 -B install_storage.py apply --modules "$(IFS=,; echo "${PICK[*]-}")" "${STORAGE[@]}" || die "the folders were not set"
 fi
 
 say "Done"

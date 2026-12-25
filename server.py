@@ -8612,6 +8612,10 @@ ENVIRONMENT_SETTINGS = (
 def settings_environment():
     items = [{"name": name, "label": label, "value": os.environ.get(name) or None, "unset": unset}
              for name, label, unset in ENVIRONMENT_SETTINGS]
+    if os.path.islink(DOWNLOADS_DIR):                   # install.sh chooses the library's folder this way
+        for item in items:
+            if item["name"] == "MEDIA_LIBRARY_DIR" and not item["value"]:
+                item["value"] = os.path.realpath(DOWNLOADS_DIR)
     from_env = os.environ.get(media_ai.DATA_DIR_ENV)
     items.append({"name": media_ai.DATA_DIR_ENV if from_env else media_ai.DATA_DIR_KEY, "label": "Folder of the AI index",
                   "value": from_env or CONFIG.get(media_ai.DATA_DIR_KEY) or None, "unset": "ai_data in the app folder"})

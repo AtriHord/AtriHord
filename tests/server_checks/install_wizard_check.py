@@ -70,6 +70,10 @@ ORDER = list(SOURCES)
 
 FOUND = [True, "Found: NVIDIA GeForce, driver 575.", False]      # what the worker installer's check says, stood in
 iw.worker_check = lambda: tuple(FOUND)
+import install_storage as st
+DRIVES = [{"mount": "/", "free": 200e9, "kind": "ssd", "readonly": False}, {"mount": "/mnt/big", "free": 4e12, "kind": "hdd", "readonly": False}]
+real_drives, st.drives = st.drives, lambda *a, **k: list(DRIVES)
+KEEP = ("Where the data goes", ["enter"])
 
 
 def wizard(script, lacking=(), apt=True, venv=False, no_apt=False, worker=False):
@@ -103,7 +107,7 @@ QUIT = ["right", "right", "enter"]                  # the plan's third button
 check("this checkout has modules to offer, some ticked by default", len(SOURCES) >= 10 and DEFAULTS and "sync" in SOURCES and "downloads" in SOURCES, DEFAULTS)
 
 # ------------------------------------------------------------------ the screens --
-term, w = wizard([("is made new", ["enter"]), ("Which optional modules?", ["enter"]), ("Nothing is changed before", QUIT)], lacking=["ffmpeg"])
+term, w = wizard([("is made new", ["enter"]), ("Which optional modules?", ["enter"]), KEEP, ("Nothing is changed before", QUIT)], lacking=["ffmpeg"])
 code, said = go(w)
 plan = screen(term)
 check("leaving at the plan: nothing ran, and it says so", code == 1 and said.strip() == "Nothing was changed." and asked() is None, said)
@@ -123,18 +127,18 @@ rows = {mid: i for i, mid in enumerate(ORDER)}
 keys = ["home"] + ["down"] * rows["downloads"] + ([] if "downloads" not in DEFAULTS else ["space"]) + ["home"] + ["down"] * rows["sync"] + ["space"]
 term, w = wizard([("is made new", ["enter"]), ("Which optional modules?", keys),
                   ("Ticked as well, because it is needed: Downloads", ["home"] + ["down"] * rows["downloads"] + ["space"]),
-                  ("Unticked as well, because it needs this: Pixiv sync", ["enter"]), ("Nothing is changed before", QUIT)])
+                  ("Unticked as well, because it needs this: Pixiv sync", ["enter"]), KEEP, ("Nothing is changed before", QUIT)])
 code, said = go(w)
-check("a module takes the one it needs with it, and goes with the one it needs", code == 1 and "sync" not in w.picked and "downloads" not in w.picked and len(term.seen) == 5, w.picked)
+check("a module takes the one it needs with it, and goes with the one it needs", code == 1 and "sync" not in w.picked and "downloads" not in w.picked and len(term.seen) == 6, w.picked)
 
-term, w = wizard([("is made new", ["enter"]), ("Which optional modules?", ["enter"]), ("Nothing is changed before", QUIT)], no_apt=True, lacking=["ffmpeg"])
+term, w = wizard([("is made new", ["enter"]), ("Which optional modules?", ["enter"]), KEEP, ("Nothing is changed before", QUIT)], no_apt=True, lacking=["ffmpeg"])
 code, said = go(w)
 check("--no-apt: what is missing is named, not installed, and the option is passed on",
       "ffmpeg missing, and not installed by this" in screen(term) and "As root" not in screen(term) and w.command()[-2:] == ["--no-worker", "--no-apt"], screen(term))
 
 put(os.path.join(mm.INSTALL_DIR, "downloads", "module.json"), json.dumps(dict(SOURCES["downloads"], version="0.9.0")))
 put(os.path.join(mm.INSTALL_DIR, "music", "module.json"), json.dumps(SOURCES["music"]))
-term, w = wizard([("this is an update", ["enter"]), ("Which optional modules?", ["enter"]), ("Nothing is changed before", QUIT)], venv=True)
+term, w = wizard([("this is an update", ["enter"]), ("Which optional modules?", ["enter"]), KEEP, ("Nothing is changed before", QUIT)], venv=True)
 code, said = go(w)
 check("an update ticks what is installed, not the defaults again", sorted(w.picked) == ["downloads", "music"], w.picked)
 check("... shows the installed version and the newer one", "0.9.0, update to %s" % SOURCES["downloads"]["version"] in screen(term, 1)
@@ -144,7 +148,7 @@ shutil.rmtree(mm.INSTALL_DIR)
 
 put(os.path.join(HERE, "modules", "broken", "module.json"), "{")
 term, w = wizard([("is made new", ["enter"]), ("Which optional modules?", ["home"] + ["down"] * sorted(ORDER + ["broken"]).index("broken")),
-                  ("It cannot be installed", ["space", "enter"]), ("Nothing is changed before", QUIT)])
+                  ("It cannot be installed", ["space", "enter"]), KEEP, ("Nothing is changed before", QUIT)])
 code, said = go(w)
 check("a module whose manifest is broken is shown, and cannot be ticked", "broken" not in w.picked and "[-] broken" in screen(term, 2), screen(term, 2))
 shutil.rmtree(os.path.join(HERE, "modules", "broken"))
@@ -157,7 +161,7 @@ check("a Python too old for AtriHord: said on the first screen, and there is onl
 term, w = wizard([("cannot be installed here", ["enter"])], lacking=["python3-venv"], apt=False)
 code, said = go(w)
 check("no venv module and nothing to install it with: the same", code == 1 and "[ Continue ]" not in screen(term), screen(term))
-term, w = wizard([("is made new", ["enter"]), ("Which optional modules?", ["enter"]), ("Nothing is changed before", QUIT)], lacking=["ffmpeg"], apt=False)
+term, w = wizard([("is made new", ["enter"]), ("Which optional modules?", ["enter"]), KEEP, ("Nothing is changed before", QUIT)], lacking=["ffmpeg"], apt=False)
 code, said = go(w)
 check("ffmpeg missing where there is no apt: a warning, and the install can go on", "[ Install ]" in screen(term) and "ffmpeg missing, and not installed by this" in screen(term), screen(term))
 
@@ -168,24 +172,159 @@ except SystemExit as exc:
     refused = str(exc)
 check("install_wizard.py refuses an option it does not have", "started by install.sh" in refused, refused)
 
+# ------------------------------------------------------------------ where the data goes --
+MOUNTS = """/dev/sda2 / ext4 rw,relatime 0 0
+proc /proc proc rw 0 0
+/dev/sdb1 /mnt/big ext4 rw 0 0
+/dev/mapper/vg-data /srv/lvm xfs rw 0 0
+nas:/share /mnt/nas nfs4 rw 0 0
+/dev/vda1 /srv/virtual ext4 rw 0 0
+C:\\ /mnt/c 9p rw 0 0
+/dev/sdc1 /mnt/ro\\040disk ext4 ro 0 0
+"""
+if os.name == "posix":
+    SYS = os.path.join(TMP, "sys")
+
+
+    def disk(name, spinning, parts=(), vendor="ATA"):
+        put(os.path.join(SYS, "all", name, "queue", "rotational"), "%d\n" % spinning)
+        put(os.path.join(SYS, "all", name, "device", "vendor"), vendor)
+        os.symlink(os.path.join(SYS, "all", name), os.path.join(SYS, "class", name))
+        for part in parts:
+            os.makedirs(os.path.join(SYS, "all", name, part))
+            os.symlink(os.path.join(SYS, "all", name, part), os.path.join(SYS, "class", part))
+
+
+    os.makedirs(os.path.join(SYS, "class"))
+    disk("sda", 0, ["sda2"])
+    disk("sdb", 1, ["sdb1"])
+    disk("sdc", 1, ["sdc1"])
+    disk("vda", 1, ["vda1"])
+    disk("sdq", 1, ["sdq1"], vendor="QEMU")
+    for name, below in (("dm-0", ["sdb1", "sdc1"]), ("dm-1", ["sda2", "sdb1"])):
+        os.makedirs(os.path.join(SYS, "all", name, "slaves"))
+        for one in below:
+            os.symlink(os.path.join(SYS, "class", one), os.path.join(SYS, "all", name, "slaves", one))
+        os.symlink(os.path.join(SYS, "all", name), os.path.join(SYS, "class", name))
+    usage = lambda point: shutil._ntuple_diskusage(10, 5, 5)
+    got = {d["mount"]: d for d in real_drives(MOUNTS, os.path.join(SYS, "class"), False, usage)}
+    check("the drives: local and network ones, not the system's own", sorted(got) == ["/", "/mnt/big", "/mnt/c", "/mnt/nas", "/mnt/ro disk", "/srv/lvm", "/srv/virtual"], sorted(got))
+    check("... SSD and spinning disk from the block device", got["/"]["kind"] == "ssd" and got["/mnt/big"]["kind"] == "hdd" and got["/mnt/ro disk"]["readonly"], got)
+    check("... unknown for network, Windows and virtual disks", [got[m]["kind"] for m in ("/mnt/nas", "/mnt/c", "/srv/virtual")] == ["unknown"] * 3, got)
+    check("... a mapper stack is what its disks are, unknown when mixed or not found",
+          [st.block_kind(n, os.path.join(SYS, "class")) for n in ("dm-0", "dm-1", "dm-9", "sdq1")] == ["hdd", "unknown", "unknown", "unknown"])
+    check("... and on WSL nothing is told", {d["kind"] for d in real_drives(MOUNTS, os.path.join(SYS, "class"), True, usage)} == {"unknown"})
+
+    APP = os.path.join(TMP, "app")
+    DATA = os.path.join(TMP, "data")
+    os.makedirs(os.path.join(APP, "web_files", "downloads", "pixiv"))
+    os.makedirs(DATA)
+    there = st.mount_of
+    better = st.recommend(APP, DRIVES)
+    check("suggested only with both kinds: bulk on the spinning disk, fast on the SSD",
+          better == ("/mnt/big/atrihord", "/atrihord-fast") and st.recommend(APP, DRIVES[:1]) is None, better)
+
+
+    def refused(key, path, everything=None, found=DRIVES[:1]):
+        return st.refuse(APP, key, path, everything or {}, found)
+
+
+    put(os.path.join(TMP, "afile"), "x")
+    for what, said, words in (("a relative path", refused("MEDIA_CACHE_DIR", "data"), "not an absolute"),
+                              ("a folder in the app folder", refused("MEDIA_CACHE_DIR", APP + "/c"), "inside the app folder"),
+                              ("the app's parent", refused("MEDIA_CACHE_DIR", TMP), "The app folder is inside"),
+                              ("another setting's folder", refused("MEDIA_PREVIEW_DIR", DATA + "/c/p", {"MEDIA_CACHE_DIR": DATA + "/c"}), "inside one another"),
+                              ("a place where nothing is mounted", refused("library", "/mnt/nowhere/x"), "Nothing is mounted"),
+                              ("a read only drive", refused("library", "/proc/x", found=[{"mount": "/proc", "kind": "ssd", "free": 1, "readonly": True}]), "read only"),
+                              ("a file", refused("library", TMP + "/afile/x"), "is a file"),
+                              ("what the env file cannot hold", refused("library", DATA + "/a$b"), "cannot be written")):
+        check("refused: %s" % what, words in said, said)
+    if os.geteuid():
+        check("refused: a place only root can write, with the command", "sudo install -d" in refused("library", "/etc/atrihord"), refused("library", "/etc/atrihord"))
+    check("the 3D cache may be inside the big files", refused("MEDIA_3D_CACHE", DATA + "/c/3d", {"MEDIA_CACHE_DIR": DATA + "/c"}) == "")
+
+    put(os.path.join(APP, "atrihord.env"), "# mine\nMEDIA_PORT=9000\n#MEDIA_CACHE_DIR=/example\n")
+    put(os.path.join(APP, "config.json"), '{"port": 1}')
+    options = {"--bulk-dir": DATA + "/bulk", "--fast-dir": DATA + "/fast"}
+    wanted = st.chosen(options, ["music"], APP)
+    check("two options make each folder; 3D only with its module", wanted == {"library": DATA + "/bulk/library", "MEDIA_CACHE_DIR": DATA + "/bulk/cache",
+          "MEDIA_MUSIC_ORIGINALS_DIR": DATA + "/bulk/music-originals", "MEDIA_PREVIEW_DIR": DATA + "/fast/previews", "ai_data_dir": DATA + "/fast/ai_data"}, wanted)
+    changes, lines, no = st.review(APP, wanted, ["music"], [{"mount": "/", "free": 1, "kind": "hdd", "readonly": False}])
+    check("a spinning disk under the fast data is a warning, not a refusal", not no and ("    on a spinning disk: it will be slow there", True) in lines, (no, lines))
+    st.apply(APP, changes)
+    env = open(os.path.join(APP, "atrihord.env")).read()
+    check("atrihord.env keeps its lines and gets ours", env.startswith("# mine\nMEDIA_PORT=9000\n#MEDIA_CACHE_DIR=/example\n")
+          and "MEDIA_CACHE_DIR=%s/bulk/cache\n" % DATA in env and "MEDIA_PREVIEW_DIR=%s/fast/previews\n" % DATA in env and "LIBRARY" not in env, env)
+    conf = json.load(open(os.path.join(APP, "config.json")))
+    check("config.json keeps its keys and gets the AI index's folder", conf == {"port": 1, "ai_data_dir": DATA + "/fast/ai_data"}, conf)
+    check("the library is linked, the folders are made, the 3D one too",
+          os.readlink(os.path.join(APP, "web_files", "downloads")) == DATA + "/bulk/library" and os.path.isdir(DATA + "/bulk/cache/3d") and os.path.isdir(DATA + "/fast/ai_data"))
+    check("what is set now is what was written", st.current(APP) == wanted, st.current(APP))
+    check("a second run with the same answers changes nothing", st.review(APP, wanted, ["music"], DRIVES[:1])[0] == {})
+    put(DATA + "/bulk/library/a.jpg", "x")
+    put(DATA + "/bulk/cache/b", "x")
+    changes, lines, no = st.review(APP, {"library": DATA + "/other", "MEDIA_CACHE_DIR": DATA + "/other-cache"}, ["music"], DRIVES[:1])
+    text = "\n".join(line for line, _ in lines)
+    check("changed: the files stay, and the plan says how to move them", not no and "stay there" in text and "mv %s/bulk/cache/* %s/other-cache/" % (DATA, DATA) in text, (no, text))
+    st.apply(APP, changes)
+    check("... and they did stay", os.path.exists(DATA + "/bulk/library/a.jpg") and os.path.exists(DATA + "/bulk/cache/b"))
+    st.apply(APP, {"library": "default", "MEDIA_CACHE_DIR": "default", "ai_data_dir": "default"})
+    check("default: the folder in the app again, the line and the key gone",
+          not os.path.islink(os.path.join(APP, "web_files", "downloads")) and os.path.isdir(os.path.join(APP, "web_files", "downloads"))
+          and "MEDIA_CACHE_DIR=" not in open(os.path.join(APP, "atrihord.env")).read().replace("#MEDIA_CACHE_DIR=", "")
+          and json.load(open(os.path.join(APP, "config.json"))) == {"port": 1}, st.current(APP))
+    put(os.path.join(APP, "web_files", "downloads", "mine.jpg"), "x")
+    no = st.review(APP, {"library": DATA + "/new"}, [], DRIVES[:1])[2]
+    check("a library with files in the app folder is not linked over: move them first", len(no) == 1 and "Move them first" in no[0], no)
+    os.remove(os.path.join(APP, "web_files", "downloads", "mine.jpg"))
+    put(os.path.join(APP, "atrihord.env"), "MEDIA_LIBRARY_DIR=/old\n")
+    st.apply(APP, {"library": DATA + "/new"})
+    check("a MEDIA_LIBRARY_DIR set by hand stays the way", open(os.path.join(APP, "atrihord.env")).read() == "MEDIA_LIBRARY_DIR=%s/new\n" % DATA)
+    put(os.path.join(APP, "config.json"), "{")
+    try:
+        st.current(APP)
+        broke = False
+    except ValueError:
+        broke = True
+    check("a config.json that cannot be read is not written over", broke)
+
+    # -- the screens of the stage
+    AWAY = os.path.join(TMP, "away")
+    TYPED = list(AWAY + "/bulk")
+    term, w = wizard([("is made new", ["enter"]), ("Which optional modules?", ["enter"]),
+                     ("Where the data goes", ["down", "enter"]), ("Bulk data", ["ctrl-u"] + TYPED + ["enter"]), ("Fast data", ["ctrl-u", "enter"]),
+                     ("Nothing is changed before", QUIT)])
+    code, said = go(w)
+    check("two places: it lists the drives and suggests", "spinning disk" in screen(term, 2) and "Suggested" in screen(term, 2), screen(term, 2))
+    check("... the plan names the folders and the installer gets them", AWAY + "/bulk/library" in screen(term) and w.storage == {"--bulk-dir": AWAY + "/bulk"}
+          and w.command()[-2:] == ["--bulk-dir", AWAY + "/bulk"], (w.storage, screen(term)))
+    term, w = wizard([("is made new", ["enter"]), ("Which optional modules?", ["enter"]), ("Where the data goes", ["down", "down", "enter"]),
+                      ("Downloads library", ["r", "e", "l", "enter"]), ("not an absolute", ["ctrl-c"]), ("Leave the installer?", ["l"])])
+    code, said = go(w)
+    check("each folder separately: what is wrong is said under the field", any("rel is not an absolute path" in "\n".join(seen[1]) for seen in term.seen), screen(term))
+    term, w = wizard([("is made new", ["enter"]), ("Which optional modules?", ["enter"]), ("Nothing is changed before", QUIT)])
+    w.asked_storage, w.storage = False, {"--cache-dir": DATA + "/flag"}
+    code, said = go(w)
+    check("folders given as options are not asked about", len(term.seen) == 3 and DATA + "/flag" in screen(term), screen(term))
+
 # ------------------------------------------------------------------ the question about the GPU worker --
 ASKED = "Install the GPU worker on this machine too?"
 TO_PLAN = [("is made new", ["enter"]), ("Which optional modules?", ["enter"])]
-term, w = wizard(TO_PLAN + [(ASKED, ["enter"]), ("Nothing is changed before", QUIT)], worker=None)
+term, w = wizard(TO_PLAN + [(ASKED, ["enter"]), KEEP, ("Nothing is changed before", QUIT)], worker=None)
 code, said = go(w)
 check("after the modules it asks about the worker, and says what the check found", "Found: NVIDIA GeForce" in screen(term, 2), screen(term, 2))
 check("... a usable card: yes is what enter takes, and the plan names it",
       w.worker is True and "GPU worker is installed on this machine after AtriHord" in screen(term) and "ticked on its screens" in screen(term), screen(term))
 FOUND[:2] = [False, "nvidia-smi is not installed, so there is no working NVIDIA driver."]
-term, w = wizard(TO_PLAN + [(ASKED, ["enter"]), ("Nothing is changed before", QUIT)], worker=None)
+term, w = wizard(TO_PLAN + [(ASKED, ["enter"]), KEEP, ("Nothing is changed before", QUIT)], worker=None)
 code, said = go(w)
 check("no usable card: the reason is shown, no is what enter takes, and the plan says so",
       "nvidia-smi is not installed" in screen(term, 2) and w.worker is False and "GPU worker is not installed on this machine" in screen(term), screen(term, 2))
 FOUND[:2] = [True, "Found: NVIDIA GeForce, driver 575."]
 for flag in (True, False):
-    term, w = wizard(TO_PLAN + [("Nothing is changed before", QUIT)], worker=flag)
+    term, w = wizard(TO_PLAN + [KEEP, ("Nothing is changed before", QUIT)], worker=flag)
     code, said = go(w)
-    check("--%sworker answers it: not asked" % ("" if flag else "no-"), len(term.seen) == 3 and w.worker is flag, term.seen[-1][0])
+    check("--%sworker answers it: not asked" % ("" if flag else "no-"), len(term.seen) == 4 and w.worker is flag, term.seen[-1][0])
 check("what the server's installer knows: a new worker listens on 127.0.0.1, one that is there keeps its address",
       iw.worker_arguments(False, True) == ["--listen", "127.0.0.1"] and iw.worker_arguments(True, False) == ["--no-apt"])
 w.sources = {"a": {"worker": ["tags"], "worker_extra": ["ultrasharp"]}, "b": {}}
@@ -203,18 +342,18 @@ check("without a terminal there is no full screen: exit code 98, for install.sh 
       subprocess.run([sys.executable, "-B", os.path.join(REPO, "install_wizard.py")], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                      stderr=subprocess.STDOUT).returncode == ui.NO_CONSOLE == 98)
 
-WHOLE = [("is made new", ["enter"]), ("Which optional modules?", ["enter"]), ("Nothing is changed before", ["enter"]), ("Go on? [y/N]", "y\r")]
+WHOLE = [("is made new", ["enter"]), ("Which optional modules?", ["enter"]), KEEP, ("Nothing is changed before", ["enter"]), ("Go on? [y/N]", "y\r")]
 free = socket.socket()
 free.bind(("127.0.0.1", 0))
 os.environ["MEDIA_PORT"] = str(free.getsockname()[1])          # bound, not listening: nothing answers there
 term, w = wizard(WHOLE + [("Finished.", "\r"), ("AtriHord is installed", ["enter"])])
 code, said = go(w)
 check("a whole install: install.sh runs with the choice, and its question is answered in the pane",
-      code == 0 and asked() == "--plain --modules %s --no-worker" % ",".join(DEFAULTS) and "answered: y" in screen(term, 4), (code, asked(), screen(term, 4)))
+      code == 0 and asked() == "--plain --modules %s --no-worker" % ",".join(DEFAULTS) and "answered: y" in screen(term, 5), (code, asked(), screen(term, 5)))
 check("... its steps tick off, and what it said at the end is printed once the screens are gone",
-      "ok  Installing modules" in screen(term, 4) and said.startswith("== Done\nStart a private trial") and "\x1b" not in said, said)
+      "ok  Installing modules" in screen(term, 5) and said.startswith("== Done\nStart a private trial") and "\x1b" not in said, said)
 check("... afterwards it offers to leave, or to start a private trial that it warns about",
-      "(*) Leave the installer" in screen(term, 5) and "there is no login" in screen(term, 5) and not w.start, screen(term, 5))
+      "(*) Leave the installer" in screen(term, 6) and "there is no login" in screen(term, 6) and not w.start, screen(term, 5))
 
 started = []
 real_execve, real_chdir = os.execve, os.chdir
@@ -258,7 +397,7 @@ put(os.path.join(HERE, "fails"), "")
 term, w = wizard(WHOLE + [("exit code 4", "\r")])
 code, said = go(w)
 check("an install that fails: its exit code, its last lines, and nothing is offered after it",
-      code == 4 and "pip: no matching distribution" in said and "did not finish (exit code 4)" in said and len(term.seen) == 5, said)
+      code == 4 and "pip: no matching distribution" in said and "did not finish (exit code 4)" in said and len(term.seen) == 6, said)
 os.remove(os.path.join(HERE, "fails"))
 
 # -- the hand-over: the worker's screens are stood in, its wizard is what gets the arguments
@@ -311,6 +450,7 @@ import time
 BOX = os.path.join(TMP, "box")
 os.makedirs(BOX + "/app")
 shutil.copy(os.path.join(REPO, "install.sh"), BOX + "/app/install.sh")
+shutil.copy(os.path.join(REPO, "install_storage.py"), BOX + "/app/install_storage.py")
 put(BOX + "/app/requirements.txt", "")
 put(BOX + "/app/install_wizard.py", "")
 put(BOX + "/worker-check", "1")
@@ -320,12 +460,13 @@ case "$*" in
   "-B install_wizard.py --check-worker") echo "Found: a stand-in card."; exit "$(cat "$BOX/worker-check")" ;;
   "-B install_wizard.py --worker-plain"*) echo "WORKER [$*]"; exit "$(cat "$BOX/worker-code" 2>/dev/null || echo 0)" ;;
   "-B install_wizard.py"*) echo "WIZARD [$*]"; exit "$(cat "$BOX/code")" ;;
+  "-B install_storage.py"*) exec /usr/bin/python3 "$@" ;;
   "-m venv venv") mkdir -p venv/bin; printf '#!/bin/bash\\nexit 0\\n' > venv/bin/pip; printf '#!/bin/bash\\ncat > /dev/null\\n' > venv/bin/python; chmod +x venv/bin/pip venv/bin/python ;;
 esac
 """, 0o755)
 
 
-def install_sh(code, *args, tty=True, answer=None):
+def install_sh(code, *args, tty=True, answer=None, folders=("", "")):
     """The real install.sh over the stand-ins. -> (exit code, what it wrote)."""
     put(BOX + "/code", str(code))
     shutil.rmtree(BOX + "/app/venv", ignore_errors=True)
@@ -339,7 +480,7 @@ def install_sh(code, *args, tty=True, answer=None):
         os.execve("/bin/bash", cmd, env)
     text, until = "", time.time() + 60
     if answer is not None:                          # typed ahead: the terminal keeps it for the question
-        os.write(fd, (answer + "\n").encode())
+        os.write(fd, (answer + "\n" + "".join(t + "\n" for t in folders)).encode())
     while time.time() < until:
         if select.select([fd], [], [], 0.2)[0]:
             try:
@@ -372,10 +513,10 @@ check("... with a card enter means yes, and the worker follows the server",
 put(BOX + "/worker-check", "1")
 rc, text = install_sh(0, "--plain", "--no-apt", answer="y")
 check("... y installs it all the same", rc == 0 and "WORKER" in text, text)
-rc, text = install_sh(0, "--plain", "--no-apt", "--no-worker")
+rc, text = install_sh(0, "--plain", "--no-apt", "--no-worker", answer="")
 check("--no-worker: not asked, not installed", rc == 0 and "Install it on this machine" not in text and "WORKER" not in text, text)
 put(BOX + "/worker-code", "2")
-rc, text = install_sh(0, "--plain", "--no-apt", "--worker")
+rc, text = install_sh(0, "--plain", "--no-apt", "--worker", answer="")
 check("--worker: not asked; a worker that fails leaves AtriHord installed and says so",
       rc == 2 and "Install it on this machine" not in text and "AtriHord: installed. GPU worker: not installed (exit code 2)" in text, text)
 os.remove(BOX + "/worker-code")
@@ -387,8 +528,28 @@ rc, text = install_sh(0, "--no-apt", "--worker", tty=False)
 check("... unless --worker says so", rc == 0 and "WORKER" in text, text)
 rc, text = install_sh(98, "--no-apt", "--worker")
 check("--worker reaches the screens", "WIZARD [-B install_wizard.py --no-apt --worker]" in text, text)
+rc, text = install_sh(0, "--plain", "--no-apt", answer="n", folders=("", ""))
+check("--plain asks the two questions; enter leaves it all in the app folder",
+      rc == 0 and "Bulk data" in text and "Fast data" in text and "Drives of this machine" in text and "== Folders" not in text
+      and not os.path.exists(BOX + "/app/atrihord.env"), text)
+rc, text = install_sh(0, "--plain", "--no-apt", answer="n", folders=("rel", BOX + "/bulk", ""))
+check("... a refused folder is said and asked again; a good one is checked, then written",
+      rc == 0 and "not an absolute path" in text and "== Folders" in text and "== Writing down the folders" in text
+      and "MEDIA_CACHE_DIR=%s/bulk/cache" % BOX in open(BOX + "/app/atrihord.env").read() and os.path.islink(BOX + "/app/web_files/downloads"), text)
+os.remove(BOX + "/app/atrihord.env")
+os.remove(BOX + "/app/web_files/downloads")
+rc, text = install_sh(0, "--no-apt", tty=False)
+check("without a terminal and without options nothing is set", rc == 0 and "Bulk data" not in text and not os.path.exists(BOX + "/app/atrihord.env"), text)
+rc, text = install_sh(0, "--no-apt", "--preview-dir", BOX + "/thumbs", tty=False)
+check("... an option sets it without asking",
+      rc == 0 and open(BOX + "/app/atrihord.env").read() == "MEDIA_PREVIEW_DIR=%s/thumbs\n" % BOX and os.path.isdir(BOX + "/thumbs"), text)
+rc, text = install_sh(0, "--no-apt", "--cache-dir", "rel", tty=False)
+check("... a refused one stops before anything is installed", rc != 0 and "refused" in text and "== Python environment" not in text, text)
+rc, text = install_sh(98, "--no-apt", "--fast-dir", BOX + "/f", answer="")
+check("the options reach the screens", "WIZARD [-B install_wizard.py --no-apt --fast-dir %s/f]" % BOX in text, text)
+
 helped = subprocess.run(["bash", os.path.join(REPO, "install.sh"), "--help"], stdout=subprocess.PIPE).stdout.decode()
-check("--help names the full screen, --plain and the rest", "--plain" in helped and "--modules" in helped and "--no-apt" in helped and "--no-worker" in helped and "Settings" in helped, helped)
+check("--help names the full screen, --plain and the rest", "--plain" in helped and "--modules" in helped and "--no-apt" in helped and "--no-worker" in helped and "--3d-cache-dir" in helped and "Settings" in helped, helped)
 
 shutil.rmtree(TMP, ignore_errors=True)
 print("ALL PASS" if not FAILED else "%d FAILED: %s" % (len(FAILED), "; ".join(FAILED)))
