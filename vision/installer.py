@@ -313,20 +313,32 @@ def noncommercial(feature, cat):
     return [m for m in cat["models"] if m["feature"] == feature and m.get("noncommercial")]
 
 
-def choose_features(args, info, cat, interactive):
+def usual_features(args, info, cat):
+    """(what is ticked before anybody chooses, the features whose licences count as accepted): what is installed
+    here already, else the catalogue's defaults."""
     before = (info["existing"] or {}).get("settings", {}).get("features")
     if before is None and info["existing"] and not info["existing"]["managed"]:
         before = found_features(args.prefix, cat) or None
     default = before if before is not None else [f for f, (_, _, on) in FEATURES.items() if on]
-    accepted = set(before or []) | set(args.accept)
+    return default, set(before or []) | set(args.accept)
+
+
+def named_features(args, default):
+    """What --features says."""
+    words = [w.strip() for w in args.features.split(",") if w.strip()]
+    if words and all(w.startswith("+") for w in words):             # +interp: that one too, the rest as it is
+        words = default + [w[1:] for w in words if w[1:] not in default]
+    picked = {"all": list(FEATURES), "none": [], "default": default}.get(args.features, words)
+    unknown = [w for w in picked if w not in FEATURES]
+    if unknown:
+        raise Stop("no such feature: %s. There are: %s" % (", ".join(unknown), ", ".join(FEATURES)))
+    return picked
+
+
+def choose_features(args, info, cat, interactive):
+    default, accepted = usual_features(args, info, cat)
     if args.features is not None:
-        words = [w.strip() for w in args.features.split(",") if w.strip()]
-        if words and all(w.startswith("+") for w in words):         # +interp: that one too, the rest as it is
-            words = default + [w[1:] for w in words if w[1:] not in default]
-        picked = {"all": list(FEATURES), "none": [], "default": default}.get(args.features, words)
-        unknown = [w for w in picked if w not in FEATURES]
-        if unknown:
-            raise Stop("no such feature: %s. There are: %s" % (", ".join(unknown), ", ".join(FEATURES)))
+        picked = named_features(args, default)
     elif interactive:
         head("What should this machine do for AtriHord?")
         picked = []
@@ -1021,6 +1033,7 @@ def parse(argv):
     ap.add_argument("--upgrade-packages", action="store_true", help="also replace packages and programs of an install made by hand")
     ap.add_argument("--no-apt", action="store_true", help="install no system packages, only name them")
     ap.add_argument("--yes", action="store_true", help="ask nothing, take the defaults")
+    ap.add_argument("--plain", action="store_true", help="ask line by line, without the full-screen installer")
     ap.add_argument("--dry-run", action="store_true", help="show the plan and stop")
     ap.add_argument("--skip-selftest", action="store_true")
     ap.add_argument("--ignore-selftest", action="store_true", help="switch to the new version even if a feature fails")
@@ -1072,6 +1085,11 @@ def main(argv=None):
         return 0
 
     interactive = sys.stdin.isatty() and sys.stdout.isatty() and not args.yes
+    if interactive and not args.plain and not args.dry_run:
+        import worker_wizard                        # the same questions on a full screen; it runs this again with the answers
+        code = worker_wizard.run(sys.modules[__name__], args)
+        if code is not None:
+            return code
     cat = fetch_models.catalogue()
     info = look(args)
     features = choose_features(args, info, cat, interactive)
