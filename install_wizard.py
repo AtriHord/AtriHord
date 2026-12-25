@@ -451,7 +451,9 @@ class Wizard:
         if port_answers(port):
             self.ui.page("AtriHord is installed", worker + [
                 "Something already answers on port %d, so a server seems to run here." % port, "",
-                "It takes new modules with server code at its next restart:", "    venv/bin/python safe_restart.py"],
+                "It takes new modules with server code, and folders you chose, at its next restart:",
+                "    venv/bin/python safe_restart.py",
+                "That stops a server which systemd does not run: start it again by hand."],
                 [("exit", "Leave the installer")], back=False, changed="The install is done.")
             return ui.NEXT
         got = self.ui.menu("AtriHord is installed", worker + ["What next?"], [
