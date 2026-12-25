@@ -3934,14 +3934,14 @@ shader_body {
   //    faster). A rung that an onset lights drags a trail of light behind it, against its ladder's direction, so
   //    the two directions show in the light as well; the trail fades with the onset. A slow wave of brightness
   //    runs along each ladder ahead of its rungs, with the band's level. The ladders sway a little with their
+  //    band. Behind each one stands a shaft of haze in its colour, drifting its way: faint in silence, there with
+  //    the band. Every rung and rail stays drawn all the time; only its brightness changes.
+  const g11LadderComp = (C) => `${G11H}
 float ldN(vec2 x) {
   vec2 i = floor(x), f = fract(x);
   f = f * f * (3.0 - 2.0 * f);
   return mix(mix(gH2(i), gH2(i + vec2(1.0, 0.0)), f.x), mix(gH2(i + vec2(0.0, 1.0)), gH2(i + vec2(1.0, 1.0)), f.x), f.y);
 }
-  //    band. Behind each one stands a shaft of haze in its colour, drifting its way: faint in silence, there with
-  //    the band. Every rung and rail stays drawn all the time; only its brightness changes.
-  const g11LadderComp = (C) => `${G11H}
 shader_body {
   ${G11P}
   float ay = aspect.y / ${SHORT};
