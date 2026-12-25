@@ -119,6 +119,13 @@ else 409) and the CLI's `--unsigned` or typed yes may pass; never pass it from c
 Design and phases: `SERVER_MODULES_PLAN.md`. Checks: `module_host_check.py`, `modules_server_check.py`,
 `module_manager_check.py`.
 
+## Version
+
+`VERSION` (one line) is the server's version; `read_version` in `server.py` reads it once at start, with the commit
+from `.git` when there is one, and `/api/me` hands both to the pages (`nxVersion` in `media.html`, top left). Raise
+it in the commit that changes what the server does: the last number for a fix, the middle one for a feature. Check:
+`version_check.py`.
+
 ## Settings and the GPU
 
 The settings page is a destination of `media.html` (`#settings/<section>`,
