@@ -656,6 +656,10 @@ def setup_part():
     check("It is the script of version 1.0.0" in mm._published(m, "ab"), "the hash is in the signed list")
     check("WARNING" in mm._published(m, "cd"), "the hash is another one than in the signed list")
     check("not compared" in mm._published(dict(m, version="9.0.0"), "ab"), "the signed list has another version")
+    listed["unsigned"] = "it has no signature"
+    said = mm._published(m, "ab")
+    check("Not compared" in said and "not signed" in said, "a list that is not signed says nothing about a script", said)
+    del listed["unsigned"]
     mm.online_index = real
 
 

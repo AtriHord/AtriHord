@@ -5,10 +5,16 @@ for installs from before server modules (SERVER_MODULES_PLAN.md).
 
     python3 tools/publish_modules.py --key <secret key file>     # after changing a module (raise its version first)
     python3 tools/publish_modules.py --genkey <secret key file>  # once: a new signing key; prints the public key
+    python3 tools/publish_modules.py --unsigned                  # without the key: index2.json alone, not signed
 
 The secret key file holds 64 hex digits (an Ed25519 seed) and must never enter the repository. Its public half is
-PUBKEY_HEX in module_manager.py; installs refuse an index that this key did not sign. Then commit modules/ and push
-the branch the installs read from (MEDIA_MODULES_BRANCH, default main).
+PUBKEY_HEX in module_manager.py. Then commit modules/ and push the branch the installs read from
+(MEDIA_MODULES_BRANCH, default main).
+
+An install from a list that this key did not sign shows a warning and wants a yes each time (module_manager.py).
+--unsigned writes such a list: modules/index2.json without index2.json.sig (one that is there is deleted, it would
+be the signature of another list). modules/index.json and its signature stay as they are, because installs from
+before server modules refuse an unsigned list altogether.
 """
 import argparse
 import base64
@@ -76,7 +82,20 @@ def main():
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--key", help="secret key file (64 hex digits)")
     g.add_argument("--genkey", help="write a new secret key to this file and print its public key")
+    g.add_argument("--unsigned", action="store_true", help="write modules/index2.json without a signature")
     a = ap.parse_args()
+    if a.unsigned:
+        full = build_index()
+        raw = (json.dumps(full, indent=1, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
+        mm.check_index(raw, None, unsigned_ok=True)          # what an install will do with it
+        with open(os.path.join(mm.SOURCE_DIR, mm.INDEX_NAME), "wb") as f:
+            f.write(raw)
+        stale = os.path.join(mm.SOURCE_DIR, mm.INDEX_NAME + ".sig")
+        if os.path.exists(stale):
+            os.remove(stale)
+        print("wrote modules/%s (%d modules), NOT SIGNED: every install from it shows a warning and wants a yes. "
+              "modules/%s was left as it is." % (mm.INDEX_NAME, len(full["modules"]), mm.LEGACY_INDEX_NAME))
+        return
     if a.genkey:
         if os.path.exists(a.genkey):
             raise SystemExit("%s exists: not overwriting a signing key" % a.genkey)
@@ -89,7 +108,8 @@ def main():
     seed = read_key(a.key)
     pub = atri_ed25519.public_key(seed).hex()
     if pub != mm.PUBKEY_HEX:
-        print("warning: this key's public half (%s) is not module_manager.PUBKEY_HEX; installs will refuse it" % pub)
+        print("warning: this key's public half (%s) is not module_manager.PUBKEY_HEX; installs will treat the "
+              "lists as not signed" % pub)
     full = build_index()
     # Two lists (module_manager.py): index2.json has every module; index.json leaves out the ones with server code
     # or other files than .js, because an install from before server modules refuses a whole index that names one.

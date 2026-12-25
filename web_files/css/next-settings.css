@@ -49,6 +49,9 @@ body.next-ui[data-dest="settings"] #foldersPane { display: none; }
 .nx-settings .settings-card > .settings-help { margin-bottom: 10px; }
 .settings-error { color: var(--down); font-size: 0.84rem; }
 .settings-warning { color: var(--warn); font-size: 0.84rem; }
+/* Something the admin must not miss (Modules: the online list is not signed). */
+.settings-alert { margin: 12px 0; padding: 10px 12px; border: 2px solid var(--down); border-radius: 8px; background: color-mix(in srgb, var(--down) 10%, transparent); font-size: 0.9rem; overflow-wrap: anywhere; }
+.settings-alert strong { display: block; margin-bottom: 4px; color: var(--down); font-size: 1rem; }
 .settings-ok { color: #22c55e; }
 
 .nx-settings .settings-input, .nx-settings .settings-card select {

@@ -15,11 +15,16 @@ or removal of such a module waits in server_modules/.pending/ and server.py puts
     tampered download can bring code onto the server. modules/index.json is the same list without the modules
     that carry server code or anything else than .js files: it is all that installs from before server modules
     accept, and what this one reads from a repo that has no index2.json yet.
+    A list without a signature, or with one that is not the key's, is read all the same and says so
+    (index["unsigned"]): an install from it is refused (Unsigned) unless the person who asks for it has seen the
+    warning and said yes - Settings asks, the CLI asks or takes --unsigned. The files are still checked against
+    the list's hashes, but then nothing says who wrote the list.
 server.py uses this module for Settings -> Modules; install.sh and people use the CLI:
 
     python3 module_manager.py list [--online]
     python3 module_manager.py install <id> [<id> ...] [--online]     # default source: this checkout
     python3 module_manager.py update <id> | --all                     # from the online repo
+                                     (--unsigned with --online or update: also from a list that is not signed)
     python3 module_manager.py remove <id>
     python3 module_manager.py setup [<id>] [--print] [--again]        # what modules need from root on this computer
 
@@ -99,6 +104,16 @@ class MissingRequirement(ModuleError):
     def __init__(self, mid, lacks):
         ModuleError.__init__(self, "%s needs the module(s) %s: install them first" % (mid, ", ".join(lacks)))
         self.lacks = lacks
+
+
+class Unsigned(ModuleError):
+    """An install from an online list that the maintainer's key did not sign, without the word of the person who
+    asked for it that they want it anyway. .why says what is wrong with the signature."""
+
+    def __init__(self, why):
+        ModuleError.__init__(self, "the module list online is not signed by the maintainer's key (%s): "
+                                   "nothing was installed" % why)
+        self.why = why
 
 
 # ---- manifests --------------------------------------------------------------------------------------------------
@@ -657,17 +672,35 @@ def _get(url, limit, timeout=20, too_big=None):
     return data
 
 
-def check_index(raw, sig_text, pubkey_hex=None):
-    """Verify the signature of the raw index bytes and validate its content; return the parsed index."""
+def signature_fault(raw, sig_text, pubkey_hex=None):
+    """None when the maintainer's key signed these bytes, else what is wrong (sig_text None: no signature file)."""
     key = pubkey_hex or PUBKEY_HEX
     if not re.fullmatch(r"[0-9a-f]{64}", key or ""):
-        raise ModuleError("no module signing key is configured (MEDIA_MODULES_PUBKEY)")
+        return "this server has no valid key to check it with, see MEDIA_MODULES_PUBKEY"
+    if sig_text is None:
+        return "it has no signature"
     try:
         sig = base64.b64decode(sig_text.strip(), validate=True)
     except ValueError:
-        raise ModuleError("the index signature is not base64")
+        sig = b""
     if not atri_ed25519.verify(bytes.fromhex(key), raw, sig):
-        raise ModuleError("the module index is NOT signed by the maintainer's key: nothing was installed")
+        return "its signature is not the maintainer's, so the list was changed after signing or signed with another key"
+    return None
+
+
+# What a person reads before installing from a list that is not signed: the CLI prints it, Settings -> Modules shows
+# the same words (web_files/js/next-settings.js). The owner's wording.
+UNSIGNED_WARNING = ("The upstream Github repository's module list is currently not properly signed. "
+                    "The identity of the uploader is not verified. Proceed at your own risk.")
+
+
+def check_index(raw, sig_text, pubkey_hex=None, unsigned_ok=False):
+    """Verify the signature of the raw index bytes and validate its content; return the parsed index. Its
+    "unsigned" is None for a list the maintainer's key signed. Any other list is refused, or with unsigned_ok
+    returned with what is wrong with its signature there: install_online then wants a person's yes."""
+    fault = signature_fault(raw, sig_text, pubkey_hex)
+    if fault and not unsigned_ok:
+        raise Unsigned(fault)
     try:
         idx = json.loads(raw.decode("utf-8"))
     except ValueError:
@@ -689,11 +722,13 @@ def check_index(raw, sig_text, pubkey_hex=None):
                 raise ModuleError("%s: %s is larger than %d KB" % (mid, f, module_setup.MAX_SCRIPT_BYTES // 1024))
         if sum(sizes.values()) > MAX_MODULE_BYTES:
             raise ModuleError("%s: larger than %d MB" % (mid, MAX_MODULE_BYTES // 2 ** 20))
+    idx["unsigned"] = fault                      # never what the list says of itself
     return idx
 
 
 def online_index(force=False):
-    """The verified online index (cached for INDEX_TTL seconds). Raises ModuleError when it cannot be had."""
+    """The online index (cached for INDEX_TTL seconds), its content checked. index["unsigned"] is None when the
+    maintainer's key signed it, else what is wrong with the signature. Raises ModuleError when it cannot be had."""
     now = time.time()
     if not force and _index_cache["index"] is not None and now - _index_cache["at"] < INDEX_TTL:
         return _index_cache["index"]
@@ -706,8 +741,13 @@ def online_index(force=False):
                 raise
             name = LEGACY_INDEX_NAME              # a repo that has not published a format 2 index (yet)
             raw = _get(raw_url(name), MAX_INDEX_BYTES)
-        sig = _get(raw_url(name + ".sig"), 1024).decode("ascii", "replace")
-        idx = check_index(raw, sig)
+        try:
+            sig = _get(raw_url(name + ".sig"), 1024).decode("ascii", "replace")
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+            sig = None                            # a list that was published without a signature
+        idx = check_index(raw, sig, unsigned_ok=True)
     except ModuleError as e:
         _index_cache.update(at=now, error=str(e))
         raise
@@ -718,11 +758,20 @@ def online_index(force=False):
     return idx
 
 
-def install_online(mid, index=None):
-    """Install or update a module from the online repo. Every file must match the signed index."""
+def _signed_or_wanted(idx, unsigned_ok):
+    if idx.get("unsigned") and not unsigned_ok:
+        raise Unsigned(idx["unsigned"])
+
+
+def install_online(mid, index=None, unsigned_ok=False):
+    """Install or update a module from the online repo. Every file must match the index, and the index must be
+    signed by the maintainer's key: from any other list (index["unsigned"]) this raises Unsigned, unless
+    unsigned_ok says that the person who asked has seen the warning and wants it. The result's "unsigned" is what
+    was wrong with the signature of the list it came from, None for a signed one."""
     if not ID_RE.match(mid or ""):
         raise ModuleError("bad module id %r" % (mid,))
     idx = index or online_index()
+    _signed_or_wanted(idx, unsigned_ok)
     m = idx["modules"].get(mid)
     if not m:
         raise ModuleError("%s is not in the online repo" % mid)
@@ -731,9 +780,9 @@ def install_online(mid, index=None):
         try:
             for rel in m["files"]:
                 data = _get(raw_url("%s/%s" % (mid, rel)), m["sizes"][rel], timeout=60,
-                            too_big="%s/%s does not match the signed index (larger)" % (mid, rel))
+                            too_big="%s/%s does not match the index (larger)" % (mid, rel))
                 if len(data) != m["sizes"][rel] or hashlib.sha256(data).hexdigest() != m["sha256"][rel]:
-                    raise ModuleError("%s/%s does not match the signed index" % (mid, rel))
+                    raise ModuleError("%s/%s does not match the index" % (mid, rel))
                 blobs[rel] = data
             break
         except ModuleError:
@@ -741,6 +790,7 @@ def install_online(mid, index=None):
             if attempt or index is not None:
                 raise
             idx = online_index(force=True)
+            _signed_or_wanted(idx, unsigned_ok)      # the list that is there now may be another one
             m = idx["modules"].get(mid)
             if not m:
                 raise ModuleError("%s is no longer in the online repo" % mid)
@@ -752,9 +802,9 @@ def install_online(mid, index=None):
     except ValueError:
         raise ModuleError("%s: its module.json is not JSON" % mid)
     if manifest["files"] != m["files"] or manifest["version"] != m["version"]:
-        raise ModuleError("%s: its module.json and the signed index list different files or versions" % mid)
+        raise ModuleError("%s: its module.json and the index list different files or versions" % mid)
     _install_blobs(mid, blobs, manifest)
-    return {k: m[k] for k in ("id", "name", "version", "description", "files")}
+    return dict({k: m[k] for k in ("id", "name", "version", "description", "files")}, unsigned=idx.get("unsigned"))
 
 
 # ---- setup --------------------------------------------------------------------------------------------------------
@@ -795,9 +845,12 @@ def stays_after_removal(mid):
 def _published(m, digest):
     """What the signed index says about the root script a person is about to run."""
     try:
-        e = online_index()["modules"].get(m["id"]) or {}
+        idx = online_index()
     except ModuleError as err:
         return "Not compared with the signed list online: %s" % err
+    if idx.get("unsigned"):                      # a list anybody may have written says nothing about a script
+        return "Not compared with the list online: that list is not signed (%s)." % idx["unsigned"]
+    e = idx["modules"].get(m["id"]) or {}
     if e.get("version") != m["version"]:
         return "The signed list online has %s of this module: not compared." % (
             "version %s" % e["version"] if e else "no version")
@@ -870,7 +923,10 @@ def overview(online=True):
             # what it needs from the GPU worker (worker_features.add says what of it is there)
             "worker": _worker_row((_pending_manifest(mid) if waiting else None) or src),
         })
-    return {"modules": rows, "online_error": error, "repo": REPO, "branch": BRANCH}
+    # "unsigned": what is wrong with the signature of the online list (None: signed, or no list); an install from
+    # such a list wants a yes from the person who asks for it
+    return {"modules": rows, "online_error": error, "repo": REPO, "branch": BRANCH,
+            "unsigned": (idx or {}).get("unsigned")}
 
 
 # ---- CLI --------------------------------------------------------------------------------------------------------
@@ -891,6 +947,29 @@ def _lacks_from(mid, others, args):
         return []
     have = _manifests()
     return [r for r in (m or {}).get("requires", []) if r in others and r not in have]
+
+
+def _unsigned_wanted(args):
+    """Before an install from the online repo: False when its list is signed. For any other list the warning is
+    printed, and this is True only with the person's yes: --unsigned, or "yes" typed at a terminal."""
+    why = online_index().get("unsigned")
+    if not why:
+        return False
+    print("WARNING: " + UNSIGNED_WARNING, file=sys.stderr)
+    if args.unsigned:
+        return True
+    if sys.stdin is not None and sys.stdin.isatty():
+        try:
+            answer = input("Install anyway? Type yes: ")
+        except EOFError:
+            answer = ""
+        if answer.strip().lower() == "yes":
+            return True
+        raise ModuleError("nothing was installed")
+    raise ModuleError("nothing was installed. To install anyway, add --unsigned")
+
+
+NOT_VERIFIED = "  %s: not verified"
 
 
 def _wrong_user(argv):
@@ -916,6 +995,9 @@ def _main(argv):
     p = sub.add_parser("update", help="update from the online repo")
     p.add_argument("ids", nargs="*")
     p.add_argument("--all", action="store_true")
+    for cmd in ("install", "update"):
+        sub.choices[cmd].add_argument("--unsigned", action="store_true",
+                                      help="also install from an online list that the maintainer's key did not sign")
     p = sub.add_parser("remove", help="uninstall (kept in web_files/js/modules/.removed/)")
     p.add_argument("ids", nargs="+")
     for cmd in ("install", "update", "remove"):
@@ -961,23 +1043,31 @@ def _main(argv):
                 print("%-14s %-34s %s%s" % (r["id"], r["name"], state, extra))
             if ov["online_error"]:
                 print("online repo: " + ov["online_error"], file=sys.stderr)
+            if ov.get("unsigned"):
+                print("WARNING: " + UNSIGNED_WARNING, file=sys.stderr)
             return 0
         if a.cmd == "install":
             todo = list(dict.fromkeys(a.ids))
+            unsigned_ok = _unsigned_wanted(a) if a.online else False
             while todo:                       # a module that needs another one of the list goes after it
                 mid = next((x for x in todo if not _lacks_from(x, todo, a)), todo[0])
                 todo.remove(mid)
-                m = install_online(mid) if a.online else install_local(mid, a.source)
+                m = install_online(mid, unsigned_ok=unsigned_ok) if a.online else install_local(mid, a.source)
                 print((WAITS if mid in pending() else "installed %s %s") % (mid, m["version"]))
+                if a.online and m.get("unsigned"):
+                    print(NOT_VERIFIED % mid)
                 _say_held_back(mid)
             return 0
         if a.cmd == "update":
             ids = [r["id"] for r in overview()["modules"] if r["update"]] if a.all else a.ids
             if not ids:
                 print("nothing to update")
+            unsigned_ok = _unsigned_wanted(a) if ids else False
             for mid in ids:
-                m = install_online(mid)
+                m = install_online(mid, unsigned_ok=unsigned_ok)
                 print((WAITS if mid in pending() else "updated %s to %s") % (mid, m["version"]))
+                if m.get("unsigned"):
+                    print(NOT_VERIFIED % mid)
                 _say_held_back(mid)
             return 0
         if a.cmd == "remove":
