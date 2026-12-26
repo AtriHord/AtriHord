@@ -7,6 +7,7 @@ ffmpeg and ffprobe.
 
 The invite link itself (http://127.0.0.1:<port>/party/<token>) is the signed-out page, with the real
 media-track helpers behind it (a clip with two audio tracks and subtitles is made for that: tracks.mkv).
+For a song (tone.mp3 in a "music" room) it offers the visualizer, served from modules/visualizer.
 
 Two identities by the host name the browser uses, so two tabs do not share a sign-in:
     http://localhost:<port>/tests/ui/party_harness.html    signed in as "ann"
@@ -62,6 +63,15 @@ def resolve_media_path(root_id, rel):
     return target if target.startswith(MEDIA + os.sep) else None
 
 
+def get_file_thumbnail(path, turn=0):
+    """A file's cover here is the picture of the same name next to it (tone.mp3 -> tone.jpg), if there is one."""
+    picture = os.path.splitext(path)[0] + ".jpg"
+    if not os.path.isfile(picture):
+        return None
+    with open(picture, "rb") as fh:
+        return "image/jpeg", fh.read()
+
+
 def probe_media_details(path):
     out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", path],
                          capture_output=True, text=True, check=True).stdout
@@ -90,7 +100,7 @@ exports = {"__name__": "server_helpers", "app": app, "os": os, "Response": Respo
       "_tracks_extractor": media_tracks.Extractor(os.path.join(STATE, "tracks_cache")),
       "login_redirect_for": lambda url: ("sign-in would happen here, then back to " + url, 401),
       "_music_cover_response": lambda root, rel, size: ("no cover", 404),
-      "get_file_thumbnail": lambda p, turn=0: None,
+      "get_file_thumbnail": get_file_thumbnail,
       "probe_media_details": probe_media_details, "_is_hidden_or_partial": lambda n: n.startswith("."),
       "playable_media_path": lambda p: (p, None)}
 wanted = {"send_media_file", "reject_cross_site_writes", "add_security_headers", "_tracks_of",
@@ -115,6 +125,14 @@ def public_party_files(name):
     if "js/modules/party/" + name not in host.public_files():
         return "404 Not Found", 404
     return party_files(name)
+
+
+@app.route("/api/public/assets/js/modules/visualizer/<path:name>")
+def public_visualizer_files(name):
+    """The optional visualizer, straight from its source: the signed-out page offers it while a song is on."""
+    resp = send_from_directory(os.path.join(ROOT, "modules", "visualizer"), name)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @app.route("/api/public/assets/<path:name>")
