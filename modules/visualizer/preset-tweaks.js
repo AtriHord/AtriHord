@@ -116,6 +116,24 @@
     'cope - soar (v2.0)': (p) => {
       Object.assign(p.baseVals, { wave_mode: 0, wave_dots: 0, wave_y: 0.3, wave_scale: 1.5 });
     },
+    // a sunset behind trees that never read the audio (it runs a beat detector and uses it for nothing; owner,
+    // 2026-12-25: "I do not see anything that reacts to the beat"). Now the sun and the lit clouds swell on the kick
+    // (q6) and follow the level (q7), the ripples on the water jump and glint with the kick, and the water's flow (q8)
+    // and the drift past the trees run with the level: slow in silence, never a stop. No flash: only the light of the
+    // sun and of the water changes, the trees and the dark stay as they are.
+    'martin - sunset over the river': (p) => {
+      p.init_eqs_str = (p.init_eqs_str || '') + 'a.av_lv=0;a.av_kk=0;a.av_wt=0;';
+      p.frame_eqs_str += 'a.av_lv=a.av_lv*a.dec_slow+(1-a.dec_slow)*Math.min(1.6,(a.bass_att+a.mid_att+a.treb_att)/3);' +
+        'a.av_kk=Math.max(a.av_kk*a.dec_med,Math.min(1,1.4*Math.max(0,a.bass-1.05)));' +
+        'a.q6=a.av_kk;a.q7=a.av_lv;a.av_wt+=div(.35+.9*a.av_lv,a.fps);a.q8=a.av_wt;' +
+        'a.movx+=div(.05*a.av_lv-.035,a.fps);a.q28=a.movx;';
+      p.comp = must(p.comp, 'tmpvar_5.x = ((uv_1.x * tmpvar_4) + time);', 'tmpvar_5.x = ((uv_1.x * tmpvar_4) + q8);');
+      p.comp = must(p.comp, 'tmpvar_6 = (xlat_mutablewater / 16.0).x;',
+        'tmpvar_6 = (xlat_mutablewater / 16.0).x * (0.6 + 0.5 * q7 + 1.6 * q6);');
+      p.comp = must(p.comp, 'clouds_2 = (clouds_2 * tmpvar_10);', 'clouds_2 = (clouds_2 * tmpvar_10) * (0.62 + 0.2 * q7 + 0.5 * q6);');
+      p.comp = must(p.comp, '((0.1 * (0.5 + xlat_mutablewater)) + (0.2 / q30))',
+        '(((0.06 + 0.05 * q7 + 0.22 * q6) * (0.5 + xlat_mutablewater)) + (0.2 / q30))');
+    },
   };
 
   // The presets that looked nearly the same with and without music in the scan of all presets (2026-11-15,
