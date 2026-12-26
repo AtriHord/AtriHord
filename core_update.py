@@ -270,14 +270,20 @@ def _read(path):
         return fh.read()
 
 
+# The list names the bytes git stores and GitHub hands out, and an update writes those. A checkout or a git archive
+# gives these files other line ends (.gitattributes, eol=crlf), so the same file can be here in two forms: whoever
+# compares a file with a hash passes it as `wanted`, or a file nobody touched counts as changed by hand.
+CRLF_SUFFIXES = (".ps1", ".bat")
+
+
 def _disk_sha(path, wanted=None):
-    """The hash of a file here, None when there is none. A Windows script that git wrote with CRLF is its LF twin."""
+    """The hash of a file here, None when there is none; `wanted` when it is that file but for git's line ends."""
     try:
         data = _read(_target(path))
     except (FileNotFoundError, NotADirectoryError, IsADirectoryError, PermissionError):
         return None
     sha = _sha(data)
-    if wanted and sha != wanted and path.endswith((".ps1", ".bat")) and _sha(data.replace(b"\r\n", b"\n")) == wanted:
+    if wanted and sha != wanted and path.endswith(CRLF_SUFFIXES) and _sha(data.replace(b"\r\n", b"\n")) == wanted:
         return wanted
     return sha
 
@@ -822,7 +828,7 @@ def _check_git_back(p):
 
 
 def _check_files_back(p):
-    changed = [path for path, f in p["files"].items() if _disk_sha(path) != f["sha256"]]
+    changed = [path for path, f in p["files"].items() if _disk_sha(path, f["sha256"]) != f["sha256"]]
     if changed:
         raise UpdateError("changed on this server since the update: %s" % _some(sorted(changed)))
 

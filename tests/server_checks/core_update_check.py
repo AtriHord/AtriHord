@@ -19,6 +19,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import urllib.parse
@@ -779,6 +780,64 @@ if os.name != "nt":
     check("... from which going back to 1.0.0 is still possible", r.returncode == 0, r.stderr)
     r = run("server.py")
     check("... and works", re.findall(r"^up (.*)$", r.stdout, re.M) == ["1.0.0"], r.stdout + r.stderr)
+
+# ---- line ends that git changes (.gitattributes) --------------------------------------------------------------------------
+patterns = [x.split()[0] for x in get(beside(".gitattributes")).splitlines() if "eol=crlf" in x.split()]
+check("every kind of file that .gitattributes gives CRLF is known to core_update.py", patterns
+      and sorted(patterns) == sorted("*" + s for s in cu.CRLF_SUFFIXES), patterns)
+put(PROJECT + "/.gitattributes", "*.ps1 text eol=crlf\n*.bat text eol=crlf\n")
+put(PROJECT + "/win/a.ps1", "one\r\ntwo\r\n")
+put(PROJECT + "/win/b.bat", "same\r\n")
+put(PROJECT + "/win/dos.txt", "stored\r\nwith CRLF\r\n")
+write_version("2.0.0")
+publish("2.0.0")
+listed = json.loads(get(PROJECT + "/core.json"))["files"]
+check("the list names a script as git stores it, whatever the checkout it is made in holds", get(PROJECT + "/win/a.ps1") == "one\r\ntwo\r\n"
+      and listed["win/a.ps1"]["sha256"] == cu._sha(b"one\ntwo\n") and listed["win/a.ps1"]["size"] == 8
+      and listed["win/dos.txt"]["sha256"] == cu._sha(b"stored\r\nwith CRLF\r\n"), listed)
+check("... and --check agrees", publish_core("--check").returncode == 0, publish_core("--check").stderr)
+
+
+def unpack(folder):
+    """What a git archive of main puts there."""
+    with tarfile.open(fileobj=io.BytesIO(git(PROJECT, "archive", "main"))) as t:
+        for m in t.getmembers():
+            if m.isfile():
+                put(folder + "/" + m.name, t.extractfile(m).read())
+
+
+folder, cu = install("archive")
+shutil.rmtree(folder)
+unpack(folder)
+put(folder + "/config.json", LATEST)
+from_archive = files_of(folder)
+check("a git archive has the scripts with CRLF, a file stored with CRLF as it is", from_archive["win/a.ps1"] == "one\r\ntwo\r\n"
+      and from_archive["win/dos.txt"] == "stored\r\nwith CRLF\r\n")
+check("... and no file of it counts as changed", cu.plan(cu.installed_list()) == ([], [], []), cu.plan(cu.installed_list()))
+put(PROJECT + "/win/a.ps1", "one\r\nthree\r\n")
+write_version("2.1.0")
+publish("2.1.0")
+check("a new version of the script: nothing here was changed by hand", cu.status(force=True)["change"]["local"] == [], cu.status()["change"])
+cu.fetch(unsigned_ok=True)
+cu.at_start()
+started(cu)
+check("the update writes the script as the list names it, and leaves the one that is the same", get(folder + "/win/a.ps1") == "one\nthree\n"
+      and get(folder + "/win/b.bat") == "same\r\n" and cu.plan(cu.installed_list()) == ([], [], []), cu.plan(cu.installed_list()))
+unpack(folder)
+check("an archive of the same version over it: still nothing changed, and going back is not refused", get(folder + "/win/a.ps1") == "one\r\nthree\r\n"
+      and cu.plan(cu.installed_list()) == ([], [], []) and refused(cu.back) is None, refused(cu.back))
+cu.at_start()
+check("... and puts back exactly what was there", files_of(folder) == from_archive and len(cu.again) == 1, cu._load())
+started(cu)
+put(folder + "/win/a.ps1", "one\r\nby hand\r\n")
+check("a script that somebody did change still counts", cu.status(force=True)["change"]["local"] == ["win/a.ps1"], cu.status()["change"])
+folder, cu = install("line-ends-git", ref="main~2", clone=True)
+check("a checkout with converted line ends is not a changed one", get(folder + "/win/a.ps1") == "one\r\ntwo\r\n" and not cu._git_dirty())
+cu.fetch(unsigned_ok=True)
+cu.at_start()
+check("... and git writes them as it does", get(folder + "/win/a.ps1") == "one\r\nthree\r\n" and len(cu.again) == 1 and not cu._git_dirty(), cu._load())
+started(cu)
+check("... nor is going back refused there", refused(cu.back) is None)
 
 # ---- server.py and install.sh ------------------------------------------------------------------------------------------
 src = get(SERVER)
