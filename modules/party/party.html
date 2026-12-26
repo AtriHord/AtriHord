@@ -39,6 +39,8 @@
         <label class="pv-select" id="pvSubWrap" hidden>Subtitles <select class="ah-field" id="pvSub"></select></label>
         <button type="button" class="ah-btn" id="pvMute" aria-pressed="false">Mute</button>
         <input type="range" id="pvVolume" min="0" max="100" value="100" aria-label="Volume">
+        <!-- the optional visualizer module; shown while a song is on (party_view.js) -->
+        <button type="button" class="ah-btn" id="pvVis" hidden>Visualizer</button>
         <button type="button" class="ah-btn" id="pvFullscreen">Fullscreen</button>
       </div>
     </section>
@@ -63,6 +65,7 @@
   </main>
 
   <script src="/api/public/assets/js/tracks-core.js"></script>
+  <script src="/api/public/assets/js/modules.js"></script>
   <script src="/api/public/assets/js/modules/party/party.js"></script>
   <script src="/api/public/assets/js/modules/party/party_view.js"></script>
   <script src="/api/public/assets/js/atrihord-user.js" defer></script>

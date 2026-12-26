@@ -1,7 +1,7 @@
 {
   "id": "party",
   "name": "Watch together",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Rooms joined by an invite link: watch, listen and look through the library together, in step. Adds the room panel to the watch, music and media pages and a view-only page for guests without an account.",
   "install_default": true,
   "files": [

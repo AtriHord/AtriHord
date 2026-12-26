@@ -3,7 +3,8 @@
  * (video, song, picture), what is on and queued, and who is there. Only /api/party/<token>/* and
  * /api/public/assets/ are open to this page.
  *
- * Mute, volume, fullscreen and the choice of audio and subtitle track are the visitor's own; play, pause
+ * Mute, volume, fullscreen, the choice of audio and subtitle track and, for a song, the visualizer (if that
+ * module is installed) are the visitor's own; play, pause
  * and position are the room's - there are no player controls, and party.js puts back what a media key does. */
 (function () {
   "use strict";
@@ -15,6 +16,11 @@
     BASE + tail + "?" + new URLSearchParams(Object.assign({ entry: entryId }, extra || {}));
 
   const stage = $("pvStage"), picture = $("pvPicture"), subsCanvas = $("pvSubs"), note = $("pvNote");
+  // The visualizer (further down). Its state is here because makeVideo() below already asks for it.
+  const VIS = { manifest: null, ctx: null, bus: null, routed: new WeakSet(), off: false, cover: null,
+    module: window.AtriModuleLoader
+      ? window.AtriModuleLoader.use("visualizer", { base: "/api/public/assets/js/modules/", signedOut: true })
+      : null };
   let video = makeVideo();
   let shown = null;                 // the entry on the stage
   let tracks = null;                // MediaTracks session of the video on the stage
@@ -47,6 +53,7 @@
     v.addEventListener("waiting", () => { if (v === video) say("Buffering…"); });
     v.addEventListener("playing", () => { if (v === video) { say(""); blocked = false; showTap(); } });
     stage.prepend(v);
+    routeSound(v);                  // only once the visualizer was opened; until then an element plays by itself
     return v;
   }
 
@@ -69,7 +76,9 @@
     }
     video.hidden = true;
     picture.hidden = true;
+    picture.onload = null;
     picture.removeAttribute("src");
+    VIS.cover = null;
     stage.className = "pv-stage";
     say("");
   }
@@ -80,6 +89,8 @@
     const turn = ((entry.rotate || 0) % 360 + 360) % 360;
     if (turn) stage.classList.add("turn" + turn);
     showTap();
+    showVis();
+    if (entry.kind !== "audio" && visOpen()) window.AtriVisualizer.close();     // a video or a picture is to be seen
     if (entry.kind === "image") {
       picture.onerror = null;
       picture.src = url;
@@ -90,7 +101,9 @@
     video.hidden = false;
     if (entry.kind === "audio") {
       stage.className = "pv-stage audio";
-      picture.onerror = () => { picture.hidden = true; stage.classList.add("nocover"); };
+      // the visualizer hears of the song once it is known whether it has a cover
+      picture.onload = () => { VIS.cover = true; visSongChanged(); };
+      picture.onerror = () => { picture.hidden = true; stage.classList.add("nocover"); VIS.cover = false; visSongChanged(); };
       picture.src = entryUrl("/cover", entry.entry_id, { s: 600 });
       picture.alt = "";
       picture.hidden = false;
@@ -104,8 +117,104 @@
   const adapter = {
     load(entry, o) { show(entry, o.url); },
     element: () => (shown && shown.kind !== "image" ? video : null),
-    clear() { dropMedia(); shown = null; showTap(); say("Nothing is playing."); },
+    clear() { dropMedia(); shown = null; showTap(); visGone(); say("Nothing is playing."); },
   };
+
+  // ------------------------------------------------------------------ the visualizer
+  // The optional visualizer module, as on the music share page (music_share.js): asked for once, and the button
+  // is there only while a song is on. The module wants the sound as Web Audio, so the first open sends the
+  // player's element through an AudioContext (element -> bus -> speakers) and the visualizer listens on the bus:
+  // behind the element's own mute and volume, so it shows what is heard. Nothing is routed for a visitor who
+  // never opens it, and nothing before the context runs: routed sound is silent while it does not. iOS stops
+  // Web Audio when the screen locks (music_share.js), so it gets no button.
+  const IOS = /iP(hone|od|ad)/.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const visOpen = () => !!(window.AtriVisualizer && window.AtriVisualizer.isOpen);
+
+  function showVis() {
+    $("pvVis").hidden = !(VIS.manifest && !VIS.off && shown && shown.kind === "audio");
+  }
+
+  function visGone() {
+    showVis();
+    if (visOpen()) window.AtriVisualizer.close();
+  }
+
+  function visSongChanged() {
+    if (visOpen()) setTimeout(() => { if (visOpen()) window.AtriVisualizer.songChanged(); }, 0);
+  }
+
+  function sayBriefly(text) {
+    say(text);
+    setTimeout(() => { if (note.textContent === text) say(""); }, 4000);
+  }
+
+  // false: this browser does not hand the element's sound to Web Audio; the element then plays as it did
+  function routeSound(el) {
+    if (!VIS.ctx || VIS.routed.has(el)) return true;
+    try {
+      VIS.ctx.createMediaElementSource(el).connect(VIS.bus);
+      VIS.routed.add(el);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async function visContext() {
+    try {
+      if (!VIS.ctx) {
+        VIS.ctx = new (window.AudioContext || window.webkitAudioContext)();
+        VIS.bus = VIS.ctx.createGain();
+        VIS.bus.connect(VIS.ctx.destination);
+        VIS.ctx.addEventListener("statechange", () => {
+          if (VIS.ctx.state !== "running" && !video.paused) VIS.ctx.resume().catch(() => {});
+        });
+      }
+      if (VIS.ctx.state !== "running") {
+        await Promise.race([VIS.ctx.resume(), new Promise((r) => setTimeout(r, 1000))]);
+      }
+    } catch (e) { /* told below */ }
+    return !!VIS.ctx && VIS.ctx.state === "running";
+  }
+
+  async function openVisualizer() {
+    if (!VIS.manifest || !shown || shown.kind !== "audio") return;
+    if (blocked) {                  // this click is the tap the browser wanted
+      blocked = false;
+      showTap();
+      party.resync();
+    }
+    if (!(await visContext()) || !routeSound(video)) {
+      VIS.off = true;
+      showVis();
+      sayBriefly("The visualizer needs Web Audio, which this browser does not run here.");
+      return;
+    }
+    const loading = "Loading the visualizer…";
+    say(loading);
+    try {
+      await VIS.module.load();
+    } catch (e) {
+      sayBriefly("The visualizer could not be loaded.");
+      return;
+    }
+    if (note.textContent === loading) say("");
+    if (!shown || shown.kind !== "audio") return;       // the room moved on meanwhile
+    window[VIS.manifest.entry].open({
+      ctx: VIS.ctx,
+      input: VIS.bus,
+      nowPlaying: () => (shown && shown.kind === "audio"
+        ? { title: shown.title, artist: "", genre: null,
+            cover: VIS.cover ? entryUrl("/cover", shown.entry_id, { s: 300 }) : "" }
+        : null),
+    });
+  }
+
+  if (VIS.module && !IOS && (window.AudioContext || window.webkitAudioContext)) {
+    VIS.module.probe().then((m) => { VIS.manifest = m; showVis(); });
+  }
+  $("pvVis").addEventListener("click", openVisualizer);
 
   // ------------------------------------------------------------------ audio and subtitle tracks
   function options(select, list, value) {
@@ -256,6 +365,7 @@
     const [title, text] = ENDINGS[reason] || ENDINGS.error;
     dropMedia();
     shown = null;
+    visGone();
     $("pvMain").hidden = true;
     $("pvStatus").hidden = true;
     $("pvSignin").hidden = true;
