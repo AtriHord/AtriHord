@@ -1,5 +1,5 @@
 {
- "commit": "73a23c9caf166faa4cddc35f9794cf54a38441c6",
+ "commit": "e1746b00972bb478abcb7b8401f8234ebfbc7ef1",
  "files": {
   ".gitattributes": {
    "exec": false,
@@ -58,7 +58,7 @@
   },
   "VERSION": {
    "exec": false,
-   "sha256": "1575e1af4a95f12f70b4ee6a6adce8160953d93ea17dc2611b90883ccc3ad3b8",
+   "sha256": "cc52f678848b814373757b460383bf61960e4943c203735adde0a350b3e50989",
    "size": 6
   },
   "WHAT_BELONGS_WHERE.md": {
@@ -88,8 +88,8 @@
   },
   "core_update.py": {
    "exec": false,
-   "sha256": "3fa4af2914d546e9e91d84200e187f518c2767dfc6b264170412f67d4d8b7fd0",
-   "size": 62098
+   "sha256": "b665c46ac7c5bc49ee84d79d6789e0db42ddb19d5eed886f62e051eb29f4d25e",
+   "size": 62476
   },
   "cover_frames.py": {
    "exec": false,
@@ -1188,8 +1188,8 @@
   },
   "tests/server_checks/core_update_check.py": {
    "exec": false,
-   "sha256": "fde57d9ea4f5760bb5abf37d23e788192161db041e9798fdc8d901bfdd27e6ff",
-   "size": 41670
+   "sha256": "30109cccd07044fe3a505939e58d010c13500bd50f835cf5abeeea881057175a",
+   "size": 45231
   },
   "tests/server_checks/cover_server_check.py": {
    "exec": false,
@@ -2378,7 +2378,7 @@
   }
  },
  "format": 1,
- "generated": "2026-12-25T20:53:19Z",
+ "generated": "2026-12-27T09:24:55Z",
  "system": [
   {
    "command": null,
@@ -2393,5 +2393,5 @@
    "package": "git"
   }
  ],
- "version": "1.1.0"
+ "version": "1.1.1"
 }
