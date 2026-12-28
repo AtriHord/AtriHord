@@ -1,7 +1,7 @@
 {
   "id": "music",
   "name": "Music",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "The library's songs as a music page, at /music or on a host name of its own: playlists, artists, radios, a genre map, shared music links, and the background work behind it (loudness, tempo, duplicate songs, better covers).",
   "install_default": true,
   "hosts": {
@@ -19,6 +19,7 @@
     "module.js",
     "music.html",
     "music.js",
+    "drive_mood.js",
     "music.css",
     "listen_time.js",
     "music_share.html",
@@ -52,7 +53,8 @@
         "music.css"
       ],
       "before": [
-        "listen_time.js"
+        "listen_time.js",
+        "drive_mood.js"
       ],
       "after": [
         "music.js"

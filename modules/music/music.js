@@ -378,6 +378,9 @@
     Q.pos = Q.pos < 0 || !Q.items.length ? -1 : Math.min(pos, Q.items.length - 1);
     if (Q.original) Q.original = keep(Q.original);
     if (Q.radio) Q.radio.played = new Set(keep([...Q.radio.played]));
+    const byHand = keep([...pinned]);
+    pinned.clear();
+    for (const i of byHand) pinned.add(i);
   }
 
   function showLoading(text) {
@@ -1980,6 +1983,8 @@
   // fills the queue; autoStart: where autoplay's songs begin in it.
   const Q = { items: [], pos: -1, shuffle: false, original: null, repeat: 'off', context: null,
     radio: null, autoStart: -1 };
+  // Songs put in the queue by hand and not played yet: the drive mood never moves or displaces them.
+  const pinned = new Set();
   // How the next song to start came to play, for the listening history:
   // "user" - picked by hand, "list" - the list went on to it (a radio's
   // songs are "radio" whatever this says).
@@ -2080,6 +2085,7 @@
   function playList(list, start = 0, opts = {}) {
     if (!list.length) return;
     if (ROOM.on) { roomPlayList(list, start, opts); return; }
+    pinned.clear();
     Q.context = opts.context || null;
     Q.radio = null;
     Q.autoStart = -1;
@@ -2105,7 +2111,9 @@
     $('muPlayer').hidden = false;
     playInto(s, { at, autoplay });
     if (autoplay) recordPlay(s);
+    if (!ROOM.on) pinned.delete(Q.items[Q.pos]);
     topUpRadio();
+    if (window.AtriDrive) window.AtriDrive.arrange();   // drive_mood.js
     showNow(s);
     renderQueue();
     markPlaying();
@@ -2292,6 +2300,7 @@
     } else if (Q.repeat === 'all') {
       Q.pos = 0;
     } else if (ME.autoplay && startAutoplay()) {
+      if (window.AtriDrive) window.AtriDrive.arrange();
       Q.pos += 1;
     } else {
       if (auto) updatePlayButton();
@@ -2314,10 +2323,26 @@
     if (ROOM.on) { roomAdd([i], true); return; }
     if (Q.pos < 0) { playList([i], 0, { src: 'user' }); return; }
     Q.items.splice(Q.pos + 1, 0, i);
+    pinned.add(i);
     if (Q.autoStart >= Q.pos + 1) Q.autoStart += 1;
     renderQueue();
     saveQueue();
     toast('Playing next');
+  }
+
+  if (window.AtriDrive) {
+    window.AtriDrive.attach({
+      songs: () => LIB.songs,
+      queue: () => (ROOM.on ? null : Q),
+      pinned: (i) => pinned.has(i),
+      // More of the running radio, nearest first, past what it played or has queued.
+      more: (n) => {
+        const origin = radioOrigin();
+        return origin < 0 ? [] : walk(origin, n, new Set([...Q.radio.played, ...Q.items]), lastOnMap(Q.items),
+          radioAllow(Q.radio));
+      },
+      changed: () => { renderQueue(); saveQueue(); prefetchNext(); },
+    });
   }
 
   // At the end of what was queued - before autoplay's songs, as in YouTube
@@ -2325,6 +2350,7 @@
   function addToQueue(list) {
     if (ROOM.on) { roomAdd(list, false); return; }
     if (Q.pos < 0) { playList(list); return; }
+    for (const i of list) pinned.add(i);
     if (Q.autoStart > Q.pos) {
       Q.items.splice(Q.autoStart, 0, ...list);
       Q.autoStart += list.length;
@@ -2789,6 +2815,7 @@
     Q.items = cur === undefined ? [] : [cur];
     Q.pos = Q.items.length ? 0 : -1;
     Q.original = null;
+    pinned.clear();
     Q.radio = null;                 // an emptied queue is not a radio any more
     Q.autoStart = -1;
     renderQueue();
@@ -3078,6 +3105,7 @@
     const radio = { id: desc.id, kind: desc.kind, key: desc.key, title: desc.title,
       originRef: LIB.songs[origin].ref, played };
     if (ROOM.on) { await roomStartRadio(radio, items); return; }
+    pinned.clear();
     Q.radio = radio;
     Q.autoStart = -1;
     Q.context = `radio:${desc.id}`;

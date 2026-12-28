@@ -1,6 +1,6 @@
 {
  "format": 2,
- "generated": "2026-12-28T11:43:16Z",
+ "generated": "2026-12-28T14:03:36Z",
  "modules": {
   "downloads": {
    "description": "Fetches videos, music and pictures from links into the library: YouTube and YouTube Music playlists, Twitter / X, Pixiv, Instagram, Bluesky and others. Has a queue per site and keeps yt-dlp and gallery-dl up to date.",
@@ -138,6 +138,7 @@
     "module.js",
     "music.html",
     "music.js",
+    "drive_mood.js",
     "music.css",
     "listen_time.js",
     "music_share.html",
@@ -191,7 +192,8 @@
       "music.js"
      ],
      "before": [
-      "listen_time.js"
+      "listen_time.js",
+      "drive_mood.js"
      ],
      "head": [
       "music.css"
@@ -215,16 +217,17 @@
     "genres.html"
    ],
    "sha256": {
+    "drive_mood.js": "53e7c64ebe8715232ef4324597f05eeee292dbaff2215d449ec4bbaa5410664a",
     "genres.css": "3e46f8abf26ed082b1aed6d157c5c0a2cb22e6b47e8eea595051a63c1382416e",
     "genres.html": "cc5756295359bd6d25181394f71f3808ea229d94c71c83df738467e67091a229",
     "genres.js": "6aee861ee537061af7fbec963fd445b82f90829e1e80994611147b2e0a91e26a",
     "listen_time.js": "213aa615430ff7473c1d5515a4f8067966811d8eb71b5a6f002d7cafd55858ba",
     "merges.html": "ae21a3132c30d1e702a35c046fad1fe6a1f5c44c236f187fd0579393d96b6a7d",
-    "module.js": "b73f7e926f3df6fdedefd50a2188adf5bd27075ec82a8c7c7797bca5ae9debff",
-    "module.json": "7106383ff0b5e6a1f741555d1cc38fcf2a2c11f4cba3fac4c287cf10b2fc63d1",
+    "module.js": "849474b8853971bba3a7721b5792effe3d7c6c93ded8a1e924d734d4042a3a41",
+    "module.json": "c63462f1bc19da8579d8523645c6e9e838af225f698168878243393d35808c7f",
     "music.css": "3e6fd04de03a0b60e45af8cfbbcf75eb4e8b92a43efdc82057c6ca1d0fa8cb93",
     "music.html": "df3ca55cde674b350b0285aba8b154f4014f029c6c6e511e4b6df271ae3fef86",
-    "music.js": "48ba51acb26a6c3dfbcc4ba10a4d48a1522ec9eac957d9058ce3af3d7bff89dd",
+    "music.js": "3011db2833ca78a2e726264fbacca55f395b6a274d48f5ed9e70a55feef81819",
     "music_share.html": "f2242f2267512f38564148a0fbd58ddd7114bffaa9fd51203909d485d2931fba",
     "music_share.js": "bae3c83904669f6fdc6b72b2dc155ecdd8bdc1cbb1545d4fd678a0a729982a07",
     "server/__init__.py": "baa87cc8b5683663dacf5829d8477af703a924198490e86edabebc456b6e7b3f",
@@ -250,16 +253,17 @@
     "music": "music_share.html"
    },
    "sizes": {
+    "drive_mood.js": 6148,
     "genres.css": 5679,
     "genres.html": 2728,
     "genres.js": 37248,
     "listen_time.js": 3965,
     "merges.html": 4314,
     "module.js": 486,
-    "module.json": 1864,
+    "module.json": 1910,
     "music.css": 54396,
     "music.html": 10602,
-    "music.js": 292948,
+    "music.js": 294020,
     "music_share.html": 4513,
     "music_share.js": 34630,
     "server/__init__.py": 81978,
@@ -281,7 +285,7 @@
     "server/video_offsets.py": 5302,
     "settings-music.js": 3490
    },
-   "version": "1.0.1"
+   "version": "1.0.2"
   },
   "party": {
    "description": "Rooms joined by an invite link: watch, listen and look through the library together, in step. Adds the room panel to the watch, music and media pages and a view-only page for guests without an account.",
