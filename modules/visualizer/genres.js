@@ -431,6 +431,23 @@
     'Deep Fold':         'psy house',
     'Far Lines':         'synthwave dnb',
     'Comet Drain':       'ambient cinematic',
+    // 1.15.0 (scenes-2.js)
+    'Sky Burst':         'pop trance hard',
+    'Jelly Drift':       'ambient cinematic pop',
+    'Contour Map':       'techno ambient dnb',
+    'Circuit Traces':    'electro techno industrial',
+    'String Lights':     'pop folk house',
+    'Zen Garden':        'ambient folk cinematic',
+    'Wave Scales':       'house folk synthwave',
+    'Afterburner':       'hard dnb trance',
+    'Flight Deck':       'trance synthwave cinematic',
+    'Convoy':            'cinematic synthwave techno',
+    'Airlock':           'industrial dubstep techno',
+    'Wormhole Transit':  'trance psy hard',
+    'Wormhole Mouth':    'cinematic ambient trance',
+    'Low Orbit':         'ambient cinematic synthwave',
+    'Mandelbrot Dive':   'psy trance techno',
+    'Julia Bloom':       'psy ambient trance',
   };
   const PENALTY = [0, 0.2, 0.4];
   const OWN = 'AtriHord - ';
