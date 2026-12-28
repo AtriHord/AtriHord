@@ -1,5 +1,5 @@
 {
- "commit": "f0e8b6e2c2df4f95e135399d2ca90d6dfb4c0c37",
+ "commit": "f4f17354c20d42ec8a6ca84a51d2bf12898ca044",
  "files": {
   ".gitattributes": {
    "exec": false,
@@ -58,7 +58,7 @@
   },
   "VERSION": {
    "exec": false,
-   "sha256": "fe2b7c237b5a6e42818aa3e4f7fc5820f49c32289c32c96260ef89a8c8f6d3d7",
+   "sha256": "5844ffcc346f89c07b13ba7596bfb3788ed73f4755e541182d7822d43b7c7a24",
    "size": 6
   },
   "WHAT_BELONGS_WHERE.md": {
@@ -288,22 +288,22 @@
   },
   "modules/index.json": {
    "exec": false,
-   "sha256": "811088bab00468491bb7f698777f2ff608443bce4601d3cbadeed853deee8906",
+   "sha256": "d3f58b9e1d5603df8feaa39bcb84229003e6bbd0fad30a9828f24bdb82b40dc4",
    "size": 2237
   },
   "modules/index.json.sig": {
    "exec": false,
-   "sha256": "1f2e3a132a109d28051f3bb79db3e27ef819d34cc136c63393b8c04c86a54a34",
+   "sha256": "d274c4f57e0147732cb6cbc6495cc8baae35ebf3ca8d6752a9a28284f89c361e",
    "size": 89
   },
   "modules/index2.json": {
    "exec": false,
-   "sha256": "8cdbd0be24e01898500fe2f03d2a5fa78594e6f58134f97c6c75b68f367ad7ff",
+   "sha256": "7d779459c97685d5eb8ccf87ebd86569d535f08a3bdd4f5d16484940d2b86fd7",
    "size": 34499
   },
   "modules/index2.json.sig": {
    "exec": false,
-   "sha256": "392a9ffc31599a70c39fb15d9fc5947472c21a624636ee19d3fc95d2cae3617e",
+   "sha256": "e3fb895990508fbf5565c5f0113dc9ca414e6ff798f235dee0ab0d5936c15f7f",
    "size": 89
   },
   "modules/interp/interp.js": {
@@ -373,12 +373,12 @@
   },
   "modules/music/module.js": {
    "exec": false,
-   "sha256": "fadba0af76ea2bda5fe43853339c81c8709f12d9dfcb5514c2a61bb09a1043ef",
+   "sha256": "399c062d0f830c9e46388bbb41af4c2c87f53cc0bf5aa9092494507996625125",
    "size": 486
   },
   "modules/music/module.json": {
    "exec": false,
-   "sha256": "5fc844efd632c968edc30388d9b0247d474de635623ccf90d88e097c246a5212",
+   "sha256": "0d8781b6045de42e151b30c04d6c84f00b24a966830ffbcbf32ea824b628bc36",
    "size": 1910
   },
   "modules/music/music.css": {
@@ -408,8 +408,8 @@
   },
   "modules/music/server/__init__.py": {
    "exec": false,
-   "sha256": "baa87cc8b5683663dacf5829d8477af703a924198490e86edabebc456b6e7b3f",
-   "size": 81978
+   "sha256": "7984d7c6a5f29158ed799b298ae7cd5c3d5739bb6af4c7629ca634e602233033",
+   "size": 82452
   },
   "modules/music/server/beat_tempo.py": {
    "exec": false,
@@ -443,8 +443,8 @@
   },
   "modules/music/server/music_bake.py": {
    "exec": false,
-   "sha256": "d96f978e1c82b1a5301fbceecf5717e0c7205547efe9b76d52fdf5526e0cf04d",
-   "size": 20386
+   "sha256": "612c05131f848327f1aa5e37dd47ed29b5a82075cba9564fa86541c9348404c9",
+   "size": 23279
   },
   "modules/music/server/music_library.py": {
    "exec": false,
@@ -1426,6 +1426,11 @@
    "sha256": "02e96026d93578df8684a7fe1f6811d7b93ec7649cabc17fd7eaa776d9dce637",
    "size": 3799
   },
+  "tests/server_checks/music_bake_names_check.py": {
+   "exec": false,
+   "sha256": "3680042e166e061bd84ffc637146fed65d6d5df9a3a927fbdd504c29545aca1f",
+   "size": 6554
+  },
   "tests/server_checks/music_check.py": {
    "exec": false,
    "sha256": "1b4abb7ed74da87a140455416872fa225ca46381935bccbffcb338f7bade2ce2",
@@ -1563,8 +1568,8 @@
   },
   "tests/server_checks/song_merge_check.py": {
    "exec": false,
-   "sha256": "cfa865e70842e6495af758d16bb276e29e14ba69dd1383cb10c24b3bd7184e5e",
-   "size": 38267
+   "sha256": "2da23f7ca67014dea2825960a53acbd3037e70c4b5d38d397de86471fda4f364",
+   "size": 39127
   },
   "tests/server_checks/song_merge_plan_check.py": {
    "exec": false,
@@ -2453,7 +2458,7 @@
   }
  },
  "format": 1,
- "generated": "2026-12-28T15:10:29Z",
+ "generated": "2026-12-28T19:29:01Z",
  "system": [
   {
    "command": null,
@@ -2468,5 +2473,5 @@
    "package": "git"
   }
  ],
- "version": "1.2.5"
+ "version": "1.2.6"
 }
