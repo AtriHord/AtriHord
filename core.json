@@ -1,5 +1,5 @@
 {
- "commit": "368dd0a0ed7b73e9537580208f901ccbfd5e2171",
+ "commit": "f0e8b6e2c2df4f95e135399d2ca90d6dfb4c0c37",
  "files": {
   ".gitattributes": {
    "exec": false,
@@ -58,7 +58,7 @@
   },
   "VERSION": {
    "exec": false,
-   "sha256": "563a0b4eec3c77bbc34ac630d4fa5214f5c6726ae01468404fd704473110084e",
+   "sha256": "fe2b7c237b5a6e42818aa3e4f7fc5820f49c32289c32c96260ef89a8c8f6d3d7",
    "size": 6
   },
   "WHAT_BELONGS_WHERE.md": {
@@ -288,22 +288,22 @@
   },
   "modules/index.json": {
    "exec": false,
-   "sha256": "7a033fc2455b6b2900b56ac325e540a9120f0bcb7a304ba27efdd8f924516673",
+   "sha256": "811088bab00468491bb7f698777f2ff608443bce4601d3cbadeed853deee8906",
    "size": 2237
   },
   "modules/index.json.sig": {
    "exec": false,
-   "sha256": "e8bb8a8afcf78a38c1c5c8e1ba00730dfae6b13d119afdb9f615308a0ed10e2d",
+   "sha256": "1f2e3a132a109d28051f3bb79db3e27ef819d34cc136c63393b8c04c86a54a34",
    "size": 89
   },
   "modules/index2.json": {
    "exec": false,
-   "sha256": "dd8bcd3fc0f6ae88646186826b67ea347e0605bed54cbad237c101c90698813d",
+   "sha256": "8cdbd0be24e01898500fe2f03d2a5fa78594e6f58134f97c6c75b68f367ad7ff",
    "size": 34499
   },
   "modules/index2.json.sig": {
    "exec": false,
-   "sha256": "c6fa9419b3050d4cbc97e2a7c7df7ba176afce452ed2576ee536acf1682aedad",
+   "sha256": "392a9ffc31599a70c39fb15d9fc5947472c21a624636ee19d3fc95d2cae3617e",
    "size": 89
   },
   "modules/interp/interp.js": {
@@ -343,8 +343,8 @@
   },
   "modules/music/drive_mood.js": {
    "exec": false,
-   "sha256": "87e3065db9c1395bc9fc7672c65db2fd06a234cd60591a4a9883ed8ffc7efced",
-   "size": 7918
+   "sha256": "7334ab816175385b84c9a22861ac853cdc005f4fd57bef04a7465396e6efcae7",
+   "size": 8797
   },
   "modules/music/genres.css": {
    "exec": false,
@@ -373,12 +373,12 @@
   },
   "modules/music/module.js": {
    "exec": false,
-   "sha256": "976618138e70181043dde21cd57aab8aa7a74351aff7194e168482fa369df8cc",
+   "sha256": "fadba0af76ea2bda5fe43853339c81c8709f12d9dfcb5514c2a61bb09a1043ef",
    "size": 486
   },
   "modules/music/module.json": {
    "exec": false,
-   "sha256": "590c43d38e7ca94dd997a780de4e41a8c949f4bd2479a90000c573a0446443e4",
+   "sha256": "5fc844efd632c968edc30388d9b0247d474de635623ccf90d88e097c246a5212",
    "size": 1910
   },
   "modules/music/music.css": {
@@ -393,8 +393,8 @@
   },
   "modules/music/music.js": {
    "exec": false,
-   "sha256": "dbb25afe23549f7671ae0059dccfa6f879cccb958b21da08689f3e86a8c3b18f",
-   "size": 294378
+   "sha256": "f8139e7450a6fadb4f1607d2dda14e8dadae7901cad321d9da239fd69aa7938a",
+   "size": 294609
   },
   "modules/music/music_share.html": {
    "exec": false,
@@ -2453,7 +2453,7 @@
   }
  },
  "format": 1,
- "generated": "2026-12-28T14:57:57Z",
+ "generated": "2026-12-28T15:10:29Z",
  "system": [
   {
    "command": null,
@@ -2468,5 +2468,5 @@
    "package": "git"
   }
  ],
- "version": "1.2.4"
+ "version": "1.2.5"
 }
