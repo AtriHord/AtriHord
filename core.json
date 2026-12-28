@@ -1,5 +1,5 @@
 {
- "commit": "8e0acd053cfe3eccc6ce8e41a0d1e67341c6acda",
+ "commit": "c388ac6cc6d96d81d6dd37400c6261331481c088",
  "files": {
   ".gitattributes": {
    "exec": false,
@@ -58,7 +58,7 @@
   },
   "VERSION": {
    "exec": false,
-   "sha256": "1e5b51cde515396a9fa762909cf8ca6584ccc564b325d2eebeea76175fe95c4d",
+   "sha256": "6cf4e084b47f33c9b02ef79279d157833868f8f70514169a768be353ee328fea",
    "size": 6
   },
   "WHAT_BELONGS_WHERE.md": {
@@ -483,12 +483,12 @@
   },
   "modules/party/module.js": {
    "exec": false,
-   "sha256": "ac02380ffcda5efdc1df0f482f9eae606b7496b0161e1cfe6d39d419ece4f3b6",
+   "sha256": "ca7f73dbf76d640d9e375af7039fbd7b53e4fd1d2b89f97e52185744b4c06589",
    "size": 597
   },
   "modules/party/module.json": {
    "exec": false,
-   "sha256": "9ce3586a6144fe5c9f52d76476897f0f2cc477125e1ee3ecf0a48de9c6b4f6bc",
+   "sha256": "df87774d4276c709a5dd16e5b2ff51d7bc1fdeb282083ea2d21c80e95a623464",
    "size": 1210
   },
   "modules/party/party-gallery.js": {
@@ -513,8 +513,8 @@
   },
   "modules/party/party.html": {
    "exec": false,
-   "sha256": "87dd84df11ad7565f898fafa7dc2ac51b01be85a3a41504a195a6eb2b6ac6250",
-   "size": 3229
+   "sha256": "2507ff0c3489e6762480b7b300fa862289ea6831818230bcc65fcf949c8d566b",
+   "size": 3461
   },
   "modules/party/party.js": {
    "exec": false,
@@ -533,8 +533,8 @@
   },
   "modules/party/party_view.js": {
    "exec": false,
-   "sha256": "fef5f67e2611c2e40b67e157bce87b34d6420499717caff000b07d6f3eb6950d",
-   "size": 12374
+   "sha256": "746ac085d255354c97a6b2f21da65c0aa0d309572f62d02cd00316d109b927f6",
+   "size": 17009
   },
   "modules/party/server/__init__.py": {
    "exec": false,
@@ -783,28 +783,28 @@
   },
   "modules/visualizer/design.js": {
    "exec": false,
-   "sha256": "64c19dfdd1e939a5c1148c7bf5a24d903f758b8d888de628e468b39c1c020265",
-   "size": 5793
+   "sha256": "831d7c846069433231a3a5e2e708f1e4c82f9c62a04fe5654a01bb395b7cd401",
+   "size": 5808
   },
   "modules/visualizer/genres.js": {
    "exec": false,
-   "sha256": "e3cc15832907815bd91a69a748f6608e1873baa82d33b3b38e147755e43dd7ac",
-   "size": 28296
+   "sha256": "95dcf3b1ec2f3773123678d4d43220d537d190cdddad146bef2319324296bf9d",
+   "size": 29116
   },
   "modules/visualizer/module.js": {
    "exec": false,
-   "sha256": "65fc10fd3122a1c98447ab5c16faa00e1bcab070e6fc7c58cab39c9cb4266bc5",
-   "size": 1523
+   "sha256": "9d49c79a8b5296379c685a78b53898e58459b1551416bc54baadd75a3fcacb71",
+   "size": 1631
   },
   "modules/visualizer/module.json": {
    "exec": false,
-   "sha256": "06569111e24f9e0e591c7a7b2482f8a406a2938d8c5a5d55cd5e3b02c035e95c",
-   "size": 562
+   "sha256": "b9841f820be03b7a789e1a44ecf709745eea7853ad776129f8c581b38d6ccf1b",
+   "size": 581
   },
   "modules/visualizer/preset-tweaks.js": {
    "exec": false,
-   "sha256": "6e9a8881251c4fde89b76e4d3b8ca785d61b8d668fe81145fb7faf4e697f2e00",
-   "size": 14277
+   "sha256": "1532e832291c8f9c4a76a751a61420d704531514a9ee09fd5407ea0edbcf2bf2",
+   "size": 15899
   },
   "modules/visualizer/presets-curated.js": {
    "exec": false,
@@ -816,10 +816,15 @@
    "sha256": "91006a4dfecde28cbac15eddaf77d2990dd992cf450e154cec497b7416333207",
    "size": 842432
   },
+  "modules/visualizer/scenes-2.js": {
+   "exec": false,
+   "sha256": "b9d692db7e7b9d1b14a386662f723489ce3609ec7408b6055aa1b7c8a1260410",
+   "size": 64262
+  },
   "modules/visualizer/scenes.js": {
    "exec": false,
-   "sha256": "83204e17aa14dc1cf3aabe0f416105642b319aed0fbf1964bc259ec43100e58a",
-   "size": 305790
+   "sha256": "abb4aa74a327b22be699acccb21ed466a8a33c2a34140eef7816896325faebec",
+   "size": 322365
   },
   "modules/visualizer/strands.js": {
    "exec": false,
@@ -1778,8 +1783,8 @@
   },
   "tests/ui/party_preview_server.py": {
    "exec": false,
-   "sha256": "5bf157624876e202a914abbbf7a6f151ec28359462db0888a9743d2e9c0fb834",
-   "size": 6895
+   "sha256": "fe515651ee59d4d39d2a9d389801a6745f2137d2271ff4d18ba451e68dfff8be",
+   "size": 7683
   },
   "tests/ui/player_video_harness.html": {
    "exec": false,
@@ -1843,8 +1848,8 @@
   },
   "tests/ui/vis_butterchurn.html": {
    "exec": false,
-   "sha256": "b67c06d086df985c2fc4e33524c2dfbc7aad4c1761e31379776e2fbb47127821",
-   "size": 17095
+   "sha256": "3e7b820e77ad043edd551f73c45b671b9dd4ec8af1e2d92de7f04b648b989fda",
+   "size": 17164
   },
   "tests/ui/vis_module_harness.html": {
    "exec": false,
@@ -1873,8 +1878,8 @@
   },
   "tests/ui/vis_scene_sheet.html": {
    "exec": false,
-   "sha256": "5ba4d45a9d83192b16eb2e1d7fe48f602a047461c7489cc469c0d63667c2716a",
-   "size": 8884
+   "sha256": "92989455886fe48f9ed0d719a28489e4b4674a0ba3fd282d570c4f59b058a12a",
+   "size": 9263
   },
   "tests/ui/vis_scene_shots.py": {
    "exec": false,
@@ -2433,7 +2438,7 @@
   }
  },
  "format": 1,
- "generated": "2026-12-28T11:33:34Z",
+ "generated": "2026-12-28T11:34:39Z",
  "system": [
   {
    "command": null,
@@ -2448,5 +2453,5 @@
    "package": "git"
   }
  ],
- "version": "1.2.0"
+ "version": "1.2.1"
 }
