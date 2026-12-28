@@ -102,7 +102,7 @@ try:
 
     # ---- the online repo: a copy of modules/ signed with a throwaway key, served locally -------------------------
     repo = os.path.join(tmp, "repo")
-    shutil.copytree(mm.SOURCE_DIR, os.path.join(repo, "modules"))
+    shutil.copytree(mm.SOURCE_DIR, os.path.join(repo, "modules"), ignore=shutil.ignore_patterns("index*.json*"))   # its own lists
     seed = os.urandom(32)
     pub = ed.public_key(seed).hex()
 
