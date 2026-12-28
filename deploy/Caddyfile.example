@@ -11,7 +11,7 @@ auth.example.org {
 media.example.org {
 	# Public share links must work without signing in: let them past the auth check. The server
 	# serves only the share viewer's own scripts without a login (see anon_allowed_files in server.py).
-	# /api/replica/* is for servers that keep offline copies (module replica); it asks for the device's own key.
+	# /api/replica/* is for secondary servers (module replica); it asks for the secondary's own key.
 	@public path /share/* /api/public/* /api/replica/* /css/* /js/public_share.js /js/gallery.js /js/player.js /js/overlay-dismiss.js
 	handle @public {
 		# Never let a visitor choose their own identity: strip anything that looks like the auth headers.

@@ -210,10 +210,10 @@ class Devices:
     def add(self, label, user):
         label = str(label or "").strip()
         if not label or len(label) > 40:
-            raise ReplicaError("Give the device a name of 1-40 characters")
+            raise ReplicaError("Give the secondary a name of 1-40 characters")
         with self._lock:
             if any(d["label"].casefold() == label.casefold() for d in self._devices.values()):
-                raise ReplicaError("There is a device called %s already" % label)
+                raise ReplicaError("There is a secondary called %s already" % label)
             key, did = secrets.token_urlsafe(32), secrets.token_hex(6)
             self._devices[did] = {"label": label, "user": user, "key_sha256": hashlib.sha256(key.encode()).hexdigest(),
                                   "created": self.clock(), "seen": None, "status": None}

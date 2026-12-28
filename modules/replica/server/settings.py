@@ -12,8 +12,8 @@ DEFAULTS = {
 
 FIELDS = [
     {"key": "replica.enabled", "type": "bool", "label": "Keep the copies up to date"},
-    {"key": "replica.favorites", "type": "bool", "label": "Copy my favourites",
-     "help": "Those of the account the device key belongs to."},
+    {"key": "replica.favorites", "type": "bool", "label": "Copy favourites",
+     "help": "Those of the account on the primary that made the key."},
     {"key": "replica.stereo", "type": "bool", "label": "Copy 3D versions too",
      "help": "Needs the module 2D to 3D on both servers."},
     {"key": "replica.max_gb", "type": "int", "min": 1, "max": 100000, "unit": "GB", "label": "Space for copies",

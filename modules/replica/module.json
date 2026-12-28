@@ -1,8 +1,8 @@
 {
   "id": "replica",
-  "name": "Offline copies",
+  "name": "Secondary servers",
   "version": "1.0.0",
-  "description": "Lets a second AtriHord (a laptop, a headset) keep copies of your favourites and chosen folders of this one, 3D versions included, for when this one cannot be reached. Install it on both.",
+  "description": "Lets other AtriHord servers keep copies of parts of this one: your favourites and chosen folders, 3D versions included. For a laptop or headset that is often offline, a second home, or a friend who keeps a copy. Install it on both.",
   "files": [
     "module.json",
     "module.js",

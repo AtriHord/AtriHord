@@ -59,7 +59,7 @@ def device_route(fn):
         hit = DEVICES.by_key(request.headers.get(KEY_HEADER))
         user = hit and next((u for u in load_users() if u["username"] == hit[1]["user"]), None)
         if not user:
-            return jsonify({"error": "Unknown device key"}), 401
+            return jsonify({"error": "Unknown key"}), 401
         g.replica_device, g.replica_user = hit[0], user
         return fn(*args, **kwargs)
     return view
@@ -147,7 +147,7 @@ def replica_file():
 def replica_wait():
     seconds = max(1, min(request.args.get("seconds", WAIT_MAX_S, type=int), WAIT_MAX_S))
     if not _waiting.acquire(blocking=False):
-        return jsonify({"error": "Too many devices are waiting"}), 503
+        return jsonify({"error": "Too many secondaries are waiting"}), 503
     try:
         return jsonify({"mark": CHANGES.wait(request.args.get("since", ""), seconds)})
     finally:
@@ -199,7 +199,7 @@ def replica_connect():
     if not address.startswith(("http://", "https://")):
         address = "http://" + address
     if not key:
-        raise ReplicaError("The device key is missing")
+        raise ReplicaError("The key is missing")
     hello = secondary.Client(address, key).hello()
     ENGINE.connection.save(address=address, key=key, name=hello["name"])
     ENGINE.compare_now()
@@ -307,7 +307,7 @@ def register(core):
         threading.Thread(target=ENGINE.run, daemon=True, name="replica").start()
 
     routes.attach(core.blueprint())
-    core.settings({"id": "replica", "title": "Offline copies"}, FIELDS, defaults={"replica": DEFAULTS})
+    core.settings({"id": "replica", "title": "Secondary servers"}, FIELDS, defaults={"replica": DEFAULTS})
     core.provide("replica.is_copy", is_copy)
     core.provide("replica.leaves", _leaves)
     for event in ("favorite.changed", "download.finished", "library.changed"):

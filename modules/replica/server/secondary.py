@@ -190,7 +190,7 @@ class Client:
         if r.status_code in (301, 302, 303, 307, 308):
             raise ReplicaError("A sign-in page or another address answers there: the proxy has to let /api/replica/ through")
         if r.status_code in (401, 403):
-            raise ReplicaError("The primary does not accept this device's key")
+            raise ReplicaError("The primary does not accept this server's key")
         if r.status_code in (404, 409, 416):
             raise Changed(route)
         raise Unreachable("the primary answers with error %d" % r.status_code)

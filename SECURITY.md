@@ -13,7 +13,7 @@ in a public issue.
   share covers.
 * `MEDIA_SINGLE_USER` turns the login off; the server refuses to start with it unless bound to localhost.
 * API clients use `X-API-Key` (per-user token).
-* A server that keeps offline copies (module `replica`) uses `X-Replica-Key`, one key per device: it opens `/api/replica/`
+* A secondary server (module `replica`) uses `X-Replica-Key`, one key per secondary: it opens `/api/replica/`
   only, reads what the account that made it may see, and is stored as a hash. Use https between the two outside a private network.
 * The vision worker runs models on whatever it is sent: it binds to localhost; exposing it requires a token.
 

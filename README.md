@@ -74,7 +74,7 @@ PixivUtil2's `config.ini`); they are git-ignored and never leave your machine.
 | 2D to 3D (`stereo3d`) | Turns videos and pictures into side-by-side 3D | vision worker: `stereo3d` (pictures: `stereo3d-pictures`) |
 | Smooth motion (`interp`) | Plays videos at the frame rate of the viewer's screen | vision worker: `interp`, with the Lossless Scaling file |
 | Live upscaling (`upscale`) | Makes a picture or cover that somebody keeps looking at larger, so that it stays sharp | vision worker: `upscale` (optional: `ultrasharp`) |
-| Offline copies (`replica`) | A second AtriHord (a laptop, a headset) keeps copies of your favourites and chosen folders of this one, for when this one cannot be reached ([below](#offline-copies-on-a-second-server-optional)) | on both servers |
+| Secondary servers (`replica`) | Other AtriHord servers (a laptop, a headset, a friend's) keep copies of your favourites and chosen folders of this one ([below](#secondary-servers-optional)) | on both servers |
 | Review queue (`review`) | Lists downloaded files that do not fit the account they came from, for you to keep or delete; rules you design and try in a dry run can trash by themselves | vision worker: `tags` |
 
 A server without a module does not have its feature at all: no page, no menu entry, no background work.
@@ -163,18 +163,20 @@ you switch it on in Settings → Pixiv sync, where you also see what it is doing
 a day (whole galleries, new files) and its quiet hours are set there too. The schedule is slow on purpose, for the sake of
 the account, and the server takes nothing much faster.
 
-## Offline copies on a second server (optional)
+## Secondary servers (optional)
 
-One AtriHord is the primary; any number of others keep copies of parts of its library. A copying server may be off for
+One AtriHord is the primary; any number of secondaries keep copies of parts of its library: a laptop or
+headset for use offline, a second home, a friend who keeps a copy. A secondary may be off for
 weeks: it always asks, the primary never calls it, and it catches up when both are on.
 
 1. Install the module `replica` on both, and `stereo3d` on both if 3D versions shall come along. Restart them.
-2. On the primary: Settings → Offline copies → Add device. Copy the key; it is shown once. The device sees what your
+2. On the primary: Settings → Secondary servers → Add secondary. Copy the key; it is shown once. The secondary sees what your
    account sees, can only read, and stops working when you remove it there.
-3. On the other one: Settings → Offline copies → the primary's address and the key. Choose folders, or only the favourites.
+3. On the secondary: Settings → Secondary servers → the primary's address and the key. Choose folders, or only the favourites.
 
 Copies are libraries of their own there ("Downloads (copy)"). They follow the primary: what is deleted, or no longer chosen,
-goes from the copies too. Files that you put on that server yourself are never touched. Favourites travel from the primary only.
+goes from the copies too. So a secondary helps when the primary's disk
+fails, not when a file was deleted by mistake. Files that you put on that server yourself are never touched. Favourites travel from the primary only.
 Behind a proxy with a sign-in, let `/api/replica/*` past it (`deploy/Caddyfile.example`).
 
 ## Companion app: Spatial Bridge (optional, Windows)

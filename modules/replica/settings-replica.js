@@ -1,6 +1,6 @@
 "use strict";
 
-/* The "Offline copies" section of the settings page. It hands itself to web_files/js/next-settings.js, which loads after
+/* The "Secondary servers" section of the settings page. It hands itself to web_files/js/next-settings.js, which loads after
  * this script, draws the list of sections and calls render(view, kit) with its own helpers when this one is opened. */
 (function () {
 async function renderReplica(view, kit) {
@@ -18,7 +18,7 @@ async function renderReplica(view, kit) {
   let data = await api('GET', URL_BASE);
 
   // ---- this server as the one that copies
-  const stateBox = card('Copies on this server');
+  const stateBox = card('This server as a secondary');
   const formBox = h('div');
   const folderBox = card('Folders to copy');
   const chosen = h('div');
@@ -33,7 +33,7 @@ async function renderReplica(view, kit) {
     else if (p && p.files) now = `Copying ${fmtNumber(p.done + 1)} of ${fmtNumber(p.files)}: ${fmtBytes(p.got)} of ${fmtBytes(p.bytes)}`;
     else if (s.state === 'comparing') now = 'Comparing…';
     else if (!s.last_ok) now = 'Not compared yet since the server started.';
-    fill(stateBox, h('h3', {}, 'Copies on this server'),
+    fill(stateBox, h('h3', {}, 'This server as a secondary'),
       h('div', { class: 'settings-stats' },
         stat('Primary', data.primary.name || data.primary.address),
         stat('Files', fmtNumber(s.files)),
@@ -58,7 +58,7 @@ async function renderReplica(view, kit) {
   function drawConnect() {
     if (stateBox.querySelector('form')) return;         // the poll must not take away what is being typed
     const address = h('input', { type: 'text', class: 'settings-input', placeholder: 'http://atrihord.local:8000', 'aria-label': 'Address of the primary' });
-    const key = h('input', { type: 'password', class: 'settings-input', placeholder: 'Device key', 'aria-label': 'Device key', autocomplete: 'off' });
+    const key = h('input', { type: 'password', class: 'settings-input', placeholder: 'Key from the primary', 'aria-label': 'Key from the primary', autocomplete: 'off' });
     const go = h('button', { type: 'submit', class: 'btn', text: 'Connect' });
     const form = h('form', { class: 'settings-actions' }, address, key, go);
     form.addEventListener('submit', async (ev) => {
@@ -71,8 +71,8 @@ async function renderReplica(view, kit) {
         drawAll();
       } catch (err) { toast(err.message, 'error'); go.disabled = false; }
     });
-    fill(stateBox, h('h3', {}, 'Copies on this server'),
-      h('p', { class: 'settings-help' }, 'Connect to the AtriHord to copy from. It makes the device key, in this same section.'), form);
+    fill(stateBox, h('h3', {}, 'This server as a secondary'),
+      h('p', { class: 'settings-help' }, 'Connect to a primary to keep copies of parts of its library here. Its admin makes the key, in this same section. What is deleted there is deleted here too.'), form);
   }
 
   function drawFolders() {
@@ -120,11 +120,11 @@ async function renderReplica(view, kit) {
   }
 
   // ---- this server as the one that is copied from
-  const deviceBox = card('Devices that copy from this server');
+  const deviceBox = card('Secondaries of this server');
   const deviceRows = h('div');
   const newKey = h('div');
-  const label = h('input', { type: 'text', class: 'settings-input', maxlength: 40, placeholder: 'Name, e.g. headset', 'aria-label': 'Name of the device' });
-  const add = h('button', { type: 'submit', class: 'btn', text: 'Add device' });
+  const label = h('input', { type: 'text', class: 'settings-input', maxlength: 40, placeholder: 'Name, e.g. laptop', 'aria-label': 'Name of the secondary' });
+  const add = h('button', { type: 'submit', class: 'btn', text: 'Add secondary' });
   const addForm = h('form', { class: 'settings-actions' }, label, add);
   addForm.addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -141,7 +141,7 @@ async function renderReplica(view, kit) {
   });
   function drawDevices() {
     fill(deviceRows, data.devices.length ? h('div', { class: 'settings-table-wrap' }, h('table', { class: 'settings-table' },
-      h('thead', {}, h('tr', {}, ['Device', 'Account', 'Last seen', 'Copies', ''].map((t) => h('th', {}, t)))),
+      h('thead', {}, h('tr', {}, ['Secondary', 'Account', 'Last seen', 'Copies', ''].map((t) => h('th', {}, t)))),
       h('tbody', {}, data.devices.map((d) => h('tr', {},
         h('td', {}, d.label), h('td', {}, d.user), h('td', {}, d.seen ? fmtAgo(d.seen) : 'Never'),
         h('td', {}, d.status ? `${fmtNumber(d.status.files || 0)} (${fmtBytes(d.status.bytes || 0)})` : '-'),
@@ -149,9 +149,9 @@ async function renderReplica(view, kit) {
           if (!window.confirm(`Remove ${d.label}? Its key stops working; the copies on it stay there.`)) return;
           await api('DELETE', `${URL_BASE}/devices/${encodeURIComponent(d.id)}`);
           await load();
-        }, 'settings-mini is-danger'))))))) : h('p', { class: 'settings-help' }, 'None yet. A device sees what your account sees.'));
+        }, 'settings-mini is-danger'))))))) : h('p', { class: 'settings-help' }, 'None yet. A secondary can copy everything your account sees, your favourites included.'));
   }
-  fill(deviceBox, h('h3', {}, 'Devices that copy from this server'), deviceRows, newKey, addForm);
+  fill(deviceBox, h('h3', {}, 'Secondaries of this server'), deviceRows, newKey, addForm);
 
   async function load() {
     data = await api('GET', URL_BASE);
@@ -171,7 +171,7 @@ async function renderReplica(view, kit) {
 }
 
 (window.AtriSettingsSections = window.AtriSettingsSections || []).push({
-  id: 'replica', title: 'Offline copies', group: 'Server', about: 'Copies for when the server is away', after: 'modules',
+  id: 'replica', title: 'Secondary servers', group: 'Server', about: 'Servers that keep copies of parts of another', after: 'modules',
   render: renderReplica,
 });
 })();
