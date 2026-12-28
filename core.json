@@ -1,5 +1,5 @@
 {
- "commit": "e1746b00972bb478abcb7b8401f8234ebfbc7ef1",
+ "commit": "8e0acd053cfe3eccc6ce8e41a0d1e67341c6acda",
  "files": {
   ".gitattributes": {
    "exec": false,
@@ -13,13 +13,13 @@
   },
   ".gitignore": {
    "exec": false,
-   "sha256": "a4a94625db3bf2fd5246c5ae24402769156d3f55796c62e204503aa86a75b066",
-   "size": 2017
+   "sha256": "025089d9a8caa092fb9b785464d4ef3eb3996b62f184566e4335d27bf78a9181",
+   "size": 2039
   },
   "CLAUDE.md": {
    "exec": false,
-   "sha256": "ea63732d7c1d1c717cf1f0ecc023d772dc257bf969da165968046008696d81cd",
-   "size": 15827
+   "sha256": "13af787ad5f7aff89ebb41957914ae3351a7e86094a05394b719e1fe91880dff",
+   "size": 16743
   },
   "LICENSE": {
    "exec": false,
@@ -38,18 +38,18 @@
   },
   "README.md": {
    "exec": false,
-   "sha256": "cbf149fd3422d4eb89ba71411f71f59e2577327a005144adec4154f19c12a888",
-   "size": 19359
+   "sha256": "b906951db94d5d680cda395305c73c934c923f56d3f11c4289d8828cd4a1dd2a",
+   "size": 21290
   },
   "SECURITY.md": {
    "exec": false,
-   "sha256": "3ef1318cbb233c4626d94e1eb59cbd80cc8eff87104dad823e0e68a5b0d96784",
-   "size": 1822
+   "sha256": "d6a56935bd46d3c2a856e5fb4459b0fa859ff950a3279a3d437798c43ffc492b",
+   "size": 2063
   },
   "SERVER_MODULES_PLAN.md": {
    "exec": false,
-   "sha256": "4405d1d55addc05f3172c089c4ce976ce9c40c6171df3b618ee22583f84907ef",
-   "size": 48488
+   "sha256": "796790db79e7cd2afc8857e4c28bcd83dffa0831e27eeaf44adb8232c9f138dc",
+   "size": 48566
   },
   "THIRD_PARTY.md": {
    "exec": false,
@@ -58,7 +58,7 @@
   },
   "VERSION": {
    "exec": false,
-   "sha256": "cc52f678848b814373757b460383bf61960e4943c203735adde0a350b3e50989",
+   "sha256": "1e5b51cde515396a9fa762909cf8ca6584ccc564b325d2eebeea76175fe95c4d",
    "size": 6
   },
   "WHAT_BELONGS_WHERE.md": {
@@ -88,8 +88,8 @@
   },
   "core_update.py": {
    "exec": false,
-   "sha256": "b665c46ac7c5bc49ee84d79d6789e0db42ddb19d5eed886f62e051eb29f4d25e",
-   "size": 62476
+   "sha256": "ddd7bceccf0ce82a4cc6cc50d3c2059c4da9a7f2d5dbcf1ba6d2cbea20e37fb8",
+   "size": 62745
   },
   "cover_frames.py": {
    "exec": false,
@@ -103,8 +103,8 @@
   },
   "deploy/Caddyfile.example": {
    "exec": false,
-   "sha256": "0067ba2fdfaad8e5b0efb90b1c1456a74727f676a1269d6e848df681b1665b8c",
-   "size": 1408
+   "sha256": "07b7cece6da9968c393e82685126463c0140b29547b2442812369cdbbdeea45e",
+   "size": 1521
   },
   "deploy/atrihord.env.example": {
    "exec": false,
@@ -158,18 +158,23 @@
   },
   "install.sh": {
    "exec": true,
-   "sha256": "c2cb3dda2b40c709027fc89b7ff2e92d396cd49b43ce73dc5262b9626c57722f",
-   "size": 8735
+   "sha256": "12e2e77622cc91352f64c1e6ea9b9ff5bcdef6eed4fb3915cca8b010360b99d4",
+   "size": 10401
   },
   "install_storage.py": {
    "exec": false,
    "sha256": "b55cba4ef7e02c623d28994d1a3390db6c48ef0bfe61fbbedc0ce11a1c1f63a9",
    "size": 25018
   },
+  "install_version.py": {
+   "exec": false,
+   "sha256": "d13ac1b97e6fb0c908af1c9efe911757c419483146d14013a27e1c81ef0a2722",
+   "size": 8271
+  },
   "install_wizard.py": {
    "exec": false,
-   "sha256": "dea86450bdd268d3760c0f9ee41ab6328a13f536751e266e13f0c8a4a6416634",
-   "size": 27223
+   "sha256": "7adda712ddd4d7a028002093fce90f3885f9c2dd1991945de19c9e696c1f6608",
+   "size": 29370
   },
   "media_ai.py": {
    "exec": false,
@@ -541,6 +546,46 @@
    "sha256": "2444b23ceeb2fb14e4c7224c410539b78ac48bc805e4f6ea98a5f517f9fcaf07",
    "size": 33280
   },
+  "modules/replica/module.js": {
+   "exec": false,
+   "sha256": "e3a4a1bd787d2013e479e74a801a43f87ac197cb9f306a71961f8cb9acfa39ac",
+   "size": 350
+  },
+  "modules/replica/module.json": {
+   "exec": false,
+   "sha256": "90371af44a30e15047221265f0d3cf2b743baeee43fb5a1d35e83c2e1054086b",
+   "size": 635
+  },
+  "modules/replica/server/__init__.py": {
+   "exec": false,
+   "sha256": "f4160359975878f2a0b3f41eba006d22c5c5ab5a53032a80c68008f62804d378",
+   "size": 13990
+  },
+  "modules/replica/server/common.py": {
+   "exec": false,
+   "sha256": "e1da3699e7ccf2509ec1cac54546cab9c34b50ac79312a120c0f7f7215a2b424",
+   "size": 2892
+  },
+  "modules/replica/server/primary.py": {
+   "exec": false,
+   "sha256": "1790c0bd7abd1ace95b56936711b1d35997a5bf35c048ffe7398a9ee0925ee98",
+   "size": 10300
+  },
+  "modules/replica/server/secondary.py": {
+   "exec": false,
+   "sha256": "14b29bebfeecb69b48beec133c3977d0339e67417ca442de07d11cb406093de8",
+   "size": 27360
+  },
+  "modules/replica/server/settings.py": {
+   "exec": false,
+   "sha256": "6a0ff36cead33501f815406171e331ef9e7b2c8039a470d539b2a42448f6a3fa",
+   "size": 1663
+  },
+  "modules/replica/settings-replica.js": {
+   "exec": false,
+   "sha256": "1d839a3196aa31bb9e7dc4d76bd078846aab4c6932192f93d1fd38fa7b2e2f25",
+   "size": 9333
+  },
   "modules/review/module.js": {
    "exec": false,
    "sha256": "084c57d510d5365a1bc2b3d67b0ee10107c5c2da1fde951822e0f1de134aa515",
@@ -608,23 +653,23 @@
   },
   "modules/stereo3d/module.js": {
    "exec": false,
-   "sha256": "527a3978fcb5faea1baa060c3e4c32a78a0a98a867e767d691d9568a10b25a9b",
+   "sha256": "dc045ff01055451332fb6dfacd153d00d646244fcd284c030b9f37a7e8a7541c",
    "size": 495
   },
   "modules/stereo3d/module.json": {
    "exec": false,
-   "sha256": "4f77f08ebdf10f89ea2d2d06b2b0f429ebf9a487c5c8f4ecbaa43d2d90149100",
+   "sha256": "6bbd73649e51140067c1d3b42a6fdc1a952e20ff0bb71b13e51b6ced817e6012",
    "size": 969
   },
   "modules/stereo3d/server/__init__.py": {
    "exec": false,
-   "sha256": "077ae5e575e7d46d4e3a93b0cb7294afb4e4ffb56df7472f026355baadfed8a7",
-   "size": 25811
+   "sha256": "82e64fcec7ff4e4eabf67b58ae9d2ccaf62d04b0c58930c3db76c96494c76305",
+   "size": 26656
   },
   "modules/stereo3d/server/engine.py": {
    "exec": false,
-   "sha256": "5d5f9847f2b29376a65482a3e16ac7c243e19aa6a654796097098fdbb5495cac",
-   "size": 77675
+   "sha256": "b67c63d19a017b774f4cd7b7bcea4aa519d79b9b12b9693d14ab0c215fdccfe7",
+   "size": 82140
   },
   "modules/stereo3d/server/settings.py": {
    "exec": false,
@@ -1113,8 +1158,8 @@
   },
   "server.py": {
    "exec": false,
-   "sha256": "f52a763d879d332cb982dc2fc55762bc4532c4baad740c20bde2625b41508ae0",
-   "size": 500938
+   "sha256": "af052e9542ab8837b8d5fc4ea12cefa0d21c4cdc619a850c11f494638160e070",
+   "size": 502856
   },
   "setup_vr_share.sh": {
    "exec": false,
@@ -1213,8 +1258,8 @@
   },
   "tests/server_checks/downloads_check.py": {
    "exec": false,
-   "sha256": "7c79dbc9f496dfabfd01a963ae0d47844981b0d9fe91b23f6dcff9dd45db0d98",
-   "size": 73255
+   "sha256": "c6705d7d54880452526610ebcc330007b94a820d6c252b40df702151abc295e2",
+   "size": 73397
   },
   "tests/server_checks/dual_check.py": {
    "exec": false,
@@ -1271,10 +1316,15 @@
    "sha256": "2838face027cf39ff60c6c47e007d5ed964b01039b5458422dcb78285557a813",
    "size": 4475
   },
+  "tests/server_checks/install_version_check.py": {
+   "exec": false,
+   "sha256": "73dbd780185dd0cf89daaa3ab2b12d960fd64a31e701ac4de7bcdd765bf0a717",
+   "size": 10067
+  },
   "tests/server_checks/install_wizard_check.py": {
    "exec": false,
-   "sha256": "6addff5b02ce807f6cc7251ddda94e22323ffa9ff0b91e5cdf36a83f3937369c",
-   "size": 43137
+   "sha256": "aa515c1a6d7d85d3a257fac6fc3965e8d99de6d886620d75c11f42218404b248",
+   "size": 48018
   },
   "tests/server_checks/interp_server_check.py": {
    "exec": false,
@@ -1323,8 +1373,8 @@
   },
   "tests/server_checks/module_host_check.py": {
    "exec": false,
-   "sha256": "d5aa3ebff7a6c55d59ec6d734cd265752324acd1021bd13dd0a0c186154cd12a",
-   "size": 46982
+   "sha256": "722938d119cfd88b7aa7eba7c7bc1f82ab32c04d3159ee29b397eec532e6a0db",
+   "size": 46976
   },
   "tests/server_checks/module_manager_check.py": {
    "exec": false,
@@ -1338,8 +1388,8 @@
   },
   "tests/server_checks/module_setup_check.py": {
    "exec": false,
-   "sha256": "7ee7c47cbd0febbf31dadb98f97e69d4b9df49bac54e8e992a2b2d714c319902",
-   "size": 38828
+   "sha256": "9c1947d338d1589b88a4458af5ca2c71e5b392de577d471cdc54cfba37d490d2",
+   "size": 38834
   },
   "tests/server_checks/modules_server_check.py": {
    "exec": false,
@@ -1426,6 +1476,11 @@
    "sha256": "357b8623f7540e28ed263623e18ec50b4630fca902cd0e5d4c1137b9ae647ce6",
    "size": 13875
   },
+  "tests/server_checks/replica_check.py": {
+   "exec": false,
+   "sha256": "61dc9c87f031c7a76f6e8df90254866e173eb08d4f4150e1fa2e4cdc35e527c0",
+   "size": 27917
+  },
   "tests/server_checks/restart_check.py": {
    "exec": false,
    "sha256": "66b4263934b02c834c4330b244fd157a4b7fe95e20d4d5d2c274ac9520da5436",
@@ -1448,8 +1503,8 @@
   },
   "tests/server_checks/run_all.sh": {
    "exec": false,
-   "sha256": "4a4cdbe18fcb95103e25de8b4005dea0093db3e0faa1e5fd8eefe0912ae52ce2",
-   "size": 5473
+   "sha256": "0fb86bb69290546bf96c1544ab7c4843be71918a141a34768a5178f1344a4fd5",
+   "size": 5562
   },
   "tests/server_checks/safecover_check.py": {
    "exec": false,
@@ -1538,8 +1593,8 @@
   },
   "tests/server_checks/sync_module_check.py": {
    "exec": false,
-   "sha256": "1956d4d7cdd74c13af7ae4c7584b13effc342c11a4ed22ef3f6672643a19017f",
-   "size": 65883
+   "sha256": "c80736be88606bf66a760b87596be6d4a0038f080d97f031f97886b5d2737926",
+   "size": 65887
   },
   "tests/server_checks/target_lufs_check.py": {
    "exec": false,
@@ -1628,8 +1683,8 @@
   },
   "tests/server_checks/watch_check.py": {
    "exec": false,
-   "sha256": "04f36806778234e3fa84c44f85059fc79d89df1ed2bcc5cad78121dd5e641be5",
-   "size": 91303
+   "sha256": "5fb82a3222c2a896e84db4fa47a25d4bd785784a3b3f99d73985a8561987ed33",
+   "size": 91311
   },
   "tests/server_checks/watch_metadata_check.py": {
    "exec": false,
@@ -1888,13 +1943,13 @@
   },
   "tests/vision/console_ui_check.py": {
    "exec": false,
-   "sha256": "e997b10e01127b9ceb60e735606eb2c4aec9c54af1c486a25f32fb89acf99231",
-   "size": 18183
+   "sha256": "ad645d91530e13dec698cf834603e3d75386587a60037959f29c2d34b8900640",
+   "size": 18187
   },
   "tests/vision/fakes/bin.sh": {
    "exec": false,
-   "sha256": "26de186488f30a860956ec95a6aa997d0bdf0e8572512adb1e26d180c0ef59da",
-   "size": 2654
+   "sha256": "c21d2519f2d0859088157a52bf2c7713f750a5953a0dc74e9a38c6bdfbae422b",
+   "size": 2652
   },
   "tests/vision/fakes/fake_worker.py": {
    "exec": false,
@@ -1908,8 +1963,8 @@
   },
   "tests/vision/install_check.py": {
    "exec": false,
-   "sha256": "91acb58dbe76cfb40043b767449a568daf16cd002294d2b84f740cc07f3a2054",
-   "size": 51203
+   "sha256": "28566e0ce21310c1808e07abaed66a55782013adc2122292794d28fcd1b2efca",
+   "size": 51424
   },
   "tests/vision/worker_features_check.py": {
    "exec": false,
@@ -2008,13 +2063,13 @@
   },
   "vision/locks/stereo-cu126.txt": {
    "exec": false,
-   "sha256": "d8dadc3f175ff01fd17bb2b7a2a27ddb5fc3e14f07ed1c6c32c2fa7f35ab869d",
-   "size": 122975
+   "sha256": "bec713c90dad053ddd9913e15ac832878af1cbcb6ee51f53acb5cd575e199132",
+   "size": 122982
   },
   "vision/locks/stereo-cu128.txt": {
    "exec": false,
-   "sha256": "63d16f95fe7edd3f32d894de8b6444b42bbcab0cc61185d9aba1df174568937a",
-   "size": 122300
+   "sha256": "b64bf532034b5f75308c844998ee414088af09b1cdc9322d086c5a385a22f540",
+   "size": 122307
   },
   "vision/locks/stereo.in": {
    "exec": false,
@@ -2023,18 +2078,18 @@
   },
   "vision/locks/update.sh": {
    "exec": false,
-   "sha256": "f0108e3c2e99552b164ed7789a9ff663f1858b0a4b4c76178e848b16d5c414a6",
-   "size": 2317
+   "sha256": "ec60fe1aea6d0e25607b02db38f22da1b2d491770afbb70617797c6e4d247ece",
+   "size": 2484
   },
   "vision/locks/worker-cu126.txt": {
    "exec": false,
-   "sha256": "acfa13101536804e05bb051715496626df58e9c493836cdd8582f297989385ba",
-   "size": 128221
+   "sha256": "e1eb8ddda568c8099e58e152809e073dbfabdbf3037761170a8e158994b0ad59",
+   "size": 128229
   },
   "vision/locks/worker-cu128.txt": {
    "exec": false,
-   "sha256": "0569f8e6550724dfff4dbbffc72a4da7aed41a069d6f59707601c19ee0d05b04",
-   "size": 127034
+   "sha256": "45ab72f98609bd36edcb576174d8b5a27c4794308db2425c3659090c305c7a45",
+   "size": 127042
   },
   "vision/locks/worker.in": {
    "exec": false,
@@ -2043,8 +2098,8 @@
   },
   "vision/models.json": {
    "exec": false,
-   "sha256": "4aa6db27dd33cd17729156a0f438cfcd813bd9a76f694d2fd33213026e75b9a1",
-   "size": 13191
+   "sha256": "ed4370be0bc44c988638da899e4b8cfa69bf3a620f228e7a73f173dd420e22a6",
+   "size": 13199
   },
   "vision/names.py": {
    "exec": false,
@@ -2378,7 +2433,7 @@
   }
  },
  "format": 1,
- "generated": "2026-12-27T09:24:55Z",
+ "generated": "2026-12-28T11:33:34Z",
  "system": [
   {
    "command": null,
@@ -2393,5 +2448,5 @@
    "package": "git"
   }
  ],
- "version": "1.1.1"
+ "version": "1.2.0"
 }
