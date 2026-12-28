@@ -1768,6 +1768,25 @@ def get_root(root_id):
             return r
     return None
 
+def request_date_rescan():
+    """The timeline looks for new files now, not at its next turn hours away."""
+    media_dates.request_rescan()
+
+def ensure_root(root_id, name, path):
+    """An added library with an id of the caller's choosing, for a module that keeps one (replica). One that is there keeps
+    its name and who may see it, which are the admin's; only its folder follows."""
+    with roots_lock:
+        roots = _read_roots_unlocked()
+        entry = next((r for r in roots if r["id"] == root_id), None)
+        if entry is not None and entry["path"] == path:
+            return
+        if entry is None:
+            roots.append({"id": root_id, "name": name, "path": path, "guest_visible": False})
+        else:
+            entry["path"] = path
+        _write_roots_unlocked(roots)
+    invalidate_media_caches()
+
 def roots_for_user(user):
     """Guests only ever see roots explicitly marked guest_visible."""
     roots = get_all_roots()
@@ -2002,6 +2021,7 @@ def invalidate_media_caches():
         _recent_media_page_cache["entries"] = None
     with _folder_stats_lock:
         _folder_stats_cache.clear()
+    modules_emit("library.changed")
 
 import steam_ingest
 steam_ingest.register(app, get_authenticated_user, is_admin, DOWNLOADS_DIR, invalidate_media_caches)
@@ -4190,6 +4210,26 @@ def set_favorite(username, root_id, rel_path, on):
     for listener in _favorite_listeners:
         listener(username, root_id, rel_path, on, stamp)
     return count
+
+
+def set_favorites(username, changes):
+    """Many favourites at once, in one write: [(root id, path, favourited at, or None to take it away)]. The listeners
+    hear of each, as with set_favorite."""
+    with _favorites_lock:
+        mine = _favorites_data().setdefault(username, {})
+        for root_id, rel_path, stamp in changes:
+            if stamp is not None:
+                mine.setdefault(root_id, {})[rel_path] = stamp
+            elif root_id in mine:
+                mine[root_id].pop(rel_path, None)
+                if not mine[root_id]:
+                    del mine[root_id]
+        if not mine:
+            _favorites_data().pop(username, None)
+        _atomic_json_write(FAVORITES_FILE, _favorites_data())
+    for root_id, rel_path, stamp in changes:
+        for listener in _favorite_listeners:
+            listener(username, root_id, rel_path, stamp is not None, stamp)
 
 
 def attach_favorites(entries, user):
@@ -11049,6 +11089,10 @@ MODULES = module_host.Host(app, BASE_DIR, restart=RESTART, settings=module_host.
     "shares_lock": shares_lock,
     "TRASH_DIR_NAME": TRASH_DIR_NAME,
     "_write_shares_unlocked": _write_shares_unlocked,
+    # copies on other servers (modules/replica)
+    "ensure_root": ensure_root,
+    "set_favorites": set_favorites,
+    "request_date_rescan": request_date_rescan,
 })
 MODULES.load_all()
 

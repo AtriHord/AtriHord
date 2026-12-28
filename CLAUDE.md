@@ -79,6 +79,10 @@ and "trash automatically" is only switched on by its own route after a dry run w
 `review_check.py`, `tests/ui/review_ui_check.py`, `tests/ui/rules_ui_check.py`; without the module nothing is
 trashed automatically). A module's page view on the media page
 registers with `registerPageView(name, view)` in `media.js`, which `next-shell.js` reads (how: `modules/README.md`).
+Offline copies on a second server are `modules/replica/` (check `replica_check.py`): `server/primary.py` lists what a
+device chose (one `Selector` class per kind), `server/secondary.py` compares (`plan`, pure), fetches and removes, and only ever
+touches files its `module_replica_state.sqlite` names, in libraries `replica-<id>` of their own; the secondary always asks,
+`/api/replica/wait` is the wake-up. 3D versions change hands through `stereo3d.finished` / `put_copy` / `drop_copy` / `has_copy`.
 The watch site is `modules/watch/` (checks `watch_check.py`, `watch_metadata_check.py`, `watch_skip_check.py`). A module
 page can be a site: `"hosts": {"watch": "watch.html"}` in `module.json` makes it the front page of the hosts in the
 setting `watch_site.addresses` (default `watch.*`, may be emptied and stays empty) and gives it the short path

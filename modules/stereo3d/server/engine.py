@@ -134,6 +134,12 @@ def profile_for(kind, cfg, turn=0):
     return profile, "p1:distill_l:rf3:d%g:c%g:jpg95" % (div, conv)
 
 
+def copy_key(version):
+    """The key of a conversion that another server made of the same file (module replica). No profile is in it: the
+    settings of this server had no part in it."""
+    return item_key(version, "copy")
+
+
 def cache_rel(kind, key):
     return "%s/%s/%s" % ("v" if kind == "video" else "p", key[:2], key)
 
@@ -156,6 +162,8 @@ def eviction_order(entries, is_favourite, now, include_favourites=True, is_pinne
     WATCHED first. Pinned entries (a permanent folder) never go, unless orphaned."""
     orphans, plain, favs = [], [], []
     for key, e in entries.items():
+        if e.get("copy"):               # the module replica keeps these within a limit of its own
+            continue
         missing = e.get("missing_since")
         if missing and now - float(missing) >= ORPHAN_DAYS * 86400:
             orphans.append((float(missing), key))
@@ -331,6 +339,11 @@ class CacheIndex:
         with self.lock:
             return sum(int(e.get("bytes") or 0) for e in self.entries.values())
 
+    def own_bytes(self):
+        """Without the copies of another server's conversions: what cache_max_gb is about."""
+        with self.lock:
+            return sum(int(e.get("bytes") or 0) for e in self.entries.values() if not e.get("copy"))
+
     def save(self):
         with self.lock:
             _atomic_write_json(self.path, self.entries)
@@ -460,7 +473,7 @@ class Service:
 
     def __init__(self, queue_path, settings_fn, resolve_fn, worker_fn, favourite_fn=None,
                  forbidden_dirs=(), clock=time.time, pinned_fn=None, turn_fn=None,
-                 gpu_off_fn=None, worker_holds_fn=None):
+                 gpu_off_fn=None, worker_holds_fn=None, is_copy_fn=None):
         self.last_backfill = None
         self.last_pin_scan = None
         # pinned_fn(root, path) -> the file is in a permanent folder: converted like a favourite
@@ -468,6 +481,9 @@ class Service:
         self.pinned_fn = pinned_fn
         # turn_fn(root, path) -> degrees clockwise the file is filmed on its side (0 = upright)
         self.turn_fn = turn_fn
+        # is_copy_fn(root) -> the library holds copies of another server's files: that one converts them, here
+        # only somebody asking for it does.
+        self.is_copy_fn = is_copy_fn or (lambda root: False)
         # gpu_off_fn() -> why no conversion may use a GPU now, or None (gpu_control.py): the queue is
         # kept and grows, nothing is started. worker_holds_fn() -> False for a worker that does not
         # know that setting and would go on converting: its job is put on hold from here.
@@ -603,9 +619,13 @@ class Service:
         q = self.queue
         viewing = lane == LANE_VIEWING
         manual = lane == LANE_MANUAL
+        idx = self.index()
+        if idx is not None and idx.files_ok(copy_key(ver)):
+            return dict(out, status="cached", key=copy_key(ver))
+        if not manual and self.is_copy_fn(root):
+            return dict(out, status="skipped", reason="the server this copy comes from converts it")
         urgent = manual or viewing            # both are somebody asking now: an evicted-for-space record does not block
         cap = float(cfg.get("cache_max_gb") or 0)
-        idx = self.index()
         if idx is not None and idx.files_ok(key):
             e = idx.get(key)
             if (e.get("root"), e.get("path")) != (root, path):      # renamed or moved: same inode
@@ -1386,12 +1406,12 @@ class Service:
         cap = float(cfg.get("cache_max_gb") or 0) * 1024 ** 3
         evicted = []
         with idx.lock:
-            if idx.total_bytes() + extra_bytes <= cap:
+            if idx.own_bytes() + extra_bytes <= cap:
                 return evicted
             order = eviction_order(idx.entries, self.favourite_fn, self.clock(), allow_favourites,
                                    self.pinned_fn)
             for key in order:
-                if idx.total_bytes() + extra_bytes <= cap:
+                if idx.own_bytes() + extra_bytes <= cap:
                     break
                 e = idx.get(key)
                 if self.favourite_fn(e.get("root"), e.get("path")):
@@ -1481,6 +1501,71 @@ class Service:
         if self._index is not None:
             self._index.flush()
 
+    # ---- between servers (module replica)
+    COPIED_FACTS = ("created", "eye_w", "eye_h", "fps", "duration", "frames", "source_fps", "interpolated")
+
+    def finished(self):
+        """{(root, path): {"folder", "names", "created", "source": (size, mtime_ns), "info"}} of the newest conversion
+        of each file. From the index alone, as ready_paths(): whoever hands the files out looks at them."""
+        idx, out = self.index(), {}
+        if idx is None:
+            return out
+        with idx.lock:
+            for key, e in idx.entries.items():
+                at, ver = (e.get("root"), e.get("path")), e.get("version") or {}
+                if at in out and out[at]["created"] >= float(e.get("created") or 0):
+                    continue
+                out[at] = {"folder": os.path.join(idx.dir, cache_rel(e["kind"], key)), "names": RESULT_NAMES[e["kind"]],
+                           "created": float(e.get("created") or 0), "source": (ver.get("size"), ver.get("mtime_ns")),
+                           "info": dict({k: e.get(k) for k in self.COPIED_FACTS}, kind=e["kind"])}
+        return out
+
+    def put_copy(self, root, path, info, files):
+        """Takes over a conversion another server made of this file. files: {name: where it is now}; they are moved.
+        False = not possible here (no cache folder, another kind of file)."""
+        kind = kind_of(path)
+        full = self.resolve_fn(root, path)
+        ver = file_version(full) if full else None
+        if ver is None or info.get("kind") != kind or set(files) != set(RESULT_NAMES[kind]):
+            return False
+        if not (self.cfg().get("cache_dir") or "").strip() and self.cache_dir()[0] is None:
+            os.makedirs(default_cache_dir(), exist_ok=True)     # a device that only copies has none yet
+        idx = self.index()
+        if idx is None:
+            return False
+        key = copy_key(ver)
+        self.drop_copy(root, path)
+        folder = os.path.join(idx.dir, cache_rel(kind, key))
+        shutil.rmtree(folder, ignore_errors=True)
+        os.makedirs(folder)
+        sizes = {}
+        for name, at in files.items():
+            sizes[name] = os.path.getsize(at)
+            shutil.move(at, os.path.join(folder, name))
+        names = RESULT_NAMES[kind]
+        idx.put(key, dict({k: info.get(k) for k in self.COPIED_FACTS}, kind=kind, root=root, path=path, version=ver,
+                          copy=True, bytes=sum(sizes.values()), sbs_bytes=sizes[names[0]], depth_bytes=sizes[names[1]],
+                          last_watched=None, watch_count=0))
+        idx.save()
+        return True
+
+    def drop_copy(self, root, path):
+        idx = self.index()
+        if idx is None:
+            return
+        with idx.lock:
+            gone = [k for k, e in idx.entries.items() if e.get("copy") and (e.get("root"), e.get("path")) == (root, path)]
+            for key in gone:
+                self._delete_entry(idx, key)
+            if gone:
+                idx.save()
+
+    def has_copy(self, root, path):
+        full = self.resolve_fn(root, path)
+        ver = file_version(full) if full else None
+        idx = self.index()
+        return bool(ver and idx is not None and idx.files_ok(copy_key(ver)))
+
     # ---- views
     def note_play(self, key, range_header=None):
         """A play start served by AtriHord (no Range, or Range from 0): the watched clock."""
@@ -1545,9 +1630,11 @@ class Service:
         ver = file_version(full) if full else None
         if ver is None:
             return {"state": "none", "reason": "file not found"}
+        idx = self.index()
+        if idx is not None and idx.files_ok(copy_key(ver)):
+            return dict(self.entry_view(copy_key(ver), idx.get(copy_key(ver))), state="done")
         _, pid = self._profile(kind, root, path)
         key = item_key(ver, pid)
-        idx = self.index()
         if idx is not None and idx.files_ok(key):
             return dict(self.entry_view(key, idx.get(key)), state="done")
         it = self.queue.items.get(key)

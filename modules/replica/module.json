@@ -1,0 +1,23 @@
+{
+  "id": "replica",
+  "name": "Offline copies",
+  "version": "1.0.0",
+  "description": "Lets a second AtriHord (a laptop, a headset) keep copies of your favourites and chosen folders of this one, 3D versions included, for when this one cannot be reached. Install it on both.",
+  "files": [
+    "module.json",
+    "module.js",
+    "settings-replica.js",
+    "server/__init__.py",
+    "server/common.py",
+    "server/primary.py",
+    "server/secondary.py",
+    "server/settings.py"
+  ],
+  "pages": {
+    "media.html": {
+      "before": [
+        "settings-replica.js"
+      ]
+    }
+  }
+}

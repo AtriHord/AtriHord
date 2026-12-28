@@ -9,6 +9,8 @@ What the server and other modules get of it (core.provide; without this module t
     stereo3d.ready_paths()                        the finished conversions, for the 3D-only filter of the lists
     stereo3d.redo_after_cut(root, path, old)      a video was cut or uncut: convert it again if it had been
     stereo3d.redo_counts()                        ... and how far that is
+    stereo3d.finished(), stereo3d.put_copy(...), stereo3d.drop_copy(...), stereo3d.has_copy(...)
+                                                  3D versions that go from one server to another (module replica)
     stereo3d.worker_status()                      {"enabled", "queue"} for the vision worker's status page
     stereo3d.leaves()                             what stays on the disk when the module is removed (Settings, Modules)
 
@@ -38,6 +40,7 @@ require_admin = module_host.late_decorator(globals(), "require_admin")
 routes = module_host.Routes()
 
 STEREO3D_QUEUE_FILE = None      # stereo3d_queue.json next to server.py; set by register()
+FEATURE = None                  # core.get: what other modules offer; set by register()
 HOLD = None                     # core.hold_while_draining; set by register()
 _stereo3d = {"svc": None, "admins": (0.0, frozenset())}
 _stereo3d_lock = threading.Lock()
@@ -130,7 +133,8 @@ def stereo3d_service():
                 lambda r, p: stereo3d_in_permanent_folder(r, p) or stereo3d_is_favourite(r, p),
                 forbidden_dirs=(BASE_DIR, "/data2"), pinned_fn=stereo3d_in_permanent_folder,
                 turn_fn=lambda r, p: turn_of(r, p)[0],
-                gpu_off_fn=lambda: GPU.refusal("stereo"), worker_holds_fn=GPU.supported)
+                gpu_off_fn=lambda: GPU.refusal("stereo"), worker_holds_fn=GPU.supported,
+                is_copy_fn=lambda root: bool((FEATURE and FEATURE("replica.is_copy") or (lambda _: False))(root)))
         return _stereo3d["svc"]
 
 
@@ -543,10 +547,11 @@ def stereo3d_start():
 
 
 def register(core):
-    global STEREO3D_QUEUE_FILE, HOLD
+    global STEREO3D_QUEUE_FILE, HOLD, FEATURE
     core.bind(globals(), NAMES)
     STEREO3D_QUEUE_FILE = os.path.join(core.base_dir, "stereo3d_queue.json")
     HOLD = core.hold_while_draining
+    FEATURE = core.get
     routes.attach(core.blueprint())
     core.settings({"id": "stereo3d", "title": "2D to 3D"}, FIELDS, defaults={"stereo3d": DEFAULTS})
     core.provide("stereo3d.ready_paths", lambda: stereo3d_service().ready_paths())
@@ -554,6 +559,10 @@ def register(core):
     core.provide("stereo3d.redo_counts", lambda: stereo3d_service().redo_counts())
     core.provide("stereo3d.worker_status", stereo3d_worker_status)
     core.provide("stereo3d.leaves", stereo3d_leaves)
+    core.provide("stereo3d.finished", lambda: stereo3d_service().finished())
+    core.provide("stereo3d.put_copy", lambda root, path, info, files: stereo3d_service().put_copy(root, path, info, files))
+    core.provide("stereo3d.drop_copy", lambda root, path: stereo3d_service().drop_copy(root, path))
+    core.provide("stereo3d.has_copy", lambda root, path: stereo3d_service().has_copy(root, path))
     core.on("favorite.changed", stereo3d_favorite_changed)
     core.on("settings.changed", _stereo3d_settings_saved)
     core.restart_probe("3D conversion", _stereo3d_restart_probe)

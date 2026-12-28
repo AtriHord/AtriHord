@@ -86,7 +86,8 @@ FORBIDDEN_DIRS = (".git", ".claude", "venv", "venv_wsl", ".venv", "server_module
                   "scratchpad", "watch_skip_fp", "watch_cache", "music_cover_cache", "cover_work", "cache",
                   "media_thumb_cache", "media_face_cache", "media_ugoira_cache", "media_mka_cache", "media_tracks_cache",
                   "media_upscale_cache", "video_trim_cache", "web_files/atrihord-upscale-cache",
-                  "web_files/app/spatial-bridge", "web_files/app/spatial-bridge-cache")
+                  "web_files/app/spatial-bridge", "web_files/app/spatial-bridge-cache",
+                  "module_replica_files")
 FORBIDDEN_NAMES = (
     "users.json", "auth.txt", "cookies_*.txt", "config.json", "*_config.json", "*.env", "security_private.md",
     "tasks.json", "tool_success.json", "tool_updates.json", "download_volume.json", "restart_status.json",
