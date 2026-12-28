@@ -1985,6 +1985,7 @@
     radio: null, autoStart: -1 };
   // Songs put in the queue by hand and not played yet: the drive mood never moves or displaces them.
   const pinned = new Set();
+  let nowByHand = false;        // the song playing was one of them, or was clicked
   // How the next song to start came to play, for the listening history:
   // "user" - picked by hand, "list" - the list went on to it (a radio's
   // songs are "radio" whatever this says).
@@ -2110,8 +2111,8 @@
     if (!s) return;
     $('muPlayer').hidden = false;
     playInto(s, { at, autoplay });
+    if (!ROOM.on) nowByHand = pinned.delete(Q.items[Q.pos]) || playSrc === 'user';
     if (autoplay) recordPlay(s);
-    if (!ROOM.on) pinned.delete(Q.items[Q.pos]);
     topUpRadio();
     if (window.AtriDrive) window.AtriDrive.arrange();   // drive_mood.js
     showNow(s);
@@ -2343,6 +2344,9 @@
       },
       changed: () => { renderQueue(); saveQueue(); prefetchNext(); },
       current: () => { const s = current(); return s ? s.i : -1; },
+      playing: () => !!mediaEl && !mediaEl.paused,
+      byHand: () => nowByHand,
+      skip: () => next(false),
       // What was played lately, oldest first.
       recent: () => ME.events.slice(-200).map((e) => LIB.byRef.get(e[0])).filter((i) => i !== undefined),
       // A radio from this song: the queue the drive mood can steer.

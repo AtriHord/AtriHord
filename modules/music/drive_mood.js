@@ -12,7 +12,8 @@
  *
  * Only what the player picked by itself is steered: a radio, autoplay, and a
  * shuffled list. A list played in order and songs put in the queue by hand stay
- * as they are. The change applies from the next song; nothing is cut off.
+ * as they are. A calmer mood applies from the next song; a more energetic one
+ * cuts over at once (the app raises its mood only after some 8 s of evidence).
  */
 (function () {
   'use strict';
@@ -142,14 +143,30 @@
     return true;
   }
 
+  // The mood went up: leave a calmer song now instead of at its end. Never for a
+  // paused player, a song picked or queued by hand, or a list before its autoplay.
+  function stepUp() {
+    const Q = player && player.queue();
+    if (!Q || Q.pos < 0 || !player.playing()) return;
+    const now = Q.items[Q.pos];
+    const next = Q.items[Q.pos + 1];
+    if (next === undefined || player.byHand() || player.pinned(next)) return;
+    const steered = (Q.radio && (Q.autoStart < 0 || Q.pos >= Q.autoStart)) || Q.shuffle;
+    if (!steered || Q.repeat === 'one') return;
+    const { step } = ratings();
+    if (step[now] < wanted && step[next] > step[now]) player.skip();
+  }
+
   window.AtriDrive = {
     attach(p) { player = p; },
     arrange,
     setStep(step) {
       const s = step >= 1 && step <= 4 ? Math.round(step) : null;
       if (s === wanted) return;
+      const up = s !== null && s > (wanted || 2);      // no mood yet counts as town, as in play()
       wanted = s;
       if (arrange()) player.changed();
+      if (up) stepUp();
     },
     // False when there is nothing to start from (library not loaded, or in a room).
     play() {
