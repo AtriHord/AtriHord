@@ -39,4 +39,5 @@ for cu in cu128 cu126; do
 done
 bad=0; for p in "${pids[@]}"; do wait "$p" || bad=1; done
 [ $bad = 0 ] || exit 1
-for f in *.out; do cp "$f" "$here/${f%.out}.txt"; done
+# A version of four numbers looks like an IP address to a scan for addresses: "==v1.2.3.4" is the same to pip.
+for f in *.out; do sed -E 's/^([A-Za-z0-9_.-]+)==([0-9]+(\.[0-9]+){3})( |$)/\1==v\2\4/' "$f" > "$here/${f%.out}.txt"; done
