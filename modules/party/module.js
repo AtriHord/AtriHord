@@ -6,7 +6,7 @@ window.AtriModules = window.AtriModules || {};
 window.AtriModules.party = {
   id: 'party',
   name: 'Watch together',
-  version: '1.0.3',
+  version: '1.0.4',
   files: [],
   entry: null,
 };
