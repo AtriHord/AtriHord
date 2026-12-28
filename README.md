@@ -35,6 +35,12 @@ choose the modules, shows the plan with the one command that needs root, and onl
 `sudo` asks for your password. `./install.sh --plain` asks the same line by line (it does so by itself where a full
 screen cannot be drawn). Unattended: `./install.sh --modules downloads,music` (or `all` / `none` / `default`).
 
+In a new folder it first asks **which version**: the last release (finished versions only) or the latest on `main` (every
+change, maybe unfinished). It puts that version into the folder, and later updates come from the same place (Settings →
+Server → Update). Unattended: `./install.sh --channel release --modules default`; without `--channel` it is what is in the
+folder. A list of files that is not properly signed needs your yes, or `--unsigned`. While there is no release yet, only
+the latest is offered.
+
 It also asks whether the GPU worker (below) goes on this machine, with yes as the answer only where the worker's own
 check finds a usable card. If so, the worker's screens follow once AtriHord is installed. `--worker` and `--no-worker`
 answer it without asking; without a terminal and without one of them the worker is not installed.

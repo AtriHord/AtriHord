@@ -5,6 +5,9 @@
 #   ./install.sh                         at a terminal: a full screen that shows the plan and lets you tick the modules
 #   ./install.sh --plain                 the same, asked line by line
 #   ./install.sh --modules visualizer    unattended: exactly these (comma-separated), or "all" / "none" / "default"
+#   ./install.sh --channel release       a new install gets the last release; "latest" is what main has now. At a
+#                                        terminal it asks; else it is what is in this folder. Updates follow the choice.
+#                                        --unsigned: also when the list of its files is not properly signed
 #   ./install.sh --no-apt                skip the apt packages (system_packages.txt; what modules need is only named)
 #   ./install.sh --worker / --no-worker  install the GPU worker on this machine too, or not, without asking.
 #                                        Without a terminal and without one of these: not.
@@ -17,7 +20,16 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# What to start again with once this folder has the chosen version, whose installer may not know these two options.
+ARGS=(); value=0
+for a in "$@"; do
+  if [ "$value" = 1 ]; then value=0; continue; fi
+  case "$a" in --channel) value=1 ;; --channel=*|--unsigned) ;; *) ARGS+=("$a") ;; esac
+done
+
 MODULES="ask"
+CHANNEL=""
+UNSIGNED=()
 APT=1
 PLAIN=0
 WORKER=ask
@@ -29,6 +41,9 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --modules) MODULES="${2:?--modules needs a list, all, none or default}"; shift 2 ;;
     --modules=*) MODULES="${1#*=}"; shift ;;
+    --channel) CHANNEL="${2:?--channel needs release or latest}"; shift 2 ;;
+    --channel=*) CHANNEL="${1#*=}"; shift ;;
+    --unsigned) UNSIGNED=(--unsigned); shift ;;
     --no-apt) APT=0; shift ;;
     --plain) PLAIN=1; shift ;;
     --worker) WORKER=1; shift ;;
@@ -36,20 +51,36 @@ while [ $# -gt 0 ]; do
       [ -n "${2:-}" ] || die "$1 needs a folder"
       STORAGE+=("$1" "$2"); shift 2 ;;
     --no-worker) WORKER=0; shift ;;
-    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
+case "$CHANNEL" in ''|release|latest) ;; *) die "--channel is release or latest" ;; esac
 # Folders given as options are checked before anything is installed (a module's own folder again, once it is picked).
 if [ ${#STORAGE[@]} -gt 0 ] && command -v python3 >/dev/null 2>&1; then
   found=$(python3 -B install_storage.py check "${STORAGE[@]}") || { printf '%s\n' "$found" >&2; die "the folders were refused; nothing was changed"; }
+fi
+# Which version (install_version.py): 97 means that this folder has another one now, and that one's installer goes on.
+version() {
+  local rc=0
+  "$@" || rc=$?
+  if [ "$rc" = 97 ]; then ATRIHORD_VERSION_CHOSEN=1 exec bash "$PWD/install.sh" ${ARGS[@]+"${ARGS[@]}"}; fi
+  return "$rc"
+}
+if [ -n "$CHANNEL" ]; then
+  command -v python3 >/dev/null 2>&1 || die "--channel needs python3"
+  version python3 -B install_version.py take "$CHANNEL" ${UNSIGNED[@]+"${UNSIGNED[@]}"} || die "nothing was installed"
+  export ATRIHORD_VERSION_CHOSEN=1
 fi
 # The full screen (install_wizard.py): it asks, then runs this script again with --plain --modules. 98 means it could
 # not draw here (a small window, a dumb terminal), and the questions below are asked instead.
 if [ "$PLAIN" = 0 ] && [ "$MODULES" = ask ] && [ -t 0 ] && [ -t 1 ] && command -v python3 >/dev/null 2>&1; then
   rc=0
-  python3 -B install_wizard.py $([ "$APT" = 0 ] && echo --no-apt) $([ "$WORKER" = 1 ] && echo --worker) $([ "$WORKER" = 0 ] && echo --no-worker) ${STORAGE[@]+"${STORAGE[@]}"} || rc=$?
+  version python3 -B install_wizard.py $([ "$APT" = 0 ] && echo --no-apt) $([ "$WORKER" = 1 ] && echo --worker) $([ "$WORKER" = 0 ] && echo --no-worker) ${STORAGE[@]+"${STORAGE[@]}"} || rc=$?
   [ "$rc" = 98 ] || exit "$rc"
+fi
+if [ -z "${ATRIHORD_VERSION_CHOSEN:-}" ] && [ "$MODULES" = ask ] && [ -t 0 ] && command -v python3 >/dev/null 2>&1; then
+  version python3 -B install_version.py ask || die "nothing was installed"
 fi
 
 if [ "$APT" = 1 ] && command -v apt-get >/dev/null 2>&1; then

@@ -5,6 +5,9 @@ install.sh starts this when somebody runs it at a terminal without saying which 
 on the machine, let the person tick the optional modules and show the plan; then install.sh itself runs in a pane,
 with the choice as its --modules option. So what is installed, and how, is in install.sh alone.
 
+In a folder where AtriHord has not run yet it first asks for the version (install_version.py): the last release or the
+latest on main. When that changes the files here it ends with 97, and install.sh starts again as that version's.
+
 It also asks whether the GPU worker goes on this machine too. If so, its own screens (vision/worker_wizard.py)
 follow once the server is installed. The stage "Storage" asks where the data goes (install_storage.py, which
 install.sh --plain uses as well). --check-worker and --worker-plain are that question's part of the line-by-line way.
@@ -22,6 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "vision"))
 import console_ui as ui                             # noqa: E402
 import install_storage                              # noqa: E402
+import install_version                              # noqa: E402
 
 STAGES = ["This machine", "Modules", "Storage", "Plan", "Install"]
 NEEDS_PYTHON = (3, 10)
@@ -112,11 +116,12 @@ WORKER_STATE = {"installed": "installed on this machine", "partly": "installed, 
 
 
 class Wizard:
-    def __init__(self, term, no_apt=False, here=HERE, worker=None, storage=None):
+    def __init__(self, term, no_apt=False, here=HERE, worker=None, storage=None, ask_version=False):
         self.here, self.no_apt, self.script = here, no_apt, os.path.join(here, "install.sh")
         self.term = term
         self.worker, self.asked_worker = worker, worker is None      # True or False once answered; None before
         self.worker_state, self.worker_said = None, []
+        self.ask_version, self.version_changed = ask_version, False
         self.storage = dict(storage or {})              # {option of install_storage: folder}
         self.asked_storage = not storage
         self.python_ok = sys.version_info[:2] >= NEEDS_PYTHON
@@ -148,14 +153,16 @@ class Wizard:
 
     def go(self):
         with self.ui:
-            done = self.ui.walk([self.machine, self.modules, self.gpu_worker, self.folders, self.plan, self.install], None)
+            done = self.ui.walk([self.machine, self.version, self.modules, self.gpu_worker, self.folders, self.plan, self.install], None)
+        if self.version_changed:
+            return install_version.AGAIN
         if done and self.code == 0:
             if self.worker:
                 self.worker_state = self.install_worker()
             with self.ui:
                 self.after(None)
         if not done or self.code is None:
-            print("Nothing was changed.")
+            print("Nothing%s was changed." % (" else" if os.environ.get(install_version.CHOSEN) else ""))
             return 1
         print("\n".join(self.out.last_part() if self.code == 0 else self.out.text()[-40:]))
         if self.worker_state:
@@ -211,6 +218,38 @@ class Wizard:
             return ui.QUIT
         got = self.ui.page("This machine", lines, [("next", "Continue"), ("quit", "Quit")], back=False)
         return ui.NEXT if got == "next" else ui.QUIT
+
+    def version(self, _):
+        self.ui.at = 0
+        if not self.ask_version:
+            return ui.SKIP
+        self.ui.busy("Which version?", "Looking at what there is…")
+        found = install_version.offers()
+        rows = install_version.choices(found)
+        lines = [(line, "warn") for line in install_version.unavailable(found)]
+        while True:
+            got = self.ui.menu("Which version of AtriHord?", lines, rows)
+            if got in (ui.BACK, ui.QUIT):
+                return got
+            if not got:
+                return ui.NEXT
+            offer = next(o for o in found if o["channel"] == got)
+            unsigned = bool(offer["found"]["unsigned"]) and not offer["same"]
+            if unsigned:
+                sure = self.ui.page("Not properly signed", [(install_version.cu.UNSIGNED_WARNING, "warn")],
+                                    [("back", "Back"), ("go", "Take it anyway")])
+                if sure == ui.QUIT:
+                    return sure
+                if sure != "go":
+                    continue
+            if not offer["same"]:
+                self.ui.busy("Which version?", "Getting AtriHord %s…" % offer["version"])
+            try:
+                self.version_changed = install_version.take(offer, unsigned)
+            except (install_version.cu.UpdateError, OSError, ValueError) as exc:
+                lines = [("It was not taken: %s" % exc, "bad")]
+                continue
+            return ui.QUIT if self.version_changed else ui.NEXT
 
     def modules(self, _):
         self.ui.at = 1
@@ -489,7 +528,8 @@ def main(argv=None):
     except ui.NoConsole:
         return ui.NO_CONSOLE
     return Wizard(term, "--no-apt" in argv,
-                  worker=True if "--worker" in argv else False if "--no-worker" in argv else None, storage=storage).go()
+                  worker=True if "--worker" in argv else False if "--no-worker" in argv else None, storage=storage,
+                  ask_version=not os.environ.get(install_version.CHOSEN) and install_version.fresh()).go()
 
 
 if __name__ == "__main__":

@@ -161,6 +161,9 @@ update writes over it. Checks: `core_update_check.py`, `modules_server_check.py`
 
 ## Where the data goes, and the worker question of the installer
 
+`install_version.py` is the version question of `install.sh` in a folder where AtriHord has not run yet: the channels and file
+checks of `core_update.py`, but it may also go back (a fresh clone of `main` to the release). When it changes the files it ends
+with 97 and `install.sh` starts again as that version's own, without `--channel`, which that one may not know. Check: `install_version_check.py`.
 `install_storage.py` is the storage stage of `install.sh`: its options, `--plain` and the full screen all use it. It
 writes `atrihord.env` (which `server.py` loads at start) and `ai_data_dir` in `config.json`, and makes
 `web_files/downloads` a link when the library is somewhere else, because the indexer and the Pixiv sync look there.

@@ -550,8 +550,8 @@ def git_tree(commit):
             for (path, mode, _blob), data in zip(rows, _git_blobs([r[2] for r in rows]))}
 
 
-def _git_find(found):
-    """Fetch, and return the commit that holds the verified list and exactly its files."""
+def _git_holds(found):
+    """Fetch, and return (the remote, the commits that hold the verified list and exactly its files)."""
     source = CHANNELS[found["channel"]]
     branch = _git_line("symbolic-ref", "-q", "--short", "HEAD", ok=(0, 1))
     remote = (_git_line("config", "branch.%s.remote" % branch, ok=(0, 1)) if branch else "") or "origin"
@@ -571,6 +571,13 @@ def _git_find(found):
             holds.append(commit)
     if not holds:
         raise UpdateError("%s of this checkout has no commit with exactly the files of the list" % remote)
+    return remote, holds
+
+
+def _git_find(found):
+    """(the commit of this checkout, the one of the list, which is ahead of it)."""
+    source = CHANNELS[found["channel"]]
+    _remote, holds = _git_holds(found)
     head = _git_line("rev-parse", "HEAD")
     for commit in holds:
         if _git_ancestor(head, commit):

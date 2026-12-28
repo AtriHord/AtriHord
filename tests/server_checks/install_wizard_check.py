@@ -80,9 +80,9 @@ real_drives, st.drives = st.drives, lambda *a, **k: list(DRIVES)
 KEEP = ("Where the data goes", ["enter"])
 
 
-def wizard(script, lacking=(), apt=True, venv=False, no_apt=False, worker=False):
+def wizard(script, lacking=(), apt=True, venv=False, no_apt=False, worker=False, ask_version=False):
     term = ui.Scripted(script, cols=120, rows=50, patience=60)
-    w = iw.Wizard(term, no_apt, here=HERE, worker=worker)
+    w = iw.Wizard(term, no_apt, here=HERE, worker=worker, ask_version=ask_version)
     w.lacking, w.apt, w.venv = list(lacking), apt and not no_apt, venv
     return term, w
 
@@ -126,6 +126,48 @@ check("the plan: packages with the root command, the modules with their versions
       and "with server code, which runs as this account" in plan and "sudo asks for your password on the next screen" in plan, plan)
 check("... and what works on the GPU worker", "work on the GPU worker (features:" in plan and "vision/install.sh" in plan, plan)
 check("the choice becomes install.sh's own option", w.command() == ["bash", os.path.join(HERE, "install.sh"), "--plain", "--modules", ",".join(DEFAULTS), "--no-worker"], w.command())
+
+# ------------------------------------------------------------------ which version (install_version_check.py has the rest) --
+iv = iw.install_version
+TAKEN = []
+
+
+def offer(channel, version="", same=False, unsigned=None, error=""):
+    return {"channel": channel, "version": version, "same": same, "error": error, "found": {"unsigned": unsigned} if version else None}
+
+
+def takes(o, unsigned_ok=False):
+    TAKEN.append((o["channel"], unsigned_ok))
+    if o["version"] == "9.9.9":
+        raise iv.cu.UpdateError("the line is dead")
+    return not o["same"]
+
+
+real_iv = iv.offers, iv.take
+iv.take = takes
+iv.offers = lambda: [offer("release", "1.4.0"), offer("latest", "1.5.2", same=True)]
+term, w = wizard([("is made new", ["enter"]), ("Which version of AtriHord?", ["enter"])], ask_version=True)
+code, said = go(w)
+check("the version is asked for, the last release first; taking it ends with 97 for install.sh to start again",
+      code == 97 and said == "" and TAKEN == [("release", False)] and "(*) The last release: 1.4.0" in screen(term)
+      and "( ) The latest on main: 1.5.2 (it is in this folder)" in screen(term) and "What is in this folder" not in screen(term), (code, said, screen(term)))
+term, w = wizard([("is made new", ["enter"]), ("Which version of AtriHord?", ["down", "enter"]), ("Which optional modules?", ["enter"]), KEEP,
+                  ("Nothing is changed before", QUIT)], ask_version=True)
+code, said = go(w)
+check("... the one that is here already: the screens go on", code == 1 and TAKEN[-1] == ("latest", False), (code, TAKEN))
+iv.offers = lambda: [offer("release", error=iv.cu.NO_RELEASE), offer("latest", "1.5.2", unsigned="no signature")]
+count = len(TAKEN)
+term, w = wizard([("is made new", ["enter"]), ("The last release: No release has been published yet.", ["enter"]), ("not properly signed", ["enter"]),
+                  ("Which version of AtriHord?", ["enter"]), ("not properly signed", ["right", "enter"])], ask_version=True)
+code, said = go(w)
+check("no release: said, and main is offered; not signed: a warning first, whose first button goes back",
+      code == 97 and TAKEN[count:] == [("latest", True)], (code, TAKEN[count:]))
+iv.offers = lambda: [offer("release", "9.9.9"), offer("latest", error="The online repo could not be reached")]
+term, w = wizard([("is made new", ["enter"]), ("could not be reached", ["enter"]), ("It was not taken: the line is dead", ["down", "enter"]),
+                  ("Which optional modules?", ["enter"]), KEEP, ("Nothing is changed before", QUIT)], ask_version=True)
+code, said = go(w)
+check("a version that cannot be had: said, and what is in the folder can be installed instead", code == 1 and "What is in this folder" in screen(term, 1), code)
+iv.offers, iv.take = real_iv
 
 rows = {mid: i for i, mid in enumerate(ORDER)}
 keys = ["home"] + ["down"] * rows["downloads"] + ([] if "downloads" not in DEFAULTS else ["space"]) + ["home"] + ["down"] * rows["sync"] + ["space"]
@@ -546,6 +588,7 @@ case "$*" in
   "-B install_wizard.py --check-worker") echo "Found: a stand-in card."; exit "$(cat "$BOX/worker-check")" ;;
   "-B install_wizard.py --worker-plain"*) echo "WORKER [$*]"; exit "$(cat "$BOX/worker-code" 2>/dev/null || echo 0)" ;;
   "-B install_wizard.py"*) echo "WIZARD [$*]"; exit "$(cat "$BOX/code")" ;;
+  "-B install_version.py"*) echo "VERSION [$*] ${ATRIHORD_VERSION_CHOSEN:-}"; exit "$(cat "$BOX/version-code" 2>/dev/null || echo 0)" ;;
   "-B install_storage.py"*) exec /usr/bin/python3 "$@" ;;
   "-m venv venv") mkdir -p venv/bin; printf '#!/bin/bash\\nexit 0\\n' > venv/bin/pip; printf '#!/bin/bash\\ncat > /dev/null\\n' > venv/bin/python; chmod +x venv/bin/pip venv/bin/python ;;
 esac
@@ -634,8 +677,30 @@ check("... a refused one stops before anything is installed", rc != 0 and "refus
 rc, text = install_sh(98, "--no-apt", "--fast-dir", BOX + "/f", answer="")
 check("the options reach the screens", "WIZARD [-B install_wizard.py --no-apt --fast-dir %s/f]" % BOX in text, text)
 
+rc, text = install_sh(0, "--plain", "--no-apt", "--no-worker", answer="")
+check("--plain asks for the version", rc == 0 and "VERSION [-B install_version.py ask]" in text, text)
+rc, text = install_sh(0, "--modules", "none", "--no-apt")
+check("--modules alone does not: it is what is in the folder", rc == 0 and "VERSION" not in text, text)
+# Another version is in the folder afterwards: the installer that goes on is that one's, told the rest of the options.
+put(BOX + "/version-code", "97")
+real_script = open(BOX + "/app/install.sh").read()
+put(BOX + "/bin/python3", open(BOX + "/bin/python3").read().replace('echo "VERSION [$*]', r"""printf '#!/bin/bash\necho "OTHER [$*] $ATRIHORD_VERSION_CHOSEN"\n' > next && mv next install.sh; echo "VERSION [$*]"""), 0o755)
+for args, how, passed in ((("--channel", "release", "--unsigned", "--modules", "none", "--no-apt"), "take release --unsigned", "--modules none --no-apt"),
+                          (("--channel=latest",), "take latest", ""), (("--plain", "--no-apt"), "ask", "--plain --no-apt")):
+    put(BOX + "/app/install.sh", real_script)
+    rc, text = install_sh(0, *args, answer="")
+    check("the version is another one now (%s): its own install.sh goes on, without --channel" % how,
+          rc == 0 and "VERSION [-B install_version.py %s]" % how in text and "OTHER [%s] 1" % passed in text and "== Python environment" not in text, text)
+put(BOX + "/app/install.sh", real_script)
+put(BOX + "/version-code", "1")
+rc, text = install_sh(0, "--channel", "release", "--modules", "none", "--no-apt")
+check("a version that cannot be had stops the install", rc == 1 and "nothing was installed" in text and "== Python environment" not in text, text)
+put(BOX + "/app/install.sh", real_script)
+rc, text = install_sh(0, "--channel", "nightly")
+check("--channel takes the two there are", rc == 1 and "release or latest" in text and "VERSION" not in text, text)
+
 helped = subprocess.run(["bash", os.path.join(REPO, "install.sh"), "--help"], stdout=subprocess.PIPE).stdout.decode()
-check("--help names the full screen, --plain and the rest", "--plain" in helped and "--modules" in helped and "--no-apt" in helped and "--no-worker" in helped and "--3d-cache-dir" in helped and "Settings" in helped, helped)
+check("--help names the full screen, --plain and the rest", "--plain" in helped and "--modules" in helped and "--no-apt" in helped and "--no-worker" in helped and "--3d-cache-dir" in helped and "--channel release" in helped and "Settings" in helped, helped)
 
 shutil.rmtree(TMP, ignore_errors=True)
 print("ALL PASS" if not FAILED else "%d FAILED: %s" % (len(FAILED), "; ".join(FAILED)))
