@@ -1,6 +1,6 @@
 {
  "format": 1,
- "generated": "2026-12-22T19:15:22Z",
+ "generated": "2026-12-28T11:43:16Z",
  "modules": {
   "visualizer": {
    "description": "Full-screen music visualizer for the music page: the AtriHord scene set and 127 curated MilkDrop presets (Butterchurn), chosen by the genre of the track (16 genre groups).",
@@ -10,6 +10,7 @@
     "vendor/butterchurn.min.js",
     "design.js",
     "scenes.js",
+    "scenes-2.js",
     "conductor.js",
     "strands.js",
     "presets-curated.js",
@@ -23,33 +24,35 @@
    "name": "Visualizer",
    "sha256": {
     "conductor.js": "c11d0bba7504821c93ea8a74325e096fe625b1d201251459051a7066dabd05b3",
-    "design.js": "64c19dfdd1e939a5c1148c7bf5a24d903f758b8d888de628e468b39c1c020265",
-    "genres.js": "e3cc15832907815bd91a69a748f6608e1873baa82d33b3b38e147755e43dd7ac",
-    "module.js": "65fc10fd3122a1c98447ab5c16faa00e1bcab070e6fc7c58cab39c9cb4266bc5",
-    "module.json": "06569111e24f9e0e591c7a7b2482f8a406a2938d8c5a5d55cd5e3b02c035e95c",
-    "preset-tweaks.js": "6e9a8881251c4fde89b76e4d3b8ca785d61b8d668fe81145fb7faf4e697f2e00",
+    "design.js": "831d7c846069433231a3a5e2e708f1e4c82f9c62a04fe5654a01bb395b7cd401",
+    "genres.js": "95dcf3b1ec2f3773123678d4d43220d537d190cdddad146bef2319324296bf9d",
+    "module.js": "9d49c79a8b5296379c685a78b53898e58459b1551416bc54baadd75a3fcacb71",
+    "module.json": "b9841f820be03b7a789e1a44ecf709745eea7853ad776129f8c581b38d6ccf1b",
+    "preset-tweaks.js": "1532e832291c8f9c4a76a751a61420d704531514a9ee09fd5407ea0edbcf2bf2",
     "presets-curated.js": "673278816744091da1f094526e8e223d4e644cea8375fe921318c17243588f79",
     "presets-genres.js": "91006a4dfecde28cbac15eddaf77d2990dd992cf450e154cec497b7416333207",
-    "scenes.js": "83204e17aa14dc1cf3aabe0f416105642b319aed0fbf1964bc259ec43100e58a",
+    "scenes-2.js": "b9d692db7e7b9d1b14a386662f723489ce3609ec7408b6055aa1b7c8a1260410",
+    "scenes.js": "abb4aa74a327b22be699acccb21ed466a8a33c2a34140eef7816896325faebec",
     "strands.js": "ccb712e128e28018d37038523eb8a3e4b8f5d0695e245bcc51941d9a0f2f4b01",
     "vendor/butterchurn.min.js": "4e67421bc18d48fac4a6ff4e69e2778f770737fbdd4e323438da154085b4818d",
     "visualizer.js": "2a31f40bc3a27beba422642bd39f5d920db5f35d1440a31f3535f6d39efc89e7"
    },
    "sizes": {
     "conductor.js": 4292,
-    "design.js": 5793,
-    "genres.js": 28296,
-    "module.js": 1523,
-    "module.json": 562,
-    "preset-tweaks.js": 14277,
+    "design.js": 5808,
+    "genres.js": 29116,
+    "module.js": 1631,
+    "module.json": 581,
+    "preset-tweaks.js": 15899,
     "presets-curated.js": 62122,
     "presets-genres.js": 842432,
-    "scenes.js": 305790,
+    "scenes-2.js": 64262,
+    "scenes.js": 322365,
     "strands.js": 29258,
     "vendor/butterchurn.min.js": 192520,
     "visualizer.js": 32673
    },
-   "version": "1.14.1"
+   "version": "1.15.0"
   }
  }
 }

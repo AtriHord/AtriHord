@@ -1,0 +1,989 @@
+{
+ "format": 2,
+ "generated": "2026-12-28T11:43:16Z",
+ "modules": {
+  "downloads": {
+   "description": "Fetches videos, music and pictures from links into the library: YouTube and YouTube Music playlists, Twitter / X, Pixiv, Instagram, Bluesky and others. Has a queue per site and keeps yt-dlp and gallery-dl up to date.",
+   "files": [
+    "module.json",
+    "module.js",
+    "downloads.js",
+    "downloads.css",
+    "music-sync.js",
+    "server/__init__.py",
+    "server/settings.py",
+    "server/tool_updater.py",
+    "server/youtube_music_hook.py",
+    "server/youtube_rate_limit_guard.py"
+   ],
+   "id": "downloads",
+   "install_default": true,
+   "name": "Downloads",
+   "needs": {
+    "programs": {
+     "deno": {
+      "hint": "deno 2.3 or newer, https://deno.com",
+      "optional": "all YouTube formats (without it only some)"
+     }
+    }
+   },
+   "pages": {
+    "media.html": {
+     "after": [
+      "downloads.js"
+     ],
+     "head": [
+      "downloads.css"
+     ]
+    },
+    "music.html": {
+     "before": [
+      "music-sync.js"
+     ]
+    }
+   },
+   "sha256": {
+    "downloads.css": "a497ee9dcff1e4fc1da76c52df8d99a3776472bed0a66b055b39be05d416c4df",
+    "downloads.js": "939f2efde8e23621ae8c6b9e3be58b709224b8cef8d631985307652d34a321cd",
+    "module.js": "f9c1bc57b54f2a4ef52b99b717c39439a6e951572b926b85db2066994dbd37d2",
+    "module.json": "dbbee8b5798838456bddefebd06c2e64296c21ca2d6379ef3c92192033ae3915",
+    "music-sync.js": "ef90dc0f3b53dd0f5e7902716dc99671f5795ca780a03ccccf8594c68bfbc0d1",
+    "server/__init__.py": "228bdd6f71d4097ea878d40c0a9cde0fd628ad960907a260485f11762523a160",
+    "server/settings.py": "495b7a4d168279765ffa9fc84dae2d447352893957b2fdd3a24460b9e9dad05a",
+    "server/tool_updater.py": "7f597f4d2cb052f62682088b4b8f3a3f9eb7a388738938668cf2db3d6f841030",
+    "server/youtube_music_hook.py": "8b7fff11acc6432eae3c021f401bf09c184714674555f877cc7ce789cb06ba88",
+    "server/youtube_rate_limit_guard.py": "250a7d1339ef158d1321b0e9675fef2ef3140a4187393367fef0eb1b1da05886"
+   },
+   "sizes": {
+    "downloads.css": 9811,
+    "downloads.js": 36592,
+    "module.js": 467,
+    "module.json": 1012,
+    "music-sync.js": 218,
+    "server/__init__.py": 95102,
+    "server/settings.py": 1515,
+    "server/tool_updater.py": 15433,
+    "server/youtube_music_hook.py": 4133,
+    "server/youtube_rate_limit_guard.py": 3002
+   },
+   "version": "1.0.1"
+  },
+  "interp": {
+   "description": "Plays videos at the frame rate of the viewer's screen: the vision worker makes the in-between frames (Lossless Scaling frame generation) and keeps them for the next time. Each viewer turns it on in the player.",
+   "files": [
+    "module.json",
+    "module.js",
+    "interp.js",
+    "settings-interp.js",
+    "server/__init__.py",
+    "server/redo.py",
+    "server/settings.py"
+   ],
+   "id": "interp",
+   "install_default": true,
+   "name": "Smooth motion",
+   "pages": {
+    "media.html": {
+     "before": [
+      "interp.js",
+      "settings-interp.js"
+     ]
+    },
+    "music.html": {
+     "before": [
+      "interp.js"
+     ]
+    },
+    "public_share.html": {
+     "before": [
+      "interp.js"
+     ]
+    },
+    "watch.html": {
+     "before": [
+      "interp.js"
+     ]
+    }
+   },
+   "public": [
+    "interp.js"
+   ],
+   "sha256": {
+    "interp.js": "840ac02a0daf7d3a3b6a575439fe586715b1a460d65089bb22fb24efb0ede375",
+    "module.js": "a799db262ec86a3b01439786defcb57d0274dd01abc7a3c03cb2cd37a7e3ac96",
+    "module.json": "81a7df8ef4d7a721bfa273ec279e2c2c76d8e4066f14d5a95c092ee98b5c169d",
+    "server/__init__.py": "9caf872e6ec986a8bf074fafe31261b2e5f5ea08bb216cf474e69e05d4fdadbe",
+    "server/redo.py": "b5c560efb9c63799922008b19fd90172c6f3f694b95a4e379ac7bf7cd7fbc287",
+    "server/settings.py": "f548f5cf60ad1f49ca504460d1eb64fee907aadd0b3e6b9f44e6833cd202162e",
+    "settings-interp.js": "b640ab10d176b158ee26cc196144ad76058099e65ad286707387233e0b939b0e"
+   },
+   "sizes": {
+    "interp.js": 25917,
+    "module.js": 509,
+    "module.json": 910,
+    "server/__init__.py": 38417,
+    "server/redo.py": 10868,
+    "server/settings.py": 2013,
+    "settings-interp.js": 505
+   },
+   "version": "1.0.1",
+   "worker": [
+    "interp"
+   ]
+  },
+  "music": {
+   "description": "The library's songs as a music page, at /music or on a host name of its own: playlists, artists, radios, a genre map, shared music links, and the background work behind it (loudness, tempo, duplicate songs, better covers).",
+   "files": [
+    "module.json",
+    "module.js",
+    "music.html",
+    "music.js",
+    "music.css",
+    "listen_time.js",
+    "music_share.html",
+    "music_share.js",
+    "genres.html",
+    "genres.js",
+    "genres.css",
+    "merges.html",
+    "settings-music.js",
+    "server/__init__.py",
+    "server/beat_tempo.py",
+    "server/beatsaber_gen.py",
+    "server/beatsaber_levels.py",
+    "server/companion.py",
+    "server/genre_categories.py",
+    "server/genre_map.py",
+    "server/music_bake.py",
+    "server/music_library.py",
+    "server/music_listened.py",
+    "server/music_loudness.py",
+    "server/music_tempo.py",
+    "server/settings.py",
+    "server/song_covers.py",
+    "server/song_merge.py",
+    "server/song_merge_report.py",
+    "server/video_offsets.py"
+   ],
+   "hosts": {
+    "music": "music.html"
+   },
+   "id": "music",
+   "install_default": true,
+   "name": "Music",
+   "pages": {
+    "genres.html": {
+     "after": [
+      "genres.js"
+     ],
+     "head": [
+      "genres.css"
+     ]
+    },
+    "media.html": {
+     "before": [
+      "listen_time.js",
+      "settings-music.js"
+     ]
+    },
+    "music.html": {
+     "after": [
+      "music.js"
+     ],
+     "before": [
+      "listen_time.js"
+     ],
+     "head": [
+      "music.css"
+     ]
+    },
+    "music_share.html": {
+     "after": [
+      "music_share.js"
+     ],
+     "head": [
+      "music.css"
+     ]
+    }
+   },
+   "public": [
+    "music_share.js",
+    "music.css"
+   ],
+   "root_pages": [
+    "music.html",
+    "genres.html"
+   ],
+   "sha256": {
+    "genres.css": "3e46f8abf26ed082b1aed6d157c5c0a2cb22e6b47e8eea595051a63c1382416e",
+    "genres.html": "cc5756295359bd6d25181394f71f3808ea229d94c71c83df738467e67091a229",
+    "genres.js": "6aee861ee537061af7fbec963fd445b82f90829e1e80994611147b2e0a91e26a",
+    "listen_time.js": "213aa615430ff7473c1d5515a4f8067966811d8eb71b5a6f002d7cafd55858ba",
+    "merges.html": "ae21a3132c30d1e702a35c046fad1fe6a1f5c44c236f187fd0579393d96b6a7d",
+    "module.js": "b73f7e926f3df6fdedefd50a2188adf5bd27075ec82a8c7c7797bca5ae9debff",
+    "module.json": "7106383ff0b5e6a1f741555d1cc38fcf2a2c11f4cba3fac4c287cf10b2fc63d1",
+    "music.css": "3e6fd04de03a0b60e45af8cfbbcf75eb4e8b92a43efdc82057c6ca1d0fa8cb93",
+    "music.html": "df3ca55cde674b350b0285aba8b154f4014f029c6c6e511e4b6df271ae3fef86",
+    "music.js": "48ba51acb26a6c3dfbcc4ba10a4d48a1522ec9eac957d9058ce3af3d7bff89dd",
+    "music_share.html": "f2242f2267512f38564148a0fbd58ddd7114bffaa9fd51203909d485d2931fba",
+    "music_share.js": "bae3c83904669f6fdc6b72b2dc155ecdd8bdc1cbb1545d4fd678a0a729982a07",
+    "server/__init__.py": "baa87cc8b5683663dacf5829d8477af703a924198490e86edabebc456b6e7b3f",
+    "server/beat_tempo.py": "5d159311772926067a54bd8c093017c6771d5af3fdcb5840d7ffd66cb64a6a41",
+    "server/beatsaber_gen.py": "f413d4b522ddaf4f8c4143045ddf591dd55dbd82cf292a1a5d59655a45eaf282",
+    "server/beatsaber_levels.py": "ce27e58ec6ac2cbdb9e6a1d07a2f714f9cf05907e17c9c619c848da7ddec6f7f",
+    "server/companion.py": "ecb06dacc504b8d17c0217a7c6f43ca4944781c06c947fcdb54bcbd8752d1ada",
+    "server/genre_categories.py": "db9c317d14247788c9b401365f00e94a997229eb38ba9d1f659f5d3a6d723be5",
+    "server/genre_map.py": "883f3c67f13ca601a60f8b9dbb4f50e6d28ab90c283359d8db8778dbdeb5fa2e",
+    "server/music_bake.py": "d96f978e1c82b1a5301fbceecf5717e0c7205547efe9b76d52fdf5526e0cf04d",
+    "server/music_library.py": "6ca0d3a324f84b8c7655b26a7eddfe5ba21e1499900b7e23aaae45c2663d27eb",
+    "server/music_listened.py": "3e8e14c6fab8d1b9c6abf00a31179f7866874c0da5e6d2b5c01379dc0495d363",
+    "server/music_loudness.py": "1d08ff0e056fc8d52baa196216e1b9f6f3bbeb7971e68b5a2ecfd969361d7d9b",
+    "server/music_tempo.py": "a35aa4fb90ed1bb8a62d5d983d80f1ba368fc836745fbd1bf5b9cf974eab3d58",
+    "server/settings.py": "ff0eba382309185f6562a4dcf61aa31036497adb3ac4e17cdc1eef8a76c4a1c0",
+    "server/song_covers.py": "a955ca6ce3abd3679b7e89336dc9cccded4e81509ab0896a91a4e8004d7b204f",
+    "server/song_merge.py": "b080e858c30548fafefb671dba2c00e8660aa1a80210748e03f61bac0aa6325a",
+    "server/song_merge_report.py": "20171b732e14f6dddb9bcc2f3b5130a05063038ef8bc398d761925a58cb087ae",
+    "server/video_offsets.py": "8b05c405f5da49d2d98c9720eb76a8699ae4dea003d7ebe9cb9a01c5d30fc130",
+    "settings-music.js": "41fe4e96af2a4a198cbb2d9069bde4b7bb1c15646a1fa165b453f4442692cdb5"
+   },
+   "share_pages": {
+    "music": "music_share.html"
+   },
+   "sizes": {
+    "genres.css": 5679,
+    "genres.html": 2728,
+    "genres.js": 37248,
+    "listen_time.js": 3965,
+    "merges.html": 4314,
+    "module.js": 486,
+    "module.json": 1864,
+    "music.css": 54396,
+    "music.html": 10602,
+    "music.js": 292948,
+    "music_share.html": 4513,
+    "music_share.js": 34630,
+    "server/__init__.py": 81978,
+    "server/beat_tempo.py": 8664,
+    "server/beatsaber_gen.py": 55848,
+    "server/beatsaber_levels.py": 13544,
+    "server/companion.py": 7633,
+    "server/genre_categories.py": 9827,
+    "server/genre_map.py": 11864,
+    "server/music_bake.py": 20386,
+    "server/music_library.py": 43518,
+    "server/music_listened.py": 5417,
+    "server/music_loudness.py": 12798,
+    "server/music_tempo.py": 4731,
+    "server/settings.py": 3124,
+    "server/song_covers.py": 29315,
+    "server/song_merge.py": 53916,
+    "server/song_merge_report.py": 4363,
+    "server/video_offsets.py": 5302,
+    "settings-music.js": 3490
+   },
+   "version": "1.0.1"
+  },
+  "party": {
+   "description": "Rooms joined by an invite link: watch, listen and look through the library together, in step. Adds the room panel to the watch, music and media pages and a view-only page for guests without an account.",
+   "files": [
+    "module.json",
+    "module.js",
+    "party.js",
+    "party-qr.js",
+    "party-ui.js",
+    "party-gallery.js",
+    "party_view.js",
+    "party.css",
+    "party_view.css",
+    "party.html",
+    "party_gone.html",
+    "server/__init__.py",
+    "server/rooms.py"
+   ],
+   "id": "party",
+   "install_default": true,
+   "name": "Watch together",
+   "pages": {
+    "media.html": {
+     "after": [
+      "party.js",
+      "party-qr.js",
+      "party-ui.js",
+      "party-gallery.js"
+     ],
+     "head": [
+      "party.css"
+     ]
+    },
+    "music.html": {
+     "before": [
+      "party.js",
+      "party-qr.js",
+      "party-ui.js"
+     ],
+     "head": [
+      "party.css"
+     ]
+    },
+    "watch.html": {
+     "before": [
+      "party.js",
+      "party-qr.js",
+      "party-ui.js"
+     ],
+     "head": [
+      "party.css"
+     ]
+    }
+   },
+   "public": [
+    "party.js",
+    "party_view.js",
+    "party_view.css"
+   ],
+   "sha256": {
+    "module.js": "ca7f73dbf76d640d9e375af7039fbd7b53e4fd1d2b89f97e52185744b4c06589",
+    "module.json": "df87774d4276c709a5dd16e5b2ff51d7bc1fdeb282083ea2d21c80e95a623464",
+    "party-gallery.js": "98d210921d788c7199e9a1ae2df42720d0d2ef22607bdce6daebcc8339075b62",
+    "party-qr.js": "439ddce3943647dbef442f645fd46f07e7cc36256dadee2ba8098c6ce919e861",
+    "party-ui.js": "3d9f42b4fbae65320ad9d6ed365bc7c75a4d7a664c399ae4ec1fcc3f56b2d742",
+    "party.css": "9767e831805b3c8b1d77f5db6f63f6884d390f9a7b3568aab6f3ba9aaa5fe2d1",
+    "party.html": "2507ff0c3489e6762480b7b300fa862289ea6831818230bcc65fcf949c8d566b",
+    "party.js": "989afdb88b790cb871e0009200f5e41d6bd06fae21bbb728d463fd68bb27104b",
+    "party_gone.html": "d488499709663d152e9ee0adba198a698853a32b2266a417f1cc3fd24123cde4",
+    "party_view.css": "6999c820c650200e407dcd40f537e7b80b872c91b2e71d04f4a6e7afa81f0734",
+    "party_view.js": "746ac085d255354c97a6b2f21da65c0aa0d309572f62d02cd00316d109b927f6",
+    "server/__init__.py": "ff7a816b782a49cea3fc5e21811850a4044e0fe22a001ee143abdbfca57743b7",
+    "server/rooms.py": "2444b23ceeb2fb14e4c7224c410539b78ac48bc805e4f6ea98a5f517f9fcaf07"
+   },
+   "sizes": {
+    "module.js": 597,
+    "module.json": 1210,
+    "party-gallery.js": 10264,
+    "party-qr.js": 9370,
+    "party-ui.js": 30069,
+    "party.css": 9491,
+    "party.html": 3461,
+    "party.js": 28828,
+    "party_gone.html": 737,
+    "party_view.css": 3477,
+    "party_view.js": 17009,
+    "server/__init__.py": 18372,
+    "server/rooms.py": 33280
+   },
+   "version": "1.0.4"
+  },
+  "replica": {
+   "description": "Lets other AtriHord servers keep copies of parts of this one: your favourites and chosen folders, 3D versions included. For a laptop or headset that is often offline, a second home, or a friend who keeps a copy. Install it on both.",
+   "files": [
+    "module.json",
+    "module.js",
+    "settings-replica.js",
+    "server/__init__.py",
+    "server/common.py",
+    "server/primary.py",
+    "server/secondary.py",
+    "server/settings.py"
+   ],
+   "id": "replica",
+   "name": "Secondary servers",
+   "pages": {
+    "media.html": {
+     "before": [
+      "settings-replica.js"
+     ]
+    }
+   },
+   "sha256": {
+    "module.js": "e3a4a1bd787d2013e479e74a801a43f87ac197cb9f306a71961f8cb9acfa39ac",
+    "module.json": "90371af44a30e15047221265f0d3cf2b743baeee43fb5a1d35e83c2e1054086b",
+    "server/__init__.py": "f4160359975878f2a0b3f41eba006d22c5c5ab5a53032a80c68008f62804d378",
+    "server/common.py": "e1da3699e7ccf2509ec1cac54546cab9c34b50ac79312a120c0f7f7215a2b424",
+    "server/primary.py": "1790c0bd7abd1ace95b56936711b1d35997a5bf35c048ffe7398a9ee0925ee98",
+    "server/secondary.py": "14b29bebfeecb69b48beec133c3977d0339e67417ca442de07d11cb406093de8",
+    "server/settings.py": "6a0ff36cead33501f815406171e331ef9e7b2c8039a470d539b2a42448f6a3fa",
+    "settings-replica.js": "1d839a3196aa31bb9e7dc4d76bd078846aab4c6932192f93d1fd38fa7b2e2f25"
+   },
+   "sizes": {
+    "module.js": 350,
+    "module.json": 635,
+    "server/__init__.py": 13990,
+    "server/common.py": 2892,
+    "server/primary.py": 10300,
+    "server/secondary.py": 27360,
+    "server/settings.py": 1663,
+    "settings-replica.js": 9333
+   },
+   "version": "1.0.0"
+  },
+  "review": {
+   "description": "Finds downloaded files that do not fit the account they came from and lists them for you to keep or delete; rules you trust can move their finds to the trash without asking. Your answers show how good the rules are, and stay when the module is removed.",
+   "files": [
+    "module.json",
+    "module.js",
+    "review.js",
+    "review.css",
+    "rules.js",
+    "rules.css",
+    "server/__init__.py",
+    "server/builtin_rules.py",
+    "server/designer.py",
+    "server/files.py",
+    "server/media_review.py",
+    "server/rule_store.py",
+    "server/rules.py"
+   ],
+   "id": "review",
+   "install_default": true,
+   "name": "Review queue",
+   "pages": {
+    "media.html": {
+     "after": [
+      "review.js",
+      "rules.js"
+     ],
+     "head": [
+      "review.css",
+      "rules.css"
+     ]
+    }
+   },
+   "sha256": {
+    "module.js": "084c57d510d5365a1bc2b3d67b0ee10107c5c2da1fde951822e0f1de134aa515",
+    "module.json": "c2c55c446d4b5ce3e0f9c2e5d2db352015b1164725ea2afa6e7021d8e5dded44",
+    "review.css": "b0c45117278a992f00325791299b0c4888169e743880ebc5d28e46269e7bdc5a",
+    "review.js": "93755f34fb538857af27cf2c9357fea489a348fc70e3fd08ec763699d04f2d5f",
+    "rules.css": "0e37225e35c3d3e00fa0ebb31b1f8331c8a4b206ddcee1731c3c77fe1d35dfc9",
+    "rules.js": "31d6d126fb5e52ff32212daf6b7dbf1eae797bcf9b47049bac1098617c79c8ed",
+    "server/__init__.py": "9c71c4b12dd3140d6e064df8edb7ca54c60f26a2300325c1b1a20639e82bb067",
+    "server/builtin_rules.py": "7f7359a584541a0242f43a3dc727e9c35b500752cfb8325a13325384d121f317",
+    "server/designer.py": "04cb7862fde71986204d9eada7c5821e54dba628f41a2d5b02fec2c17e403b58",
+    "server/files.py": "7f1f8cdfde450566245b3f7d796600ed92ad49ca1be4d27acc20f62ebfc021a0",
+    "server/media_review.py": "963a5b40585d9ee6b4e17014854665520ff0fd1e22ff7c16a1a38b5b30a9b105",
+    "server/rule_store.py": "377f62cda271fbd815bc93ee0fbb9c25973e3c207bf8ed9b278e0d6de6ad2c35",
+    "server/rules.py": "22692ebdd9840949874583d0ce1d3cdbfed61ef409892f98bd5c9974fd1e830b"
+   },
+   "sizes": {
+    "module.js": 516,
+    "module.json": 883,
+    "review.css": 20164,
+    "review.js": 78838,
+    "rules.css": 14663,
+    "rules.js": 51490,
+    "server/__init__.py": 38665,
+    "server/builtin_rules.py": 13132,
+    "server/designer.py": 25118,
+    "server/files.py": 20893,
+    "server/media_review.py": 25652,
+    "server/rule_store.py": 16072,
+    "server/rules.py": 19989
+   },
+   "version": "1.1.1",
+   "worker": [
+    "tags"
+   ]
+  },
+  "stereo3d": {
+   "description": "Turns videos and pictures of the library into side-by-side 3D (plus a depth map) on the vision worker, on request, for favourites or for whole folders, and keeps them in a cache of their own. Watched in the VR viewer.",
+   "files": [
+    "module.json",
+    "module.js",
+    "stereo3d.js",
+    "settings-3d.js",
+    "server/__init__.py",
+    "server/engine.py",
+    "server/settings.py"
+   ],
+   "id": "stereo3d",
+   "install_default": true,
+   "name": "2D to 3D",
+   "pages": {
+    "media.html": {
+     "before": [
+      "stereo3d.js",
+      "settings-3d.js"
+     ]
+    },
+    "public_share.html": {
+     "before": [
+      "stereo3d.js"
+     ]
+    },
+    "vr.html": {
+     "before": [
+      "stereo3d.js"
+     ]
+    },
+    "watch.html": {
+     "before": [
+      "stereo3d.js"
+     ]
+    }
+   },
+   "public": [
+    "stereo3d.js"
+   ],
+   "sha256": {
+    "module.js": "dc045ff01055451332fb6dfacd153d00d646244fcd284c030b9f37a7e8a7541c",
+    "module.json": "6bbd73649e51140067c1d3b42a6fdc1a952e20ff0bb71b13e51b6ced817e6012",
+    "server/__init__.py": "82e64fcec7ff4e4eabf67b58ae9d2ccaf62d04b0c58930c3db76c96494c76305",
+    "server/engine.py": "b67c63d19a017b774f4cd7b7bcea4aa519d79b9b12b9693d14ab0c215fdccfe7",
+    "server/settings.py": "50f757aafe5dcd13fa2a8c10a1e03d3dbf947d80b027d9bfd86cb5f4e027aaaa",
+    "settings-3d.js": "86086e5f67bb3275b3972c53f507cfd418f5aae0ffffb19c8f23258b67f3695b",
+    "stereo3d.js": "1e0e0bf2460c0994f47eb18438a8c5847cca0d4c3bb288081cc025fcae309366"
+   },
+   "sizes": {
+    "module.js": 495,
+    "module.json": 969,
+    "server/__init__.py": 26656,
+    "server/engine.py": 82140,
+    "server/settings.py": 5483,
+    "settings-3d.js": 7326,
+    "stereo3d.js": 5810
+   },
+   "version": "1.0.3",
+   "worker": [
+    "stereo3d"
+   ],
+   "worker_extra": [
+    "stereo3d-pictures"
+   ]
+  },
+  "sync": {
+   "description": "Keeps the library up to date with the pixiv artists the account follows: downloads their new works and, slowly, whole galleries, and reads the artists' tags for the character search. Off until it is switched on in Settings. Needs PixivUtil2 with a signed-in account.",
+   "files": [
+    "module.json",
+    "module.js",
+    "settings-sync.js",
+    "server/__init__.py",
+    "server/downloads.py",
+    "server/follow.py",
+    "server/limits.py",
+    "server/pixiv.py",
+    "server/pixiv_helper.py",
+    "server/runner.py",
+    "server/settings.py",
+    "server/tags.py"
+   ],
+   "id": "sync",
+   "name": "Pixiv sync",
+   "pages": {
+    "media.html": {
+     "before": [
+      "settings-sync.js"
+     ]
+    }
+   },
+   "requires": [
+    "downloads"
+   ],
+   "sha256": {
+    "module.js": "83a7aaeb7afeae3ab51beefad3d31944e35fbe397da010e8835b04e2478b507c",
+    "module.json": "18c568b213d97d5144437c1144bcf54e61251f682027c3c357eb55a3d442cfe2",
+    "server/__init__.py": "5c3da89255cd7f0552e24bcb2898df5a53afa3846c3d2b6b75f876ddd2ae585d",
+    "server/downloads.py": "763f066b0f05013d0696d7c526066ff6450ea440add6ada92787ab25a8ea6f7f",
+    "server/follow.py": "86dc33ea4073ae1583e7287dcebb0e84d482380719aca95f9b12e4f97e9b5a8f",
+    "server/limits.py": "8ce624bb949d5f5b8d007395dc3d6a3d7de7747be4331614717dd3064e831985",
+    "server/pixiv.py": "08f6bccfe2953de7c8646ee004d49a47623ba19d79b0670dcea4bfc047ef3526",
+    "server/pixiv_helper.py": "a04856b50080ef85d52d2a05c2d387003746c673fcccf6ab2c34e73be7793654",
+    "server/runner.py": "8beab9cfe6bcfcc44fafa1adc5db825c7f9515b07c50ee30d0a025301275a8f7",
+    "server/settings.py": "7c404b658849249bf4ccc0b77c9149f9850ddd2aeb431486d4956123913bd921",
+    "server/tags.py": "d5b7d31cd951f76d7b5f0be0a14fa1131a4e0a3c5e4cdab099a7841efb87e2a9",
+    "settings-sync.js": "86f83c9458f7491081908b4d739b8039929391240b9542f316956b1ebe7aade5"
+   },
+   "sizes": {
+    "module.js": 465,
+    "module.json": 789,
+    "server/__init__.py": 4873,
+    "server/downloads.py": 1338,
+    "server/follow.py": 34031,
+    "server/limits.py": 4566,
+    "server/pixiv.py": 9599,
+    "server/pixiv_helper.py": 4574,
+    "server/runner.py": 16420,
+    "server/settings.py": 14230,
+    "server/tags.py": 20501,
+    "settings-sync.js": 4092
+   },
+   "version": "1.1.0"
+  },
+  "upscale": {
+   "description": "Makes a picture or a song's cover that somebody keeps looking at larger on the vision worker, so that it stays sharp when zoomed in, also on shared links and for the artwork of the watch site. The copies are kept in a cache of their own.",
+   "files": [
+    "module.json",
+    "module.js",
+    "upscale.js",
+    "settings-upscale.js",
+    "server/__init__.py",
+    "server/settings.py"
+   ],
+   "id": "upscale",
+   "install_default": true,
+   "name": "Live upscaling",
+   "pages": {
+    "media.html": {
+     "before": [
+      "upscale.js",
+      "settings-upscale.js"
+     ]
+    },
+    "music.html": {
+     "before": [
+      "upscale.js"
+     ]
+    },
+    "music_share.html": {
+     "before": [
+      "upscale.js"
+     ]
+    },
+    "public_share.html": {
+     "before": [
+      "upscale.js"
+     ]
+    }
+   },
+   "public": [
+    "upscale.js"
+   ],
+   "sha256": {
+    "module.js": "06ff61bb581495fb2dba70c7f07ba959135ecd425b01ef898c113db2d4f820b6",
+    "module.json": "a4708802b0a232570fa4f3e3279c19874a050bda40aa12d45b1dcf0e8f6863d7",
+    "server/__init__.py": "5987eef21212f5cf0bffe8879e073724c6e3e1c9a86a1c15d00698fc0b18ded1",
+    "server/settings.py": "c042681cd60fb2c1a81fb769d841c7b540f77bc9dab1c66d9f04808370244151",
+    "settings-upscale.js": "6ddf0aeee31a972d4184579f1f7852622383e86d01813a9a79d977a2f13dceab",
+    "upscale.js": "dcbc703131811598c2736610c23c3a255be92ef8339ec12465bf22a7ab3ebe30"
+   },
+   "sizes": {
+    "module.js": 488,
+    "module.json": 975,
+    "server/__init__.py": 81879,
+    "server/settings.py": 9488,
+    "settings-upscale.js": 2968,
+    "upscale.js": 27706
+   },
+   "version": "1.0.2",
+   "worker": [
+    "upscale"
+   ],
+   "worker_extra": [
+    "ultrasharp"
+   ]
+  },
+  "visualizer": {
+   "description": "Full-screen music visualizer for the music page: the AtriHord scene set and 127 curated MilkDrop presets (Butterchurn), chosen by the genre of the track (16 genre groups).",
+   "files": [
+    "module.json",
+    "module.js",
+    "vendor/butterchurn.min.js",
+    "design.js",
+    "scenes.js",
+    "scenes-2.js",
+    "conductor.js",
+    "strands.js",
+    "presets-curated.js",
+    "presets-genres.js",
+    "preset-tweaks.js",
+    "genres.js",
+    "visualizer.js"
+   ],
+   "id": "visualizer",
+   "install_default": true,
+   "name": "Visualizer",
+   "sha256": {
+    "conductor.js": "c11d0bba7504821c93ea8a74325e096fe625b1d201251459051a7066dabd05b3",
+    "design.js": "831d7c846069433231a3a5e2e708f1e4c82f9c62a04fe5654a01bb395b7cd401",
+    "genres.js": "95dcf3b1ec2f3773123678d4d43220d537d190cdddad146bef2319324296bf9d",
+    "module.js": "9d49c79a8b5296379c685a78b53898e58459b1551416bc54baadd75a3fcacb71",
+    "module.json": "b9841f820be03b7a789e1a44ecf709745eea7853ad776129f8c581b38d6ccf1b",
+    "preset-tweaks.js": "1532e832291c8f9c4a76a751a61420d704531514a9ee09fd5407ea0edbcf2bf2",
+    "presets-curated.js": "673278816744091da1f094526e8e223d4e644cea8375fe921318c17243588f79",
+    "presets-genres.js": "91006a4dfecde28cbac15eddaf77d2990dd992cf450e154cec497b7416333207",
+    "scenes-2.js": "b9d692db7e7b9d1b14a386662f723489ce3609ec7408b6055aa1b7c8a1260410",
+    "scenes.js": "abb4aa74a327b22be699acccb21ed466a8a33c2a34140eef7816896325faebec",
+    "strands.js": "ccb712e128e28018d37038523eb8a3e4b8f5d0695e245bcc51941d9a0f2f4b01",
+    "vendor/butterchurn.min.js": "4e67421bc18d48fac4a6ff4e69e2778f770737fbdd4e323438da154085b4818d",
+    "visualizer.js": "2a31f40bc3a27beba422642bd39f5d920db5f35d1440a31f3535f6d39efc89e7"
+   },
+   "sizes": {
+    "conductor.js": 4292,
+    "design.js": 5808,
+    "genres.js": 29116,
+    "module.js": 1631,
+    "module.json": 581,
+    "preset-tweaks.js": 15899,
+    "presets-curated.js": 62122,
+    "presets-genres.js": 842432,
+    "scenes-2.js": 64262,
+    "scenes.js": 322365,
+    "strands.js": 29258,
+    "vendor/butterchurn.min.js": 192520,
+    "visualizer.js": 32673
+   },
+   "version": "1.15.0"
+  },
+  "vr": {
+   "description": "Look at the library, single pictures and videos, the watch site and shared previews in a WebXR headset.",
+   "esm": [
+    "watch-entry.js"
+   ],
+   "files": [
+    "module.json",
+    "module.js",
+    "app.js",
+    "autoconvert.js",
+    "discovery.js",
+    "env_common.js",
+    "env_station.js",
+    "env_station_places.js",
+    "environments.js",
+    "host.js",
+    "layout.js",
+    "loader.js",
+    "logic.js",
+    "nav.js",
+    "page.js",
+    "party-vr.js",
+    "scene_cinema_centre_default.webp",
+    "scene_stars_field_default.webp",
+    "scene_station_bay_default.webp",
+    "scene_station_cinema_default.webp",
+    "scene_station_hub_default.webp",
+    "scene_station_observation_day.webp",
+    "scroll.js",
+    "search.js",
+    "settings.js",
+    "share-vr.js",
+    "sources.js",
+    "station_clouds.webp",
+    "station_sky.webp",
+    "stereo-screen.js",
+    "ui.js",
+    "vendor/three.LICENSE.txt",
+    "vendor/three.module.min.js",
+    "vr-launch.js",
+    "vr-logic.js",
+    "vr-viewer.js",
+    "vr.html",
+    "wall.js",
+    "watch-app.js",
+    "watch-entry.js",
+    "watch-logic.js"
+   ],
+   "id": "vr",
+   "install_default": true,
+   "name": "VR viewer",
+   "pages": {
+    "media.html": {
+     "before": [
+      "vr-launch.js"
+     ]
+    },
+    "public_share.html": {
+     "before": [
+      "vr-launch.js",
+      "share-vr.js"
+     ]
+    },
+    "watch.html": {
+     "after": [
+      "watch-entry.js"
+     ]
+    }
+   },
+   "public": [
+    "vr-launch.js",
+    "share-vr.js",
+    "vendor/three.module.min.js",
+    "vr-logic.js",
+    "app.js",
+    "autoconvert.js",
+    "discovery.js",
+    "env_common.js",
+    "env_station.js",
+    "env_station_places.js",
+    "environments.js",
+    "host.js",
+    "layout.js",
+    "loader.js",
+    "logic.js",
+    "nav.js",
+    "scroll.js",
+    "search.js",
+    "settings.js",
+    "sources.js",
+    "stereo-screen.js",
+    "ui.js",
+    "wall.js",
+    "scene_station_hub_default.webp",
+    "scene_station_bay_default.webp",
+    "station_clouds.webp",
+    "station_sky.webp",
+    "scene_cinema_centre_default.webp",
+    "scene_stars_field_default.webp",
+    "scene_station_cinema_default.webp",
+    "scene_station_observation_day.webp"
+   ],
+   "root_pages": [
+    "vr.html"
+   ],
+   "sha256": {
+    "app.js": "038993dba87f2af0c5028c39e64a88c104bc1a2434be606c98c5be4af4e5239c",
+    "autoconvert.js": "db64f8ffe267e9939e4da7fd0bd25b419396c593a94b8d8270b58ea60247dbce",
+    "discovery.js": "a31ff072ca02bd0bc5880e63008ca2d84bb2e586b2f96fa5ad13cfc5d305e314",
+    "env_common.js": "d388d7489cccb207bfa73834d98f287e749e98e61f2b8427b60b428db022f928",
+    "env_station.js": "bf9217aca913ee5a63968f8ebecd02fe1fdf1081dfeba2082e807433b1f40c2c",
+    "env_station_places.js": "a6e1e1b323a6422bf4a0bb5fcdb8bc41b81b8728954f436d8631d4f03450891b",
+    "environments.js": "3e6120fbf41fb1a82b3addc7b2000a457a8eb0c6ebcca660f276c930d79bb3e1",
+    "host.js": "5a3c08095cadb672283e23c50b8dce072b3d081705c4e6da857295a70691f14f",
+    "layout.js": "b2150f5762a0a89050143933d6181402e7471669ccc4c4fbf69b3a92ef4240f4",
+    "loader.js": "16377afedfe527d2cde51bbb20560972bc40145a597057cc398fbdc655a57367",
+    "logic.js": "0a517251222f99c6503a383e9cf2a568a336882d70a00df648331838bd6640c8",
+    "module.js": "c759a3d1db7de650be92e016fa7c8b785d7ccc53c6e40a3f8240e45ac4ee362a",
+    "module.json": "7bc0660efb4c16506b9d6d1d9b3a76822c8ea5ebf824a4db30456e3395c03ea4",
+    "nav.js": "1612d163be8a55c70569731d92d2bb7a32f619c51f428e1b46fe0d8d097e17c7",
+    "page.js": "69f30b9809e6fd4de50dc938ece552a91abb25e6ad5afafbfa83b74dc1177a36",
+    "party-vr.js": "975584927908b57ccf045dc62a4c096921f3c637045305a3b145125cbba063f5",
+    "scene_cinema_centre_default.webp": "3c0ff1f01fa2d827a39b589906d48d624cf3cc485b5b432ac5919cbd85046afe",
+    "scene_stars_field_default.webp": "913a338235a3118026c5e3d185871e78ed680aed0af0600eaa0e1a1d784a0418",
+    "scene_station_bay_default.webp": "dc1298257c4fa8f38ca3f9cd2effbe756dfb1229083ac269f397e1f4a66317de",
+    "scene_station_cinema_default.webp": "624b51f3fb54840aecc1dba5b84bca454fdb653ea159185e6f247f486b79789f",
+    "scene_station_hub_default.webp": "cd1c1e7a12e0fffff85d4134fa6ad45c12315c7f89fe4d2b35b2aee4abed6252",
+    "scene_station_observation_day.webp": "6518eb7a819f74cc98a3f14768d4069a93e90aab612260fd0f585493177c0e6f",
+    "scroll.js": "4ed957b3313779a5239ab0daf90838ad0909a249fbfad41f5e8d0c2ea050a31d",
+    "search.js": "c239168da0f088ba6fbe34bb34ada5b15da4b92845a701072dc98a0b5792562c",
+    "settings.js": "1cc7dbfb409daf7dd88e986e08f5bef8798df0c6e620930d65b02efa3c3a3ffe",
+    "share-vr.js": "2fdf16588861cd3f4b99df493e67983912db62b963f25d2b273aaa79b71e181b",
+    "sources.js": "6475ab0bf8eff040c275eadaaef1a80e7fd9b2bed75aa69e716feefdb6641306",
+    "station_clouds.webp": "e65ab92246ae6830110452d2e2e9c2cda5faf47c508bc231ffdc0bbda01006fc",
+    "station_sky.webp": "08a3fbb8cbadd82cb3f49d45e4170cfe4ae2ff108acd0d1d2cef347cbc8ecbad",
+    "stereo-screen.js": "56982c049d58cf364d05092a6b87d610d96a96954703d1c0583d1b4df9026057",
+    "ui.js": "b8fcd1b5b71a654865b4d1293ae90139a01baee27a8b218882d44976a42de340",
+    "vendor/three.LICENSE.txt": "4c40a1ef62450b857c3b2aaf294936304cd552d965fbcd9d32d4c5bcf4ba4454",
+    "vendor/three.module.min.js": "08fd7545d13d2c7fb65ab691530a802dafefd638596501854f267d0fb13c39e7",
+    "vr-launch.js": "7a75dcb320586211f62b2f8a3a348610b1d373636c40a41e1ad9d0b44de4c454",
+    "vr-logic.js": "2093391a69447184f4d279cb918bf1b33f7c53f646db695a075a0869770d87a3",
+    "vr-viewer.js": "69e8587b4ff7a057cd4a00d87b29763563bcce9414c3def7df09ff63c5eafff2",
+    "vr.html": "de7f44f4dc175110482f1e5b6e628a18743b31be78e826e03601561e66428a7d",
+    "wall.js": "f059ecb2a3b0356892b6bec77b58c53f6a760d6dec6f5e6fbc5b05fa96d78fa0",
+    "watch-app.js": "80be859d5fc20a2a3fed9aa37f6650b370d912e4a14ca3b64cdb5ba719f92e29",
+    "watch-entry.js": "629507e9f48090f5d3827e3f08ed68d8f1319e8b101c71382789f1fba83b6f6c",
+    "watch-logic.js": "0afefa0b3822582c94132a7610ebcc0af20177a0b24984d1c987a6d506983ffd"
+   },
+   "sizes": {
+    "app.js": 100863,
+    "autoconvert.js": 5123,
+    "discovery.js": 6234,
+    "env_common.js": 12215,
+    "env_station.js": 56480,
+    "env_station_places.js": 36541,
+    "environments.js": 13179,
+    "host.js": 24859,
+    "layout.js": 8575,
+    "loader.js": 7186,
+    "logic.js": 33871,
+    "module.js": 511,
+    "module.json": 2265,
+    "nav.js": 6647,
+    "page.js": 10363,
+    "party-vr.js": 22825,
+    "scene_cinema_centre_default.webp": 6166,
+    "scene_stars_field_default.webp": 2544,
+    "scene_station_bay_default.webp": 2946,
+    "scene_station_cinema_default.webp": 5776,
+    "scene_station_hub_default.webp": 5698,
+    "scene_station_observation_day.webp": 7126,
+    "scroll.js": 4073,
+    "search.js": 26163,
+    "settings.js": 25453,
+    "share-vr.js": 5064,
+    "sources.js": 13657,
+    "station_clouds.webp": 107462,
+    "station_sky.webp": 118530,
+    "stereo-screen.js": 45633,
+    "ui.js": 15794,
+    "vendor/three.LICENSE.txt": 1081,
+    "vendor/three.module.min.js": 691648,
+    "vr-launch.js": 5084,
+    "vr-logic.js": 13359,
+    "vr-viewer.js": 1554,
+    "vr.html": 6089,
+    "wall.js": 23514,
+    "watch-app.js": 64298,
+    "watch-entry.js": 2666,
+    "watch-logic.js": 17297
+   },
+   "version": "1.1.0"
+  },
+  "watch": {
+   "description": "Movies and series out of your libraries, at /watch or on a host name of its own: artwork, cast and ratings from TMDb and IMDb, continue watching for every account, and a button that skips intros and outros.",
+   "files": [
+    "module.json",
+    "module.js",
+    "watch.html",
+    "watch.js",
+    "watch.css",
+    "settings-watch.js",
+    "settings-watch.css",
+    "server/__init__.py",
+    "server/watch_library.py",
+    "server/watch_metadata.py",
+    "server/watch_skip.py"
+   ],
+   "hosts": {
+    "watch": "watch.html"
+   },
+   "id": "watch",
+   "install_default": true,
+   "name": "Watch site",
+   "pages": {
+    "media.html": {
+     "before": [
+      "settings-watch.js"
+     ],
+     "head": [
+      "settings-watch.css"
+     ]
+    },
+    "watch.html": {
+     "after": [
+      "watch.js"
+     ],
+     "head": [
+      "watch.css"
+     ]
+    }
+   },
+   "root_pages": [
+    "watch.html"
+   ],
+   "sha256": {
+    "module.js": "848728bce7a542288b7389b5fd532ff273d22546da16710edf6ff49937d75aaa",
+    "module.json": "1b4cf6abb6fb7d1bf10df47eec151fddde63c776b19e10306ba7a7a44fb32068",
+    "server/__init__.py": "8a535d37597d85560e7449942c208373b413443ab6aa14dffb84e56a9e07aaa8",
+    "server/watch_library.py": "01ecd3a147f1aca2da20b3a5adc8fd5f2abd09c3f59222c85c2c6df62329ec08",
+    "server/watch_metadata.py": "52262d3d24d18047c5c302bb013f5a19618817f6dd4471637612aa3eda027ba2",
+    "server/watch_skip.py": "20d18b32ce0bbcaa1db6d5bd0438f2a26f9b6d74705f2460b53dcd0751dfadf6",
+    "settings-watch.css": "372cd2bd047a653b52404f43e09d4492dddcd0e3cf9bfc5585b9fab81a3173c1",
+    "settings-watch.js": "37dee865cafcf97548bba0beb878628d22c7a6a7fd3fed30a0fd961806a86163",
+    "watch.css": "ca0dc5e51339ee8d15f42981b6c740c9152c291f43507ff92b91d394c6c66789",
+    "watch.html": "75031d4030ede932f516c09cc26b74713db761054ff8efe2945530a42bb6cbad",
+    "watch.js": "66dc0e3f1cdfdd7d51ef1140bb3be2b777c3ca62985dbd2d2efcd74cabd3476f"
+   },
+   "sizes": {
+    "module.js": 479,
+    "module.json": 944,
+    "server/__init__.py": 31361,
+    "server/watch_library.py": 35651,
+    "server/watch_metadata.py": 42581,
+    "server/watch_skip.py": 19117,
+    "settings-watch.css": 785,
+    "settings-watch.js": 15772,
+    "watch.css": 29907,
+    "watch.html": 4358,
+    "watch.js": 67747
+   },
+   "version": "1.0.0"
+  }
+ }
+}
