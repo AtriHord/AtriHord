@@ -2342,6 +2342,11 @@
           radioAllow(Q.radio));
       },
       changed: () => { renderQueue(); saveQueue(); prefetchNext(); },
+      current: () => { const s = current(); return s ? s.i : -1; },
+      // What was played lately, oldest first.
+      recent: () => ME.events.slice(-200).map((e) => LIB.byRef.get(e[0])).filter((i) => i !== undefined),
+      // A radio from this song: the queue the drive mood can steer.
+      start: (i) => startRadio(radioFor('song', LIB.songs[i].ref)),
     });
   }
 

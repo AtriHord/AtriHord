@@ -5,7 +5,7 @@ window.AtriModules = window.AtriModules || {};
 window.AtriModules.music = {
   id: 'music',
   name: 'Music',
-  version: '1.0.2',
+  version: '1.0.3',
   files: [],
   entry: null,
 };
