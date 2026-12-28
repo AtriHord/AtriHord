@@ -33,6 +33,7 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -540,7 +541,8 @@ def _shared_names():
 def _song_merged(res, entry):
     """What the server keeps about files, after one merge: the trashed name
     leaves the AI index's search, a name that took the kept file's extension
-    keeps its favourites, and the retitled file's cached covers go."""
+    keeps its favourites, the retitled file's cached covers go, and a kept
+    file that became a copy of ours keeps its record of the baked loudness."""
     if res.get("trashed"):
         ai_index_trashed([(res["trashed"][0], res["trashed"][1])], True)
     moves = res.get("moves") or {}
@@ -553,6 +555,12 @@ def _song_merged(res, entry):
                 if old in by_root.get(r, ()):
                     set_favorite(user, r, new, True)
                     set_favorite(user, r, old, False)
+    if res.get("before"):
+        try:
+            full = resolve_media_path(*entry["keep"])
+            music_baker().manifest.move(music_bake.inode_key(res["before"]), music_bake.inode_key(os.stat(full)), full)
+        except (OSError, sqlite3.Error) as exc:
+            print(f"[Warning] music: the loudness record of {entry['keep'][1]} did not follow: {exc}", flush=True)
     if res.get("retagged") and res.get("before"):
         try:
             music_forget_cover(resolve_media_path(*entry["keep"]), res["before"])

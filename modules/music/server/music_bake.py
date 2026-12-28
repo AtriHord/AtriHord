@@ -31,6 +31,7 @@ Originals: a full copy per inode under ORIGINALS_DIR (outside every root, so
 nothing lists it), made before the first change. `restore` writes it back
 into the inode. State lives in a small sqlite manifest.
 """
+import filecmp
 import os
 import shutil
 import sqlite3
@@ -190,24 +191,40 @@ def _set_mtime(path, atime_ns, mtime_ns):
 
 # -------------------------------------------------------------------- re-encode
 
+def audio_seconds(path):
+    """How long the sound of a file is, or None when it has none that reads."""
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+                              "stream=codec_name:format=duration", "-of", "csv=p=0", path],
+                             capture_output=True, text=True, errors="replace", timeout=120).stdout.split()
+        return float(out[1]) if len(out) == 2 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
 def reencode_with_gain(src, path, db, ffmpeg="ffmpeg", tmp_dir=None):
-    """`src` (the untouched original) re-encoded to AAC with `db` applied,
-    cover and tags kept, written into `path`'s inode. Raises on failure
-    (`path` is untouched then)."""
+    """The sound of `src` (the untouched original) re-encoded to AAC with `db`
+    applied, written into `path`'s inode. Tags and cover are the ones `path`
+    has now: a song may have been renamed or given another cover since its
+    original was put aside. Raises on failure (`path` is untouched then)."""
     tmp_dir = tmp_dir or os.path.dirname(path)
     tmp = os.path.join(tmp_dir, ".bake-%d-%s" % (os.getpid(), os.path.basename(path)))
     head = ["nice", "-n", "15", "ionice", "-c", "3",
-            ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", src,
-            "-map", "0:a:0"]
+            ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", src]
     # An .mka stays Matroska (its AAC was there before; the server remuxes
     # .mka for playback as it always did); everything else is MP4.
     fmt = (["-f", "matroska"] if path.lower().endswith(".mka")
            else ["-movflags", "+faststart", "-f", "mp4"])
-    audio = ["-map_metadata", "0", "-c:a", "aac", "-b:a", AAC_BITRATE, "-af", "volume=%.2fdB" % db] + fmt + [tmp]
+    audio = ["-c:a", "aac", "-b:a", AAC_BITRATE, "-af", "volume=%.2fdB" % db] + fmt + [tmp]
     # With the cover first; a cover ffmpeg cannot carry (an empty or broken
     # picture stream: "No JPEG data found") was unusable anyway, so then without.
-    tries = [head + ["-map", "0:v?", "-c:v", "copy", "-disposition:v", "attached_pic"] + audio,
-             head + ["-vn"] + audio]
+    # The original's own tags only when the file as it is now cannot be read.
+    now = head + ["-i", path, "-map", "0:a:0", "-map_metadata", "1"]
+    then = head + ["-map", "0:a:0", "-map_metadata", "0"]
+    cover = ["-c:v", "copy", "-disposition:v", "attached_pic"]
+    tries = [then + ["-map", "0:v?"] + cover + audio, then + ["-vn"] + audio]
+    if audio_seconds(path):
+        tries = [now + ["-map", "1:v?"] + cover + audio, now + ["-vn"] + audio] + tries
     try:
         for cmd in tries:
             p = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
@@ -273,6 +290,20 @@ class Manifest:
         marks = ",".join("?" for _ in row)
         with self.lock, self._db() as db:
             db.execute("INSERT OR REPLACE INTO baked (%s) VALUES (%s)" % (cols, marks), tuple(row.values()))
+
+    def move(self, old_inode, new_inode, path):
+        """A song's file was replaced by a copy of itself (another inode, the
+        same sound): what is known about it follows. True when there was a row."""
+        row = self.get(old_inode)
+        if not row or old_inode == new_inode:
+            return False
+        self.put({**row, "inode": new_inode, "path": path})
+        self.drop(old_inode)
+        return True
+
+    def drop(self, inode):
+        with self.lock, self._db() as db:
+            db.execute("DELETE FROM baked WHERE inode=?", (inode,))
 
     def all(self, state=None):
         with self.lock, self._db() as db:
@@ -410,6 +441,19 @@ class Baker:
         rel = os.path.splitdrive(os.path.abspath(full))[1].lstrip("/\\")
         return os.path.join(self.originals_dir, rel)
 
+    @staticmethod
+    def _of_this_file(row, full):
+        """Whether a record is about the file that has its inode now: a deleted
+        song's number goes to a new file sooner or later, and baking that one
+        from the deleted song's original would turn it into the other song."""
+        if row["state"] != "baked":
+            return True                     # cut off half way: the original is what counts
+        if row["method"] == "header":
+            head = read_header_gain(full)
+            return head is not None and abs(head - (row["orig_head"] or 0.0) - (row["gain"] or 0.0)) < 0.02
+        now, then = audio_seconds(full), audio_seconds(row["original"])
+        return now is None or then is None or abs(now - then) < 0.5
+
     def bake(self, full, value, target, paths=None):
         """Bake one file; returns the gain baked, or None when nothing was done."""
         st = os.stat(full)
@@ -418,6 +462,12 @@ class Baker:
             return None
         g, orig, row = plan
         k = inode_key(st)
+        if row and not self._of_this_file(row, full):
+            self.manifest.drop(k)
+            plan = self.plan_one(full, st, value, target)
+            if plan is None:
+                return None
+            g, orig, row = plan
         if row is None:
             ext = os.path.splitext(full)[1].lower()
             method = "reencode" if ext in REENCODE_EXTS else "header"
@@ -432,6 +482,12 @@ class Baker:
                 return None
             backup = self.original_path(full)
             os.makedirs(os.path.dirname(backup), exist_ok=True)
+            # An original already there belongs to another file that had this
+            # name: `orig` was measured on THIS one, so this one is the source.
+            stem, ext = os.path.splitext(backup)
+            n = 2
+            while os.path.exists(backup) and not filecmp.cmp(backup, full, shallow=False):
+                backup, n = "%s (%d)%s" % (stem, n, ext), n + 1
             if not os.path.exists(backup):
                 tmp = backup + ".part"
                 shutil.copy2(full, tmp)

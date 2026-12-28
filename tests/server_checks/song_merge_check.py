@@ -10,11 +10,13 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import types
 
 BASE = os.environ.get("ATRIHORD_DIR") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SERVER = os.path.abspath(sys.argv[1])
@@ -245,10 +247,22 @@ ns = {
     "invalidate_media_caches": lambda: calls.__setitem__("invalidate", calls["invalidate"] + 1),
     "music_catalog": lambda force=False: calls.__setitem__("rebuild", calls["rebuild"] + 1),
 }
+bake = music("music_bake")
+manifest = bake.Manifest(os.path.join(tmp, "music_bake.sqlite"))
+ns.update(sqlite3=sqlite3, music_bake=bake, music_baker=lambda: types.SimpleNamespace(manifest=manifest))
 ns["downloads_busy"] = lambda: ns["busy"][0]
 for name in ("song_merge_enabled", "maybe_merge_songs", "_shared_names", "_song_merged", "_song_merge_round", "_proposals_read",
              "_proposals_write", "_proposal_id", "_song_merge_propose"):
     exec(compile(ast.Module(body=[defs[name]], type_ignores=[]), PART, "exec"), ns)
+
+# A kept file of another user becomes a copy of ours, another inode: the record of its baked loudness follows.
+was, now = os.stat(full("remix")), os.stat(full("sakura"))
+manifest.put({"inode": bake.inode_key(was), "path": "old", "original": "kept", "method": "reencode", "at": 0, "state": "baked"})
+ns["_song_merged"]({"before": was}, {"keep": ["downloads", P["sakura"]]})
+row = manifest.get(bake.inode_key(now))
+check("server: a replaced file keeps its loudness record", row and row["original"] == "kept" and row["path"] == full("sakura")
+      and manifest.get(bake.inode_key(was)) is None, row)
+manifest.drop(bake.inode_key(now))
 
 
 def wait_round():
