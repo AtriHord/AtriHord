@@ -1,5 +1,5 @@
 {
- "commit": "c388ac6cc6d96d81d6dd37400c6261331481c088",
+ "commit": "444075286f2c695975c4bae4fb6377b78c2a714f",
  "files": {
   ".gitattributes": {
    "exec": false,
@@ -58,7 +58,7 @@
   },
   "VERSION": {
    "exec": false,
-   "sha256": "6cf4e084b47f33c9b02ef79279d157833868f8f70514169a768be353ee328fea",
+   "sha256": "c62a5cc61ac4525935753f5ec284c0a052a4b1da4b3a3580dce2b7d77a2154ae",
    "size": 6
   },
   "WHAT_BELONGS_WHERE.md": {
@@ -288,12 +288,22 @@
   },
   "modules/index.json": {
    "exec": false,
-   "sha256": "b8d90369459d5c5a57d506fa37e9733c5116db09ddcc095e94da8dffdad641fc",
-   "size": 2105
+   "sha256": "fc11453c4da55b7e7122a23a76ac73f1a362f7b299ba4e0e324de2f4844cba9d",
+   "size": 2237
   },
   "modules/index.json.sig": {
    "exec": false,
-   "sha256": "aa4790e4a87c34a7e7ba4acd69b411bb1bffaf23c740456470ed81502235abef",
+   "sha256": "5d3bce30fc7d41261349ee66f7c022beb65d3876eac36aa1fd6f88efb729b29d",
+   "size": 89
+  },
+  "modules/index2.json": {
+   "exec": false,
+   "sha256": "859999663bc3eee003e2dc8eb8d31842f10bf7c46ad2838a790eeb200386a114",
+   "size": 34339
+  },
+  "modules/index2.json.sig": {
+   "exec": false,
+   "sha256": "b7eade916b3f140bc062167149b864f6038933b788351e52367cb9b5679ac6bc",
    "size": 89
   },
   "modules/interp/interp.js": {
@@ -1383,8 +1393,8 @@
   },
   "tests/server_checks/module_manager_check.py": {
    "exec": false,
-   "sha256": "3c72c023d7fabb51431ab9e6dca5a5b061942001a42c591256b47465b3c58d3c",
-   "size": 25559
+   "sha256": "04553b1049c3b50231862df08907fd439ca97658828ecd7e35ab0bc108dc673d",
+   "size": 25624
   },
   "tests/server_checks/module_part.py": {
    "exec": false,
@@ -2438,7 +2448,7 @@
   }
  },
  "format": 1,
- "generated": "2026-12-28T11:34:39Z",
+ "generated": "2026-12-28T11:48:09Z",
  "system": [
   {
    "command": null,
@@ -2453,5 +2463,5 @@
    "package": "git"
   }
  ],
- "version": "1.2.1"
+ "version": "1.2.2"
 }
