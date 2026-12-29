@@ -1,5 +1,5 @@
 {
- "commit": "b463d34be509bf4e42df35ee2cc962d13091cf71",
+ "commit": "c4619dcce77661b658161b8d4695dfb9b0bf4a3c",
  "files": {
   ".gitattributes": {
    "exec": false,
@@ -38,8 +38,8 @@
   },
   "README.md": {
    "exec": false,
-   "sha256": "8d71e47551b419f50fe2a67ade8253c4c85e9695babbf2996bab85e6984fcadd",
-   "size": 21537
+   "sha256": "6f86f4c8ebd396c1057572546aa442acc08a6e3541706223c9d2d6566cc1b75a",
+   "size": 21540
   },
   "SECURITY.md": {
    "exec": false,
@@ -58,8 +58,8 @@
   },
   "VERSION": {
    "exec": false,
-   "sha256": "c8d83c2672c5e397ce16a2ee275ac45917002b9b36765f77d99f31bdf81ee828",
-   "size": 6
+   "sha256": "4304275f30e076c76abdc0f280f0fdd5537f1ac700953ba1908e29a64d531919",
+   "size": 7
   },
   "WHAT_BELONGS_WHERE.md": {
    "exec": false,
@@ -288,18 +288,18 @@
   },
   "modules/emoji/module.js": {
    "exec": false,
-   "sha256": "fe3ead3a4e197cb7e64df038ccfd159bf86ccf7d1276cea6c90d3deeb1fdb5d0",
-   "size": 293
+   "sha256": "517774a37df21aded0ce984d65e10583cb4858f7b3ca1f1647dd26b522cddd87",
+   "size": 299
   },
   "modules/emoji/module.json": {
    "exec": false,
-   "sha256": "ac1c396a76b78d9bc381fdc3a73da902cf3a43e2e210347efc8ca3397da40203",
-   "size": 480
+   "sha256": "b4db62e5402435a7facf42b225808755afa30ef48da8f45c0dead450a783ec57",
+   "size": 497
   },
   "modules/emoji/server/__init__.py": {
    "exec": false,
-   "sha256": "bfa11cbe54a8cd38f93b4331ccd18c44eb7e2c1958c258de5906762e91a5e439",
-   "size": 29592
+   "sha256": "58acae829998ed314250d18599b7b595f618b72b2f996f0e7b089377b0ef180d",
+   "size": 29599
   },
   "modules/emoji/server/render.py": {
    "exec": false,
@@ -313,22 +313,22 @@
   },
   "modules/index.json": {
    "exec": false,
-   "sha256": "fe7a603e46084581289dd1d31c6353eab4d29c0a9656e1887e5e10c292819d80",
+   "sha256": "89e9c6b94829fa9b1319a5c00b86dca2ad6c09627d0595facaa06e8a9491a7a1",
    "size": 2237
   },
   "modules/index.json.sig": {
    "exec": false,
-   "sha256": "7eea9d9cc6b8db6821bebb545928a3006b4fe99fa4a69c718ef9eb1d1d5eee9d",
+   "sha256": "3c1f0543608e024dc7e6b7bb3387a07c43a67efc60a25e84f470da80ec8e4fb6",
    "size": 89
   },
   "modules/index2.json": {
    "exec": false,
-   "sha256": "f473581521de64866a2389bb7f41c00cbbc54552e9607e2b0eb478a4fc04e29c",
-   "size": 35626
+   "sha256": "baf1e53532eac16168157901d1ceed0289fa2417f5bf36cb86cbc5e5dcc88887",
+   "size": 35643
   },
   "modules/index2.json.sig": {
    "exec": false,
-   "sha256": "ed104cbca381e65d7b726fe8d1803e9f34235f4c0be1a8eb5f5558bd47603574",
+   "sha256": "32a3221e79615efd2d890cdffafa7dc8f22df8e9b4e0eb65ccb8a83f451f2a4f",
    "size": 89
   },
   "modules/interp/interp.js": {
@@ -1313,8 +1313,8 @@
   },
   "tests/server_checks/emoji_check.py": {
    "exec": false,
-   "sha256": "fbfa55141b033e82ed2bfeb5bae1017398bd3170da3e9532ad930da7c54e92be",
-   "size": 34324
+   "sha256": "ef037362521d6f580767f410c5fa66e888c7710cc3492d16ef4130407a9bec0c",
+   "size": 34358
   },
   "tests/server_checks/extractor_check.py": {
    "exec": false,
@@ -2493,7 +2493,7 @@
   }
  },
  "format": 1,
- "generated": "2026-12-29T16:12:09Z",
+ "generated": "2026-12-29T16:51:59Z",
  "system": [
   {
    "command": null,
@@ -2508,5 +2508,5 @@
    "package": "git"
   }
  ],
- "version": "1.2.9"
+ "version": "1.2.10"
 }
