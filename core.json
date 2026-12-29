@@ -1,5 +1,5 @@
 {
- "commit": "0b75a48a15a5c5f2e51c0ad09c3272f3d9fc0b2b",
+ "commit": "b463d34be509bf4e42df35ee2cc962d13091cf71",
  "files": {
   ".gitattributes": {
    "exec": false,
@@ -38,8 +38,8 @@
   },
   "README.md": {
    "exec": false,
-   "sha256": "473f6219fbf0409bebee3189ea907a99d409c7377c9df7a32e0567b2f6328800",
-   "size": 21330
+   "sha256": "8d71e47551b419f50fe2a67ade8253c4c85e9695babbf2996bab85e6984fcadd",
+   "size": 21537
   },
   "SECURITY.md": {
    "exec": false,
@@ -58,7 +58,7 @@
   },
   "VERSION": {
    "exec": false,
-   "sha256": "d2d31534641da01801512a3ec793bc8d57132d4cefa19a5fb503e8995f39eb8f",
+   "sha256": "c8d83c2672c5e397ce16a2ee275ac45917002b9b36765f77d99f31bdf81ee828",
    "size": 6
   },
   "WHAT_BELONGS_WHERE.md": {
@@ -286,24 +286,49 @@
    "sha256": "250a7d1339ef158d1321b0e9675fef2ef3140a4187393367fef0eb1b1da05886",
    "size": 3002
   },
+  "modules/emoji/module.js": {
+   "exec": false,
+   "sha256": "fe3ead3a4e197cb7e64df038ccfd159bf86ccf7d1276cea6c90d3deeb1fdb5d0",
+   "size": 293
+  },
+  "modules/emoji/module.json": {
+   "exec": false,
+   "sha256": "ac1c396a76b78d9bc381fdc3a73da902cf3a43e2e210347efc8ca3397da40203",
+   "size": 480
+  },
+  "modules/emoji/server/__init__.py": {
+   "exec": false,
+   "sha256": "bfa11cbe54a8cd38f93b4331ccd18c44eb7e2c1958c258de5906762e91a5e439",
+   "size": 29592
+  },
+  "modules/emoji/server/render.py": {
+   "exec": false,
+   "sha256": "ebea64123286d42fa25960ae492bfe02ff531a03ed2c6d02daade3ab42469df9",
+   "size": 11977
+  },
+  "modules/emoji/server/store.py": {
+   "exec": false,
+   "sha256": "4f276a624b26e1d7efb9de0be41db0737dad9152eba0b33c507ca689b3447130",
+   "size": 4271
+  },
   "modules/index.json": {
    "exec": false,
-   "sha256": "fd6ace415b5b509d186c56353bb1436516a3019e5d3e92bf4fc72a8dd214d204",
+   "sha256": "fe7a603e46084581289dd1d31c6353eab4d29c0a9656e1887e5e10c292819d80",
    "size": 2237
   },
   "modules/index.json.sig": {
    "exec": false,
-   "sha256": "4527a0e2425f3247b1b7bc4966e7517419252057c5137847c2291dece66d2557",
+   "sha256": "7eea9d9cc6b8db6821bebb545928a3006b4fe99fa4a69c718ef9eb1d1d5eee9d",
    "size": 89
   },
   "modules/index2.json": {
    "exec": false,
-   "sha256": "c9485d3b86f1e1bd48abeeda342fdf2bd364a2ffe42926e34a7f7c8b20bbe77c",
-   "size": 34499
+   "sha256": "f473581521de64866a2389bb7f41c00cbbc54552e9607e2b0eb478a4fc04e29c",
+   "size": 35626
   },
   "modules/index2.json.sig": {
    "exec": false,
-   "sha256": "730925b4debc65517e07ab3402f5793fd4efdfbfcbd71d0823c4228d1b54a8a8",
+   "sha256": "ed104cbca381e65d7b726fe8d1803e9f34235f4c0be1a8eb5f5558bd47603574",
    "size": 89
   },
   "modules/interp/interp.js": {
@@ -1178,8 +1203,8 @@
   },
   "server.py": {
    "exec": false,
-   "sha256": "af052e9542ab8837b8d5fc4ea12cefa0d21c4cdc619a850c11f494638160e070",
-   "size": 502856
+   "sha256": "3fd7579fd9a8bdfedee4064b38ab96a4d6e7ec91146516cd95c7146baced294f",
+   "size": 503262
   },
   "setup_vr_share.sh": {
    "exec": false,
@@ -1285,6 +1310,11 @@
    "exec": false,
    "sha256": "5e969d553af47df050e64a2be72753497bdfa46544862165f3d21e239c5b220f",
    "size": 12808
+  },
+  "tests/server_checks/emoji_check.py": {
+   "exec": false,
+   "sha256": "fbfa55141b033e82ed2bfeb5bae1017398bd3170da3e9532ad930da7c54e92be",
+   "size": 34324
   },
   "tests/server_checks/extractor_check.py": {
    "exec": false,
@@ -1528,8 +1558,8 @@
   },
   "tests/server_checks/run_all.sh": {
    "exec": false,
-   "sha256": "0fb86bb69290546bf96c1544ab7c4843be71918a141a34768a5178f1344a4fd5",
-   "size": 5562
+   "sha256": "f2043ddf76cf7ffa88e4c9d0c7a741cd4c5700bce3da12cd736a4cccd3735f70",
+   "size": 5603
   },
   "tests/server_checks/safecover_check.py": {
    "exec": false,
@@ -2463,7 +2493,7 @@
   }
  },
  "format": 1,
- "generated": "2026-12-29T13:15:06Z",
+ "generated": "2026-12-29T16:12:09Z",
  "system": [
   {
    "command": null,
@@ -2478,5 +2508,5 @@
    "package": "git"
   }
  ],
- "version": "1.2.8"
+ "version": "1.2.9"
 }
