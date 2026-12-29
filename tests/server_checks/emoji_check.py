@@ -509,27 +509,27 @@ disc((200, 200), (1, 2, 3, 255)).save(buf, "PNG")
 data = buf.getvalue()
 resp = upload(data, "My Emoji.png", name="mine", aliases="one,two", source="favorites", mtime="1600000000000")
 up = resp.get_json()
-saved = os.path.join(downloads, "emoji", "My Emoji.png")
-check("upload: saved in the emoji folder and added", resp.status_code == 201 and up["path"] == "emoji/My Emoji.png"
+saved = os.path.join(downloads, "Reactions", "My Emoji.png")
+check("upload: saved in its folder and added", resp.status_code == 201 and up["path"] == "Reactions/My Emoji.png"
       and up["root"] == "downloads" and up["aliases"] == ["one", "two"] and os.path.getsize(saved) == len(data)
       and abs(os.path.getmtime(saved) - 1600000000) < 2, (resp.status_code, up))
 resp = upload(data, "My Emoji.png", name="mine")
 check("the same upload again: the same entry, no second file", resp.status_code == 200
-      and resp.get_json()["id"] == up["id"] and os.listdir(os.path.join(downloads, "emoji")) == ["My Emoji.png"],
-      (resp.data, os.listdir(os.path.join(downloads, "emoji"))))
+      and resp.get_json()["id"] == up["id"] and os.listdir(os.path.join(downloads, "Reactions")) == ["My Emoji.png"],
+      (resp.data, os.listdir(os.path.join(downloads, "Reactions"))))
 check("uploaded: made", wait(up["id"])[up["id"]]["ready"])
 check("the listings are told", until(lambda: "caches" in CHANGED, 30), CHANGED)
 os.remove(saved)
 resp = upload(data, "again.png")
 check("its file gone: the upload brings it back under the same id", resp.status_code == 200
-      and resp.get_json()["id"] == up["id"] and resp.get_json()["path"] == "emoji/again.png", resp.data)
+      and resp.get_json()["id"] == up["id"] and resp.get_json()["path"] == "Reactions/again.png", resp.data)
 other = io.BytesIO()
 disc((200, 200), (4, 5, 6, 255)).save(other, "PNG")
 resp = upload(other.getvalue(), "My Emoji.png", name="mine")
 check("upload with a taken name: 409, nothing saved", resp.status_code == 409
-      and os.listdir(os.path.join(downloads, "emoji")) == ["again.png"], os.listdir(os.path.join(downloads, "emoji")))
+      and os.listdir(os.path.join(downloads, "Reactions")) == ["again.png"], os.listdir(os.path.join(downloads, "Reactions")))
 resp = upload(other.getvalue(), "../../..\\escape.png")
-check("an upload's name is one name", resp.status_code == 201 and resp.get_json()["path"] == "emoji/escape.png",
+check("an upload's name is one name", resp.status_code == 201 and resp.get_json()["path"] == "Reactions/escape.png",
       resp.data)
 for filename in ("x.svg", "x.html", "x.mp3", "...", "noext"):
     resp = upload(b"<svg/>", filename)
@@ -542,8 +542,8 @@ check("not multipart", client.post("/api/emoji/upload", data=b"x", headers=key("
 names()["MAX_REQUEST_BYTES"] = 100
 check("too large: 413", upload(data, "big.png").status_code == 413)
 names()["MAX_REQUEST_BYTES"] = 10 ** 9
-check("no temp files are left", sorted(os.listdir(os.path.join(downloads, "emoji"))) == ["again.png", "escape.png"],
-      os.listdir(os.path.join(downloads, "emoji")))
+check("no temp files are left", sorted(os.listdir(os.path.join(downloads, "Reactions"))) == ["again.png", "escape.png"],
+      os.listdir(os.path.join(downloads, "Reactions")))
 
 # ---- delete -------------------------------------------------------------------------------------------------------
 resp = client.delete("/api/emoji/" + red["id"], headers=key("ann-full"))

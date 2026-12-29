@@ -1,4 +1,4 @@
-"""Emoji links: pictures and short clips of the library under public links that a chat shows as the picture itself,
+"""Reaction links: pictures and short clips of the library under public links that a chat shows as the picture itself,
 for a companion picker app. The app holds the whole list in memory and searches it itself; this is where the list and
 the links come from.
 
@@ -6,7 +6,7 @@ For the app (X-API-Key or a sign-in; each account sees and changes only its own 
   GET    /api/emoji/index                      {rev, count, entries}, with an ETag (If-None-Match -> 304)
   POST   /api/emoji                            {root, path, name?, aliases?, source?}   a file of the library
   POST   /api/emoji/upload                     multipart, one "file" and name?, aliases?, source?, mtime? (admins, as
-                                               every upload); it is kept in the folder "emoji" of the main library
+                                               every upload); it is kept in the folder "Reactions" of the main library
   POST   /api/emoji/import                     {root, folder, source?}: every picture and video below a folder, in the
   GET    /api/emoji/import                     background; how far that is
   PATCH  /api/emoji/<id>                       {name?, aliases?, source?}
@@ -52,7 +52,7 @@ NAMES = ("BASE_DIR", "DEFAULT_ROOT_ID", "UPLOAD_ALLOWED_EXTS", "UPLOAD_MIN_FREE_
          "request_date_rescan", "resolve_media_path", "root_visible_to")
 routes = module_host.Routes()
 
-UPLOAD_FOLDER = "emoji"                     # in the main library
+UPLOAD_FOLDER = "Reactions"                 # in the main library
 MAX_FILE_BYTES = 256 * 1024 ** 2            # of one emoji
 MAX_REQUEST_BYTES = MAX_FILE_BYTES + 1024 * 1024
 WORKERS = 2
