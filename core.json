@@ -1,5 +1,5 @@
 {
- "commit": "f4f17354c20d42ec8a6ca84a51d2bf12898ca044",
+ "commit": "058de894e3e32ade43144640dd0f1591e03a1423",
  "files": {
   ".gitattributes": {
    "exec": false,
@@ -38,8 +38,8 @@
   },
   "README.md": {
    "exec": false,
-   "sha256": "b906951db94d5d680cda395305c73c934c923f56d3f11c4289d8828cd4a1dd2a",
-   "size": 21290
+   "sha256": "473f6219fbf0409bebee3189ea907a99d409c7377c9df7a32e0567b2f6328800",
+   "size": 21330
   },
   "SECURITY.md": {
    "exec": false,
@@ -58,7 +58,7 @@
   },
   "VERSION": {
    "exec": false,
-   "sha256": "5844ffcc346f89c07b13ba7596bfb3788ed73f4755e541182d7822d43b7c7a24",
+   "sha256": "d9e8e8429c6a7d0b965e4fac26a5efff7103f055faa98cceb5bd4731fd24603a",
    "size": 6
   },
   "WHAT_BELONGS_WHERE.md": {
@@ -288,22 +288,22 @@
   },
   "modules/index.json": {
    "exec": false,
-   "sha256": "d3f58b9e1d5603df8feaa39bcb84229003e6bbd0fad30a9828f24bdb82b40dc4",
+   "sha256": "3e9e15c18f668357cbd157fa3d44a1ae97201142faf489ce9006aded403996bc",
    "size": 2237
   },
   "modules/index.json.sig": {
    "exec": false,
-   "sha256": "d274c4f57e0147732cb6cbc6495cc8baae35ebf3ca8d6752a9a28284f89c361e",
+   "sha256": "bab2de65a6c9d4144676a1d579fe6c2bdfb1a5486718449a9826cb9abb12183b",
    "size": 89
   },
   "modules/index2.json": {
    "exec": false,
-   "sha256": "7d779459c97685d5eb8ccf87ebd86569d535f08a3bdd4f5d16484940d2b86fd7",
+   "sha256": "5ebe85db633e653c5528fda7785272461af3b9aee5401226ab908cc77d4fe853",
    "size": 34499
   },
   "modules/index2.json.sig": {
    "exec": false,
-   "sha256": "e3fb895990508fbf5565c5f0113dc9ca414e6ff798f235dee0ab0d5936c15f7f",
+   "sha256": "889c49f12118d0e5bf2a7451e61458fe2e1aa45fbb6f52275b610e0c3aea2202",
    "size": 89
   },
   "modules/interp/interp.js": {
@@ -563,18 +563,18 @@
   },
   "modules/replica/module.js": {
    "exec": false,
-   "sha256": "e3a4a1bd787d2013e479e74a801a43f87ac197cb9f306a71961f8cb9acfa39ac",
+   "sha256": "ffe8dbf041debb5a40153fb504e9b49acdc501aa944c03c6cf0723315f2574d6",
    "size": 350
   },
   "modules/replica/module.json": {
    "exec": false,
-   "sha256": "90371af44a30e15047221265f0d3cf2b743baeee43fb5a1d35e83c2e1054086b",
+   "sha256": "344cb5d3d3b9af71ece66a3a014d2adfdd662d24aa1d4f97bdebdb1a30b055b0",
    "size": 635
   },
   "modules/replica/server/__init__.py": {
    "exec": false,
-   "sha256": "f4160359975878f2a0b3f41eba006d22c5c5ab5a53032a80c68008f62804d378",
-   "size": 13990
+   "sha256": "e9125556434483bcf7127f067c8b1d7dd76c381a43c634b28cc7b0acb1785d4d",
+   "size": 14052
   },
   "modules/replica/server/common.py": {
    "exec": false,
@@ -588,18 +588,18 @@
   },
   "modules/replica/server/secondary.py": {
    "exec": false,
-   "sha256": "14b29bebfeecb69b48beec133c3977d0339e67417ca442de07d11cb406093de8",
-   "size": 27360
+   "sha256": "8060b5a3b5d215e3e14fb137562abab9601ab5d7d01432112d8900fa700a9890",
+   "size": 27437
   },
   "modules/replica/server/settings.py": {
    "exec": false,
-   "sha256": "6a0ff36cead33501f815406171e331ef9e7b2c8039a470d539b2a42448f6a3fa",
-   "size": 1663
+   "sha256": "a4c009edd9c019a03486ae31657090bc3f69c3e3ef1c3fe6f633ad5844e8ef39",
+   "size": 2017
   },
   "modules/replica/settings-replica.js": {
    "exec": false,
-   "sha256": "1d839a3196aa31bb9e7dc4d76bd078846aab4c6932192f93d1fd38fa7b2e2f25",
-   "size": 9333
+   "sha256": "d8e38e0d713d4d7dcfbfc3987591e3855c5c2ab6397176bd33342fee0cb20620",
+   "size": 9451
   },
   "modules/review/module.js": {
    "exec": false,
@@ -1503,8 +1503,8 @@
   },
   "tests/server_checks/replica_check.py": {
    "exec": false,
-   "sha256": "61dc9c87f031c7a76f6e8df90254866e173eb08d4f4150e1fa2e4cdc35e527c0",
-   "size": 27917
+   "sha256": "3912c0a8f5f5a14724d83c2d9cada51143469f50013c2903c68718569c85218f",
+   "size": 29401
   },
   "tests/server_checks/restart_check.py": {
    "exec": false,
@@ -2288,8 +2288,8 @@
   },
   "web_files/css/main.css": {
    "exec": false,
-   "sha256": "660db0c06061f393b56dafa6c4c60c5b85440a31ca9a88b545748b19bc881724",
-   "size": 91493
+   "sha256": "f00489bfed01194644ba367b7b30a57aace395e7d4a1f0f77018a8baa5c4e9a9",
+   "size": 91541
   },
   "web_files/css/media-next.css": {
    "exec": false,
@@ -2333,8 +2333,8 @@
   },
   "web_files/js/media.js": {
    "exec": false,
-   "sha256": "b876feb8b134aeb0723bacc395b7787cbcf7127d515155ae6c6f331112e028cc",
-   "size": 176252
+   "sha256": "b99c98fd0f20c1b64ccf351077fbe75a1575eddd6adec2694f98a3e69b3c0551",
+   "size": 178708
   },
   "web_files/js/modules.js": {
    "exec": false,
@@ -2458,7 +2458,7 @@
   }
  },
  "format": 1,
- "generated": "2026-12-28T19:29:01Z",
+ "generated": "2026-12-29T08:23:43Z",
  "system": [
   {
    "command": null,
@@ -2473,5 +2473,5 @@
    "package": "git"
   }
  ],
- "version": "1.2.6"
+ "version": "1.2.7"
 }
