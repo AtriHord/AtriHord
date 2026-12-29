@@ -1,5 +1,5 @@
 {
- "commit": "058de894e3e32ade43144640dd0f1591e03a1423",
+ "commit": "0b75a48a15a5c5f2e51c0ad09c3272f3d9fc0b2b",
  "files": {
   ".gitattributes": {
    "exec": false,
@@ -58,7 +58,7 @@
   },
   "VERSION": {
    "exec": false,
-   "sha256": "d9e8e8429c6a7d0b965e4fac26a5efff7103f055faa98cceb5bd4731fd24603a",
+   "sha256": "d2d31534641da01801512a3ec793bc8d57132d4cefa19a5fb503e8995f39eb8f",
    "size": 6
   },
   "WHAT_BELONGS_WHERE.md": {
@@ -288,22 +288,22 @@
   },
   "modules/index.json": {
    "exec": false,
-   "sha256": "3e9e15c18f668357cbd157fa3d44a1ae97201142faf489ce9006aded403996bc",
+   "sha256": "fd6ace415b5b509d186c56353bb1436516a3019e5d3e92bf4fc72a8dd214d204",
    "size": 2237
   },
   "modules/index.json.sig": {
    "exec": false,
-   "sha256": "bab2de65a6c9d4144676a1d579fe6c2bdfb1a5486718449a9826cb9abb12183b",
+   "sha256": "4527a0e2425f3247b1b7bc4966e7517419252057c5137847c2291dece66d2557",
    "size": 89
   },
   "modules/index2.json": {
    "exec": false,
-   "sha256": "5ebe85db633e653c5528fda7785272461af3b9aee5401226ab908cc77d4fe853",
+   "sha256": "c9485d3b86f1e1bd48abeeda342fdf2bd364a2ffe42926e34a7f7c8b20bbe77c",
    "size": 34499
   },
   "modules/index2.json.sig": {
    "exec": false,
-   "sha256": "889c49f12118d0e5bf2a7451e61458fe2e1aa45fbb6f52275b610e0c3aea2202",
+   "sha256": "730925b4debc65517e07ab3402f5793fd4efdfbfcbd71d0823c4228d1b54a8a8",
    "size": 89
   },
   "modules/interp/interp.js": {
@@ -668,12 +668,12 @@
   },
   "modules/stereo3d/module.js": {
    "exec": false,
-   "sha256": "dc045ff01055451332fb6dfacd153d00d646244fcd284c030b9f37a7e8a7541c",
+   "sha256": "b37d381dc6cbcfdb7abb65617ecf12f354c2ff3e67cad34d60599d27092315a4",
    "size": 495
   },
   "modules/stereo3d/module.json": {
    "exec": false,
-   "sha256": "6bbd73649e51140067c1d3b42a6fdc1a952e20ff0bb71b13e51b6ced817e6012",
+   "sha256": "565f5a6470ec31896a7fa409be6128afeb0d6f654a3b4170c584e892b84f43da",
    "size": 969
   },
   "modules/stereo3d/server/__init__.py": {
@@ -683,8 +683,8 @@
   },
   "modules/stereo3d/server/engine.py": {
    "exec": false,
-   "sha256": "b67c63d19a017b774f4cd7b7bcea4aa519d79b9b12b9693d14ab0c215fdccfe7",
-   "size": 82140
+   "sha256": "b1123b4a7ec321b9876639e6cedbc0b2b94b5da15cf55124ccac7ef45591538d",
+   "size": 82245
   },
   "modules/stereo3d/server/settings.py": {
    "exec": false,
@@ -908,17 +908,17 @@
   },
   "modules/vr/logic.js": {
    "exec": false,
-   "sha256": "0a517251222f99c6503a383e9cf2a568a336882d70a00df648331838bd6640c8",
-   "size": 33871
+   "sha256": "a5f35ece4494fc068f042ac6e74504b0ef0c72c48948765fcb0eb3d0fc63e9f5",
+   "size": 34466
   },
   "modules/vr/module.js": {
    "exec": false,
-   "sha256": "c759a3d1db7de650be92e016fa7c8b785d7ccc53c6e40a3f8240e45ac4ee362a",
+   "sha256": "0da76b503e7fc5bdd1586a5956edaab0dd5af9e826a2be462ba691f382f14600",
    "size": 511
   },
   "modules/vr/module.json": {
    "exec": false,
-   "sha256": "7bc0660efb4c16506b9d6d1d9b3a76822c8ea5ebf824a4db30456e3395c03ea4",
+   "sha256": "f6ff6c99a9ab64800a8ef376462e94597e2c344e9a974df56e001fecfcf55e1c",
    "size": 2265
   },
   "modules/vr/nav.js": {
@@ -1003,8 +1003,8 @@
   },
   "modules/vr/stereo-screen.js": {
    "exec": false,
-   "sha256": "56982c049d58cf364d05092a6b87d610d96a96954703d1c0583d1b4df9026057",
-   "size": 45633
+   "sha256": "ecb8cfd52349be75618cd2b2e0b441fa541d95d5d8a85237a0a7c25b8234c4a8",
+   "size": 45649
   },
   "modules/vr/ui.js": {
    "exec": false,
@@ -1598,8 +1598,8 @@
   },
   "tests/server_checks/stereo3d_check.py": {
    "exec": false,
-   "sha256": "f29cae757f7415a86e12522007902b532580a2cc02e572bc87622f23792f1be7",
-   "size": 110777
+   "sha256": "b06cd235e8b50223f3bc1c60e004b395c49aa54cbf44b583e00e9dbad57b0318",
+   "size": 111253
   },
   "tests/server_checks/stitch_check.py": {
    "exec": false,
@@ -1910,6 +1910,11 @@
    "exec": false,
    "sha256": "e0484efed4f27a3502d1610085f11fafa64e1fd281663fb7a2e09837979f56d2",
    "size": 3017
+  },
+  "tests/ui/vr_display_check.mjs": {
+   "exec": false,
+   "sha256": "c61118dd327e45f6d3006d6c0384713f16942bd71b9b44afc80cc5092c1c9c44",
+   "size": 1285
   },
   "tests/ui/vr_env_preview.html": {
    "exec": false,
@@ -2458,7 +2463,7 @@
   }
  },
  "format": 1,
- "generated": "2026-12-29T08:23:43Z",
+ "generated": "2026-12-29T13:15:06Z",
  "system": [
   {
    "command": null,
@@ -2473,5 +2478,5 @@
    "package": "git"
   }
  ],
- "version": "1.2.7"
+ "version": "1.2.8"
 }
