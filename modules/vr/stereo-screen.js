@@ -360,7 +360,7 @@ function makeContent(item, renderer) {
       // track of the original and reads its subtitles). onTracks: the app's dock and panel follow the choices.
       const MT = globalThis.MediaTracks;
       if (item.srcPath && MT && typeof MT.attach === "function") {
-        c.tracks = MT.attach(v, { root: item.srcRoot || "", path: item.srcPath, alwaysStream: mode === "sbs", onChange: (s) => {
+        c.tracks = MT.attach(v, { root: item.srcRoot || "", path: item.srcPath, alwaysStream: mode === "sbs" && !item.native, onChange: (s) => {
           if (c.subs) c.subs.key = null;
           if (typeof c.onTracks === "function") c.onTracks(s);
         } });

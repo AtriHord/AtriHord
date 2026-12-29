@@ -190,6 +190,9 @@ export function sourceTitle(source, item) {
   }
 }
 
+// Full_SBS only: a half-width or VR180 file would need another shape or projection.
+const FULL_SBS_NAME = /(?<![a-z0-9])full[ _-]?sbs(?![a-z0-9])/i;
+
 // What an item puts on the screen: the converted side-by-side file when there is one, else the original (2D).
 // -> { mode: "sbs" | "mono", url, kind, eyeW, eyeH, key, name }
 export function itemDisplay(item) {
@@ -199,6 +202,10 @@ export function itemDisplay(item) {
   if (st && st.state === "done" && st.sbs_url) {
     // srcRoot/srcPath: the 2D original, whose audio and subtitle tracks the 3D copy plays with (js/tracks-core.js)
     return { mode: "sbs", url: st.sbs_url, kind: st.kind || it.kind, eyeW: st.eye_w, eyeH: st.eye_h, key: st.key, name: it.name, fps: st.fps || 0, sourceFps: st.source_fps || 0, interpolated: !!st.interpolated, codec: "hevc", srcRoot: it.root, srcPath: it.path };
+  }
+  // A file that is already full side-by-side says so in its name: shown in 3D as it is, with its own sound.
+  if (FULL_SBS_NAME.test(baseName(it.path))) {
+    return { mode: "sbs", native: true, url: it.url || fileUrl(it.root, it.path), kind: it.kind, eyeW: 0, eyeH: 0, key: it.key || `${it.root}|${it.path}`, name: it.name, fps: it.fps || 0, sourceFps: 0, interpolated: false, codec: it.codec || "", srcRoot: it.root, srcPath: it.path };
   }
   return { mode: "mono", url: it.url || fileUrl(it.root, it.path), kind: it.kind, eyeW: 0, eyeH: 0, key: it.key || `${it.root}|${it.path}`, name: it.name, fps: it.fps || 0, sourceFps: 0, interpolated: false, codec: it.codec || "", turn: it.rotate || 0, srcRoot: it.root, srcPath: it.path };
 }

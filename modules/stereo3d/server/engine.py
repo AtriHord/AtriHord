@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from stereo_names import is_native_3d, kind_of  # noqa: F401 - is_native_3d is used by __init__.py
+from stereo_names import is_native_3d, kind_of
 
 LANE_MANUAL, LANE_FAVORITE, LANE_VIEWING = "manual", "favorite", "viewing"
 # User, 2026-10-18: "when a video is intro/outro is cut for non-new downloads, re-do the
@@ -607,6 +607,8 @@ class Service:
         kind = kind_of(path)
         if kind is None:
             return dict(out, status="skipped", reason="only videos and pictures can be made 3D")
+        if is_native_3d(path):      # already stereo by its name: no lane may convert it
+            return dict(out, status="skipped", reason="already 3D")
         full = self.resolve_fn(root, path)
         ver = file_version(full) if full else None
         if ver is None:

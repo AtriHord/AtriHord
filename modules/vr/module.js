@@ -6,7 +6,7 @@ window.AtriModules = window.AtriModules || {};
 window.AtriModules.vr = {
   id: 'vr',
   name: 'VR viewer',
-  version: '1.1.0',
+  version: '1.1.1',
   files: [],
   entry: null,
 };

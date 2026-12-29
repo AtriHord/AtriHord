@@ -392,6 +392,12 @@ fav_dup = svc.request("downloads", "f_new.mp4", stereo3d.LANE_FAVORITE, "alice")
 check("queue: a favourite request for a queued favourite is a duplicate", fav_dup["status"] == "duplicate")
 sk = svc.request("downloads", "song.mp3")
 sk2 = svc.request("downloads", "gone.mp4")
+for rel in ("n/Recording_Full_SBS.mp4", "n/pic full-sbs.jpg"):
+    media("downloads", rel)
+native = [svc.request("downloads", rel, lane) for rel in ("n/Recording_Full_SBS.mp4", "n/pic full-sbs.jpg")
+          for lane in (stereo3d.LANE_MANUAL, stereo3d.LANE_FAVORITE, stereo3d.LANE_VIEWING, stereo3d.LANE_REDO)]
+check("a file that is 3D already is not converted, whoever asks",
+      all(r["status"] == "skipped" and r["reason"] == "already 3D" for r in native), str(native))
 sk3 = svc.request("nowhere", "m1.mp4")
 check("request: audio / missing file / unknown root are skipped with a reason",
       all(x["status"] == "skipped" and x["reason"] for x in (sk, sk2, sk3)), (sk, sk2, sk3))
