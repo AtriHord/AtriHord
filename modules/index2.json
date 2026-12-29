@@ -1,6 +1,6 @@
 {
  "format": 2,
- "generated": "2026-12-29T13:14:08Z",
+ "generated": "2026-12-29T16:11:23Z",
  "modules": {
   "downloads": {
    "description": "Fetches videos, music and pictures from links into the library: YouTube and YouTube Music playlists, Twitter / X, Pixiv, Instagram, Bluesky and others. Has a queue per site and keeps yt-dlp and gallery-dl up to date.",
@@ -67,6 +67,33 @@
     "server/youtube_rate_limit_guard.py": 3002
    },
    "version": "1.0.1"
+  },
+  "emoji": {
+   "description": "Pictures and short clips from your library as emojis: each gets a public link that a chat shows as the picture, in a few small sizes. For a companion picker app that searches them by name, caption, tags, characters and text in the picture. The links need no sign-in.",
+   "files": [
+    "module.json",
+    "module.js",
+    "server/__init__.py",
+    "server/render.py",
+    "server/store.py"
+   ],
+   "id": "emoji",
+   "name": "Emoji links",
+   "sha256": {
+    "module.js": "fe3ead3a4e197cb7e64df038ccfd159bf86ccf7d1276cea6c90d3deeb1fdb5d0",
+    "module.json": "ac1c396a76b78d9bc381fdc3a73da902cf3a43e2e210347efc8ca3397da40203",
+    "server/__init__.py": "bfa11cbe54a8cd38f93b4331ccd18c44eb7e2c1958c258de5906762e91a5e439",
+    "server/render.py": "ebea64123286d42fa25960ae492bfe02ff531a03ed2c6d02daade3ab42469df9",
+    "server/store.py": "4f276a624b26e1d7efb9de0be41db0737dad9152eba0b33c507ca689b3447130"
+   },
+   "sizes": {
+    "module.js": 293,
+    "module.json": 480,
+    "server/__init__.py": 29592,
+    "server/render.py": 11977,
+    "server/store.py": 4271
+   },
+   "version": "1.0.0"
   },
   "interp": {
    "description": "Plays videos at the frame rate of the viewer's screen: the vision worker makes the in-between frames (Lossless Scaling frame generation) and keeps them for the next time. Each viewer turns it on in the player.",

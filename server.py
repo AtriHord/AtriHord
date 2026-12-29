@@ -11093,6 +11093,14 @@ MODULES = module_host.Host(app, BASE_DIR, restart=RESTART, settings=module_host.
     "ensure_root": ensure_root,
     "set_favorites": set_favorites,
     "request_date_rescan": request_date_rescan,
+    # emoji links (modules/emoji): an upload of its own, with the rules of media_upload
+    "UPLOAD_ALLOWED_EXTS": UPLOAD_ALLOWED_EXTS,
+    "UPLOAD_MIN_FREE_BYTES": UPLOAD_MIN_FREE_BYTES,
+    "UPLOAD_TEMP_PREFIX": UPLOAD_TEMP_PREFIX,
+    "UPLOAD_TEMP_SUFFIX": UPLOAD_TEMP_SUFFIX,
+    "_upload_clean_name": _upload_clean_name,
+    "_upload_disk_free": _upload_disk_free,
+    "_upload_place": _upload_place,
 })
 MODULES.load_all()
 

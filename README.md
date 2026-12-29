@@ -81,6 +81,7 @@ PixivUtil2's `config.ini`); they are git-ignored and never leave your machine.
 | Smooth motion (`interp`) | Plays videos at the frame rate of the viewer's screen | vision worker: `interp`, with the Lossless Scaling file |
 | Live upscaling (`upscale`) | Makes a picture or cover that somebody keeps looking at larger, so that it stays sharp | vision worker: `upscale` (optional: `ultrasharp`) |
 | Secondary servers (`replica`) | Other AtriHord servers (a laptop, a headset, a friend's) keep copies of your favourites and chosen folders of this one ([below](#secondary-servers-optional)) | on both servers |
+| Emoji links (`emoji`) | Pictures and short clips of the library get a public link that a chat shows as the picture, in a few sizes, for a companion picker app. The links need no sign-in | Pillow, FFmpeg |
 | Review queue (`review`) | Lists downloaded files that do not fit the account they came from, for you to keep or delete; rules you design and try in a dry run can trash by themselves | vision worker: `tags` |
 
 A server without a module does not have its feature at all: no page, no menu entry, no background work.
