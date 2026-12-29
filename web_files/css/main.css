@@ -1107,6 +1107,7 @@ body.advanced-mode .advanced-layout {
 .recent-media-scroll .media-empty {
   text-align: center;
 }
+.media-load-failed .btn { margin-top: 0.6rem; }
 
 .media-grid {
   display: grid;

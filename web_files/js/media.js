@@ -2014,6 +2014,41 @@ function initSorting() {
 // Recently Downloaded (below the folder browser) - lazy-loaded strip
 // -------------------------------------------------------------------
 
+/* A page of a list that did not load. The line stays until the viewer acts:
+   retrying by itself showed and hid "Loading..." at the end of the list, which
+   moved the scroll position, which asked again - the page jumped several times
+   a second for as long as the requests failed (2026-12-29). A sign-in that ran
+   out answers with a redirect to the sign-in page, which only a page load can
+   follow; requests are sent with redirect: 'manual' so that it can be told
+   from a lost connection. */
+function showLoadFailed(loadingEl, signedOut, retry) {
+  clearLoadFailed(loadingEl);
+  const box = document.createElement('div');
+  box.className = 'media-load-failed media-empty';
+  box.setAttribute('role', 'status');
+  const text = document.createElement('div');
+  text.textContent = signedOut ? 'You have been signed out.' : 'Could not load more.';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn';
+  btn.textContent = signedOut ? 'Sign in' : 'Try again';
+  btn.addEventListener('click', () => {
+    if (signedOut) { window.location.reload(); return; }
+    clearLoadFailed(loadingEl);
+    retry();
+  });
+  box.append(text, btn);
+  loadingEl.after(box);
+}
+
+function clearLoadFailed(loadingEl) {
+  const next = loadingEl.nextElementSibling;
+  if (next && next.classList.contains('media-load-failed')) next.remove();
+}
+
+const loadFailed = (loadingEl) => !!loadingEl.nextElementSibling
+  && loadingEl.nextElementSibling.classList.contains('media-load-failed');
+
 let recentMediaItems = [];
 let recentMediaOffset = 0;
 let recentMediaLoading = false;
@@ -2029,11 +2064,12 @@ function resetRecentMedia() {
   document.getElementById('recentMediaGrid').replaceChildren();
   document.getElementById('recentMediaEmpty').style.display = 'none';
   document.getElementById('recentMediaEnd').style.display = 'none';
+  clearLoadFailed(document.getElementById('recentMediaLoading'));
   loadMoreRecentMedia();
 }
 
 async function loadMoreRecentMedia() {
-  if (recentMediaLoading || !recentMediaHasMore) return;
+  if (recentMediaLoading || !recentMediaHasMore || loadFailed(document.getElementById('recentMediaLoading'))) return;
   recentMediaLoading = true;
   const generation = recentMediaGeneration;
   const loadingEl = document.getElementById('recentMediaLoading');
@@ -2041,16 +2077,18 @@ async function loadMoreRecentMedia() {
   const emptyEl = document.getElementById('recentMediaEmpty');
   loadingEl.style.display = 'block';
   endEl.style.display = 'none';
+  const failed = (signedOut) => showLoadFailed(loadingEl, signedOut, loadMoreRecentMedia);
 
   try {
     const query = filterQuery();
-    const res = await fetch(`/api/media/recent?offset=${recentMediaOffset}&limit=40${query ? '&' + query : ''}`);
+    const res = await fetch(`/api/media/recent?offset=${recentMediaOffset}&limit=40${query ? '&' + query : ''}`, { redirect: 'manual' });
     if (generation !== recentMediaGeneration) return;
+    if (res.type === 'opaqueredirect') return failed(true);
     if (res.status === 401) {
       window.location.reload();
       return;
     }
-    if (!res.ok) return;
+    if (!res.ok) return failed(false);
     const data = await res.json();
     if (generation !== recentMediaGeneration) return;
     const grid = document.getElementById('recentMediaGrid');
@@ -2060,7 +2098,8 @@ async function loadMoreRecentMedia() {
     }
     scheduleGalleryLayout(grid);
     recentMediaOffset += data.items.length;
-    recentMediaHasMore = !!data.has_more;
+    // An empty page is the end: asking for the same offset again gives the same answer.
+    recentMediaHasMore = !!data.has_more && data.items.length > 0;
     if (recentMediaItems.length === 0) {
       emptyEl.textContent = query ? 'No recent media matches these filters.' : 'Nothing downloaded yet.';
       emptyEl.style.display = 'block';
@@ -2068,7 +2107,7 @@ async function loadMoreRecentMedia() {
       endEl.style.display = 'block';
     }
   } catch (e) {
-    // Leave the page retryable on the next scroll after a failed request.
+    if (generation === recentMediaGeneration) failed(false);
   } finally {
     // An older request must not change the new filter's loading state.
     if (generation === recentMediaGeneration) {
@@ -2324,6 +2363,7 @@ function fillSearchResults() {
 
 async function loadMoreSearchResults() {
   if (searchLoading || !searchHasMore || (!searchQuery && !hasSubject())) return;
+  if (loadFailed(document.getElementById('searchResultsLoading'))) return;
   searchLoading = true;
   const generation = searchGeneration;
 
@@ -2332,31 +2372,37 @@ async function loadMoreSearchResults() {
   const emptyEl = document.getElementById('searchResultsEmpty');
   loadingEl.style.display = 'block';
   endEl.style.display = 'none';
+  const failed = (signedOut) => {
+    loadingEl.style.display = 'none';
+    searchLoading = false;
+    showLoadFailed(loadingEl, signedOut, loadMoreSearchResults);
+  };
 
   let res;
   try {
     const ff = filterQuery();
-    res = await fetch(`/api/media/search?q=${encodeURIComponent(searchQuery)}&mode=${encodeURIComponent(searchMode)}${activeTag ? '&tag=' + encodeURIComponent(activeTag) : ''}${activePerson ? '&person=' + encodeURIComponent(activePerson) : ''}${activeFavorites ? '&favorites=1' : ''}${hasSubject() ? '&narrow=1' : ''}&offset=${searchOffset}&limit=40` + (ff ? '&' + ff : ''));
+    res = await fetch(`/api/media/search?q=${encodeURIComponent(searchQuery)}&mode=${encodeURIComponent(searchMode)}${activeTag ? '&tag=' + encodeURIComponent(activeTag) : ''}${activePerson ? '&person=' + encodeURIComponent(activePerson) : ''}${activeFavorites ? '&favorites=1' : ''}${hasSubject() ? '&narrow=1' : ''}&offset=${searchOffset}&limit=40` + (ff ? '&' + ff : ''), { redirect: 'manual' });
   } catch (e) {
-    if (generation !== searchGeneration) return;
-    loadingEl.style.display = 'none';
-    searchLoading = false;
+    if (generation === searchGeneration) failed(false);
     return;
   }
   // A newer search owns the grid, the counters and searchLoading now.
   if (generation !== searchGeneration) return;
 
+  if (res.type === 'opaqueredirect') return failed(true);
   if (res.status === 401) {
     window.location.reload();
     return;
   }
-  if (!res.ok) {
-    loadingEl.style.display = 'none';
-    searchLoading = false;
+  if (!res.ok) return failed(false);
+
+  let data;
+  try {
+    data = await res.json();
+  } catch (e) {
+    if (generation === searchGeneration) failed(false);
     return;
   }
-
-  const data = await res.json();
   if (generation !== searchGeneration) return;
   if (typeof data.total === 'number') searchTotal = data.total;
   if (data.everything) searchNote();
@@ -2378,7 +2424,9 @@ async function loadMoreSearchResults() {
   }
   scheduleGalleryLayout(grid);
 
-  searchOffset += data.items.length;
+  // By what was asked for, not by what came: files that are gone are left out
+  // of a page, and a page of only those asked for itself again for ever.
+  searchOffset += data.limit || 40;
   searchHasMore = !!data.has_more;
   searchLoading = false;
   loadingEl.style.display = 'none';
@@ -3525,6 +3573,7 @@ function runSearch(query) {
   document.getElementById('searchResultsGrid').innerHTML = '';
   document.getElementById('searchResultsEmpty').style.display = 'none';
   document.getElementById('searchResultsEnd').style.display = 'none';
+  clearLoadFailed(document.getElementById('searchResultsLoading'));
   return loadMoreSearchResults();
 }
 
