@@ -4,7 +4,7 @@ window.AtriModules = window.AtriModules || {};
 window.AtriModules.replica = {
   id: 'replica',
   name: 'Secondary servers',
-  version: '1.0.0',
+  version: '1.0.1',
   files: [],
   entry: null,
 };

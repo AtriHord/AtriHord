@@ -388,6 +388,31 @@ bad = [{"root": "r", "path": x, "size": 1, "mtime_ns": 1, "version": "1"} for x 
 bad += [dict(bad[0], path="x", root="../r"), dict(bad[0], path="x", parts=[["../x.jpg", 1]]), dict(bad[0], path="x", size=-1), {"root": "r"}]
 check("a primary cannot name a place outside", all(raises(part.package.common.ReplicaError, Entry.from_json, x) for x in bad))
 
+# ============================================================ only favourites
+put(LIB, "only/liked.jpg", 700)
+put(LIB, "only/other.jpg", 700)
+put(LIB, "elsewhere/liked.jpg", 700)
+before = {r: dict(p) for r, p in FAVS[USERS[0]["username"]].items()}
+FAVS[USERS[0]["username"]] = {"downloads": {"only/liked.jpg": 5.0, "elsewhere/liked.jpg": 6.0}}
+o = Second("o", KEY)
+o.engine.connection.save(folders=[{"root": "downloads", "path": "only", "name": "only"}])
+o.sync()
+every = ["elsewhere/liked.jpg", "only/liked.jpg", "only/other.jpg"]
+names = lambda: sorted(p for p in every if os.path.exists(o.file(p)))      # noqa: E731
+check("off: the chosen folders and the favourites", names() == every, names())
+o.settings["only_favorites"] = True
+got = o.sync()
+check("only favourites: the rest of the folder goes, nothing is fetched twice", names() == every[:2] and got == [], (names(), got))
+check("... and the choice of folders is kept", [f["path"] for f in o.engine.connection.folders] == ["only"])
+check("... also when favourites beside folders were switched off", o.engine.selections(dict(o.settings, favorites=False)) == [{"kind": "favorites"}])
+o.settings["only_favorites"] = False
+o.sync()
+check("off again: the folder comes back", names() == every, names())
+check("the settings page is told", web.get("/api/settings/replica", headers=admin).get_json()["only_favorites"] is False)
+FAVS[USERS[0]["username"]] = before
+for rel in every:
+    os.remove(os.path.join(LIB, *rel.split("/")))
+
 # ============================================================ transfers that break off, restarts, space
 put(LIB, "big/film.mp4", 5_000_000)
 c = Second("c", KEY, favorites=False)

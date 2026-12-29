@@ -178,7 +178,7 @@ weeks: it always asks, the primary never calls it, and it catches up when both a
 1. Install the module `replica` on both, and `stereo3d` on both if 3D versions shall come along. Restart them.
 2. On the primary: Settings → Secondary servers → Add secondary. Copy the key; it is shown once. The secondary sees what your
    account sees, can only read, and stops working when you remove it there.
-3. On the secondary: Settings → Secondary servers → the primary's address and the key. Choose folders, or only the favourites.
+3. On the secondary: Settings → Secondary servers → the primary's address and the key. Choose folders (the favourites come along), or switch on "Sync only favorites".
 
 Copies are libraries of their own there ("Downloads (copy)"). They follow the primary: what is deleted, or no longer chosen,
 goes from the copies too. So a secondary helps when the primary's disk

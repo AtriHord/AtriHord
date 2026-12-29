@@ -44,7 +44,7 @@ async function renderReplica(view, kit) {
       s.no_room ? h('p', { class: 'settings-warning' }, `No space for ${fmtNumber(s.no_room)} file(s).`) : null,
       s.problems.length ? h('details', {}, h('summary', {}, `${s.problems.length} problem(s)`),
         h('ul', {}, s.problems.map((t) => h('li', {}, t)))) : null,
-      data.account ? null : h('p', { class: 'settings-warning' }, 'This server has no admin account yet: favourites are not marked.'),
+      data.account ? null : h('p', { class: 'settings-warning' }, 'This server has no admin account yet: favorites are not marked.'),
       h('div', { class: 'settings-row-actions' },
         button('Compare now', async () => { await api('POST', `${URL_BASE}/compare`); await load(); }),
         button('Disconnect', async () => {
@@ -114,7 +114,8 @@ async function renderReplica(view, kit) {
     folderBox.hidden = !on;
     formBox.replaceChildren(...(on ? [schemaForm('replica')] : []));
     if (!on) return;
-    fill(folderBox, h('h3', {}, 'Folders to copy'), chosen, browser);
+    fill(folderBox, h('h3', {}, 'Folders to copy'),
+      data.only_favorites ? h('p', { class: 'settings-warning' }, 'Not used now: "Sync only favorites" is on.') : null, chosen, browser);
     drawFolders();
     fill(browser, button('Choose folders', () => browse([])));
   }
@@ -149,7 +150,7 @@ async function renderReplica(view, kit) {
           if (!window.confirm(`Remove ${d.label}? Its key stops working; the copies on it stay there.`)) return;
           await api('DELETE', `${URL_BASE}/devices/${encodeURIComponent(d.id)}`);
           await load();
-        }, 'settings-mini is-danger'))))))) : h('p', { class: 'settings-help' }, 'None yet. A secondary can copy everything your account sees, your favourites included.'));
+        }, 'settings-mini is-danger'))))))) : h('p', { class: 'settings-help' }, 'None yet. A secondary can copy everything your account sees, your favorites included.'));
   }
   fill(deviceBox, h('h3', {}, 'Secondaries of this server'), deviceRows, newKey, addForm);
 

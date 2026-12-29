@@ -1,6 +1,6 @@
 {
  "format": 2,
- "generated": "2026-12-28T19:28:27Z",
+ "generated": "2026-12-29T08:23:11Z",
  "modules": {
   "downloads": {
    "description": "Fetches videos, music and pictures from links into the library: YouTube and YouTube Music playlists, Twitter / X, Pixiv, Instagram, Bluesky and others. Has a queue per site and keeps yt-dlp and gallery-dl up to date.",
@@ -399,26 +399,26 @@
     }
    },
    "sha256": {
-    "module.js": "e3a4a1bd787d2013e479e74a801a43f87ac197cb9f306a71961f8cb9acfa39ac",
-    "module.json": "90371af44a30e15047221265f0d3cf2b743baeee43fb5a1d35e83c2e1054086b",
-    "server/__init__.py": "f4160359975878f2a0b3f41eba006d22c5c5ab5a53032a80c68008f62804d378",
+    "module.js": "ffe8dbf041debb5a40153fb504e9b49acdc501aa944c03c6cf0723315f2574d6",
+    "module.json": "344cb5d3d3b9af71ece66a3a014d2adfdd662d24aa1d4f97bdebdb1a30b055b0",
+    "server/__init__.py": "e9125556434483bcf7127f067c8b1d7dd76c381a43c634b28cc7b0acb1785d4d",
     "server/common.py": "e1da3699e7ccf2509ec1cac54546cab9c34b50ac79312a120c0f7f7215a2b424",
     "server/primary.py": "1790c0bd7abd1ace95b56936711b1d35997a5bf35c048ffe7398a9ee0925ee98",
-    "server/secondary.py": "14b29bebfeecb69b48beec133c3977d0339e67417ca442de07d11cb406093de8",
-    "server/settings.py": "6a0ff36cead33501f815406171e331ef9e7b2c8039a470d539b2a42448f6a3fa",
-    "settings-replica.js": "1d839a3196aa31bb9e7dc4d76bd078846aab4c6932192f93d1fd38fa7b2e2f25"
+    "server/secondary.py": "8060b5a3b5d215e3e14fb137562abab9601ab5d7d01432112d8900fa700a9890",
+    "server/settings.py": "a4c009edd9c019a03486ae31657090bc3f69c3e3ef1c3fe6f633ad5844e8ef39",
+    "settings-replica.js": "d8e38e0d713d4d7dcfbfc3987591e3855c5c2ab6397176bd33342fee0cb20620"
    },
    "sizes": {
     "module.js": 350,
     "module.json": 635,
-    "server/__init__.py": 13990,
+    "server/__init__.py": 14052,
     "server/common.py": 2892,
     "server/primary.py": 10300,
-    "server/secondary.py": 27360,
-    "server/settings.py": 1663,
-    "settings-replica.js": 9333
+    "server/secondary.py": 27437,
+    "server/settings.py": 2017,
+    "settings-replica.js": 9451
    },
-   "version": "1.0.0"
+   "version": "1.0.1"
   },
   "review": {
    "description": "Finds downloaded files that do not fit the account they came from and lists them for you to keep or delete; rules you trust can move their finds to the trash without asking. Your answers show how good the rules are, and stay when the module is removed.",

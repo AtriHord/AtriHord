@@ -183,7 +183,7 @@ def failing(fn):
 def replica_overview():
     c = ENGINE.connection
     return jsonify({"primary": {"address": c.data["address"], "name": c.data.get("name")} if c.connected else None,
-                    "folders": c.folders, "status": dict(ENGINE.status, **ENGINE.store.totals()),
+                    "folders": c.folders, "only_favorites": bool(replica_settings()["only_favorites"]), "status": dict(ENGINE.status, **ENGINE.store.totals()),
                     "progress": ENGINE.progress, "account": replica_account(), "devices": DEVICES.listing()})
 
 

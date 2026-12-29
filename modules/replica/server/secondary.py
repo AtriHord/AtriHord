@@ -381,6 +381,8 @@ class Engine:
         return True
 
     def selections(self, cfg):
+        if cfg["only_favorites"]:
+            return [{"kind": "favorites"}]
         out = [{"kind": "favorites"}] if cfg["favorites"] else []
         return out + [{"kind": "folder", "root": f["root"], "path": f["path"]} for f in self.connection.folders]
 
