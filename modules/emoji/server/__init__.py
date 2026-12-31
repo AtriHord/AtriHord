@@ -55,6 +55,7 @@ routes = module_host.Routes()
 UPLOAD_FOLDER = "Reactions"                 # in the main library
 MAX_FILE_BYTES = 256 * 1024 ** 2            # of one emoji
 MAX_REQUEST_BYTES = MAX_FILE_BYTES + 1024 * 1024
+MAX_FORM_BYTES = 1024 * 1024                # of the text fields; also has to hold Werkzeug's 64 KiB reads plus a rest
 WORKERS = 2
 RENDER_TIMEOUT = 900                        # of one entry, all its renditions
 REFRESH_S = 300                             # how often the AI index is asked again
@@ -308,8 +309,8 @@ def emoji_upload(user):
         return fh
 
     try:
-        parser = FormDataParser(stream_factory=stream_factory, max_form_memory_size=65536, max_form_parts=16,
-                                silent=False)
+        parser = FormDataParser(stream_factory=stream_factory, max_form_memory_size=MAX_FORM_BYTES,
+                                max_form_parts=16, silent=False)
         try:
             _, form, files = parser.parse(request.stream, request.mimetype, request.content_length,
                                           request.mimetype_params)

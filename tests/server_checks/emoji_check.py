@@ -534,6 +534,20 @@ check("an upload's name is one name", resp.status_code == 201 and resp.get_json(
 for filename in ("x.svg", "x.html", "x.mp3", "...", "noext"):
     resp = upload(b"<svg/>", filename)
     check("upload of %s refused" % filename, resp.status_code == 400, resp.status_code)
+for size in (60_000, 65_536, 131_072, 580_000, 1_300_000, 6_000_000):
+    pixels = os.urandom(3 * 64 * 64)
+    raw = io.BytesIO()
+    Image.frombytes("RGB", (64, 64), pixels).save(raw, "PNG")
+    big = raw.getvalue() + os.urandom(size - len(raw.getvalue()))       # a picture with a tail: the size counts here
+    resp = upload(big, "size%d.png" % size, name="size_%d" % size, aliases="one,two")
+    saved = os.path.join(downloads, "Reactions", "size%d.png" % size)
+    check("upload of %d bytes: saved unchanged" % size, resp.status_code == 201 and os.path.isfile(saved)
+          and open(saved, "rb").read() == big, (resp.status_code, resp.get_json()))
+    if resp.status_code == 201:
+        client.delete("/api/emoji/" + resp.get_json()["id"], headers=key("ann-full"))
+        os.remove(saved)
+resp = upload(data, "fields.png", name="fields", tags="x" * 2_000_000)
+check("text fields of 2 MB: refused", resp.status_code == 400, resp.status_code)
 check("an empty file is refused", upload(b"", "e.png").status_code == 400)
 resp = client.post("/api/emoji/upload", data={"file": (io.BytesIO(b"a"), "a.png"), "second": (io.BytesIO(b"b"), "b.png")},
                    content_type="multipart/form-data", headers=key("ann-full"))

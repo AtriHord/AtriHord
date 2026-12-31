@@ -3,7 +3,7 @@ window.AtriModules = window.AtriModules || {};
 window.AtriModules.emoji = {
   id: 'emoji',
   name: 'Reaction links',
-  version: '1.0.1',
+  version: '1.0.2',
   files: [],
   entry: null,
 };

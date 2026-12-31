@@ -1,7 +1,7 @@
 {
   "id": "emoji",
   "name": "Reaction links",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Pictures and short clips from your library as reactions for a chat: each gets a public link that a chat shows as the picture, in a few small sizes. For a companion picker app that searches them by name, caption, tags, characters and text in the picture. The links need no sign-in.",
   "files": [
     "module.json",
