@@ -1,5 +1,5 @@
 {
- "commit": "f0ae2f600eae9b69fd07457de6c54e7042b52fd5",
+ "commit": "8bd9c2deb44b657a3578f90ca3ad864098950fd0",
  "files": {
   ".gitattributes": {
    "exec": false,
@@ -58,7 +58,7 @@
   },
   "VERSION": {
    "exec": false,
-   "sha256": "37310c7f348165122ccb9f4a854c29485395bb3af0659ba5a77be066c1511679",
+   "sha256": "c808fbaccc0ce69f91e3a684328fc872f2212b4233fbd81c40a076e8032e1236",
    "size": 7
   },
   "WHAT_BELONGS_WHERE.md": {
@@ -288,18 +288,18 @@
   },
   "modules/emoji/module.js": {
    "exec": false,
-   "sha256": "517774a37df21aded0ce984d65e10583cb4858f7b3ca1f1647dd26b522cddd87",
+   "sha256": "f50c9096c3be5148288b251d4f36f3a684a584acb477309401b0394d66d9df65",
    "size": 299
   },
   "modules/emoji/module.json": {
    "exec": false,
-   "sha256": "b4db62e5402435a7facf42b225808755afa30ef48da8f45c0dead450a783ec57",
+   "sha256": "22619daf3351054a3fbd6e3849082be2bd6eee94b6e5c3dfae348704f66fcca6",
    "size": 497
   },
   "modules/emoji/server/__init__.py": {
    "exec": false,
-   "sha256": "58acae829998ed314250d18599b7b595f618b72b2f996f0e7b089377b0ef180d",
-   "size": 29599
+   "sha256": "7be00c824b0b06d8d77a10af8869e0ec377cf48bb05fdb78b091eba9ae7e40a9",
+   "size": 29727
   },
   "modules/emoji/server/render.py": {
    "exec": false,
@@ -313,22 +313,22 @@
   },
   "modules/index.json": {
    "exec": false,
-   "sha256": "89e9c6b94829fa9b1319a5c00b86dca2ad6c09627d0595facaa06e8a9491a7a1",
+   "sha256": "8af70e26640f44968a4c5a24bfff27aa2a8411b84a6e63b29b6c8275918afa27",
    "size": 2237
   },
   "modules/index.json.sig": {
    "exec": false,
-   "sha256": "3c1f0543608e024dc7e6b7bb3387a07c43a67efc60a25e84f470da80ec8e4fb6",
+   "sha256": "ce02d8674d765b27dc12315d846b9c5c6b4492b963e7ef852129efab3aa5abb2",
    "size": 89
   },
   "modules/index2.json": {
    "exec": false,
-   "sha256": "baf1e53532eac16168157901d1ceed0289fa2417f5bf36cb86cbc5e5dcc88887",
+   "sha256": "e95f06e869da7580684c2ca6f32deeb00378e3195ff4c76561339af441b9899d",
    "size": 35643
   },
   "modules/index2.json.sig": {
    "exec": false,
-   "sha256": "32a3221e79615efd2d890cdffafa7dc8f22df8e9b4e0eb65ccb8a83f451f2a4f",
+   "sha256": "211da0d0ff2b1f1273b01665f4b5bdcd53c896e99084a37807959e78dced433b",
    "size": 89
   },
   "modules/interp/interp.js": {
@@ -1313,8 +1313,8 @@
   },
   "tests/server_checks/emoji_check.py": {
    "exec": false,
-   "sha256": "ef037362521d6f580767f410c5fa66e888c7710cc3492d16ef4130407a9bec0c",
-   "size": 34358
+   "sha256": "7541301225c70b7ec89ffb7f49b57f54343d6aaa8ebbb2e7e687eec4e46d2f28",
+   "size": 35309
   },
   "tests/server_checks/extractor_check.py": {
    "exec": false,
@@ -2493,7 +2493,7 @@
   }
  },
  "format": 1,
- "generated": "2026-12-31T15:47:05Z",
+ "generated": "2026-12-31T18:01:15Z",
  "system": [
   {
    "command": null,
@@ -2508,5 +2508,5 @@
    "package": "git"
   }
  ],
- "version": "1.2.11"
+ "version": "1.2.12"
 }
