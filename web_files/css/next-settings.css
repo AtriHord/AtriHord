@@ -169,6 +169,14 @@ dialog.settings-card .btn { width: auto; padding: 8px 18px; border-radius: 999px
 .settings-env dt { font-weight: 600; }
 .settings-env dt code { display: block; margin-top: 2px; color: var(--muted); font-weight: 400; font-size: 0.72rem; }
 
+/* Side by side: title, list and paddings add up to the window, so a short section does not make the page
+   scroll. The room below a long section belongs to the section, not to the list. */
+@media (min-width: 961px) {
+  body.next-ui .nx-settings { padding-bottom: 24px; }
+  .nx-settings-head h2 { line-height: 32px; }                                      /* + 16px margin = 48px */
+  .settings-nav { max-height: calc(100dvh - var(--nx-top) - 24px - 48px - 24px); }  /* top padding, title, bottom padding */
+  .settings-main { padding-bottom: 48px; }
+}
 @media (max-width: 960px) {
   .settings-layout { grid-template-columns: minmax(0, 1fr); }
   /* the list, or one section with a way back */
