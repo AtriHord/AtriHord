@@ -501,6 +501,10 @@ void main(){
     const fluxTop = Math.min(n - 1, Math.round(5000 / hz));
     const peak = [1e-7, 1e-7, 1e-7, 1e-7], env = [0, 0, 0, 0];
     let levelPeak = 1e-7, level = 0, levelSlow = 0, fluxPeak = 1e-6, beat = 0, lastBeat = -1;
+    // how loud the track is against its own loud parts: 1 = as loud as they are, 0 = 14 dB below or silent. `level` above
+    // cannot tell: its peak gives way within seconds, so a long quiet stretch looks loud to it. This one gives way by
+    // 1 dB in 10 s (at first faster, until it has heard the track).
+    let loudDb = -90, loudTop = -38, heard = 0;
     const fluxHist = [];
     const fn = function (now, dt) {
       analyser.getFloatFrequencyData(db);
@@ -520,6 +524,11 @@ void main(){
       const lv = total < 1e-9 ? 0 : Math.min(1, Math.sqrt(total / levelPeak));
       level += (lv - level) * (1 - Math.exp(-dt / (lv > level ? 0.05 : 0.4)));
       levelSlow += (lv - levelSlow) * (1 - Math.exp(-dt / 3));
+      const nowDb = Math.max(-90, 10 * Math.log10(total + 1e-9));
+      loudDb += (nowDb - loudDb) * (1 - Math.exp(-dt / 0.8));
+      if (nowDb > -80) heard += dt;
+      loudTop = Math.max(loudDb, nowDb > -80 ? loudTop - dt * (heard < 8 ? 1 : 0.1) : loudTop);
+      out.loud = loudDb < -75 ? 0 : Math.max(0, Math.min(1, 1 + (loudDb - loudTop) / 14));
       let flux = 0;
       for (let k = 1; k <= fluxTop; k++) {
         const m = Math.pow(10, db[k] / 20) || 0;

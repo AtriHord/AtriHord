@@ -1890,32 +1890,138 @@ shader_body {
   ${tail(C, 'uv.y', '0.4 - p.y * 0.4', 'col += ' + C('night') + ' * 0.5 * hzg;')}
 }`;
 
-  // -- Cascade: a waterfall. The water gains speed on the way down (q13 is its run); rocks at the lip split it, and
-  //    the louder the music, the wider it runs. Broad sheets carry the lows, strands the mids, spray the highs; the
-  //    kick throws up mist from the pool.
+  // -- Cascade: a waterfall in two steps at night (owner, 2027-01-01: "should look more like a waterfall"; it was
+  //    coloured dabs under a bright bar). A dark cliff with firs on its edge; the river comes over the lip as one
+  //    white body of water, breaks on a ledge and goes down wider into a pool that mirrors it. What makes it fall:
+  //    every pattern is a function of the time the water has been falling (sqrt of the depth) minus the run q13, so it
+  //    starts slowly at each lip, speeds up and is drawn out into strands. The lows widen the water, each kick sends
+  //    a surge down both steps (q11: its age) and throws up mist, the mids and the snare light the strands and the
+  //    mist in colour, the highs glitter as spray and on the pool.
   const f02FallComp = (C) => `
 ${f02Noise('wf')}
+// the body of water at x after falling for \`f\`: 0 a gap .. 1 white
+float wfBody(float x, float f, float run) {
+  float t = f - run;
+  float w = x + 0.012 * (wfN(vec2(x * 14.0, t * 2.0)) - 0.5);
+  float a = wfN(vec2(w * 17.0, t * 2.1)), b = wfN(vec2(w * 48.0 + 9.0, t * 3.4)), c = wfN(vec2(w * 120.0 + 31.0, t * 5.5));
+  float s = wfN(vec2(w * 70.0, 3.5));
+  return 0.36 * a + 0.3 * b + 0.18 * c + 0.16 * s;
+}
 shader_body {
   ${f02P}
-  float top = -0.34, pool = 0.36;
-  float fall = sqrt(max(p.y - top, 0.0)) * 1.6;
-  float gate = wfN(vec2(p.x * 3.6 + 5.0, 0.5));
-  float thr = 0.52 + 0.3 * min(1.0, q29 + 0.5 * q27);
-  float open = 1.0 - smoothstep(thr, thr + 0.05, gate);
-  float s1 = wfN(vec2(p.x * 9.0, fall * 2.0 - q13));
-  float s2 = wfN(vec2(p.x * 26.0 + 3.0, fall * 3.5 - q13 * 1.6));
-  float s3 = wfN(vec2(p.x * 70.0 + 7.0, fall * 6.0 - q13 * 2.4));
-  float inFall = smoothstep(top, top + 0.004, p.y) * (1.0 - smoothstep(pool, pool + 0.02, p.y));
-  vec3 ch = vec3(smoothstep(0.35, 0.95, s1) * (0.25 + 0.8 * q29 + 0.7 * q10), smoothstep(0.5, 0.95, s2) * (0.25 + 0.9 * q27 + 0.8 * q15),
-                 smoothstep(0.6, 0.95, s3) * 1.3 * (0.25 + q28 + 0.9 * q16)) * open * inFall;
-  ch += vec3(0.5, 0.4, 0.6) * open * (1.0 - smoothstep(0.0, 0.01, abs(p.y - top)));
-  float below = smoothstep(pool, pool + 0.02, p.y);
-  ch.b += pow(0.5 + 0.5 * sin((p.y - pool) * 160.0 / (1.0 + (p.y - pool) * 8.0) - q13 * 3.0 + 3.0 * wfN(vec2(p.x * 6.0, q12))), 4.0) * below * 0.35 * (0.3 + q28 + 0.5 * q16);
-  float mist = wfF(vec2(p.x * 3.0 + q12 * 0.3, p.y * 3.0 + q13 * 0.35));
-  float mh = 0.1 + 0.16 * q10 + 0.08 * q29;
-  float mm = smoothstep(pool - mh * 2.0, pool + 0.02, p.y) * smoothstep(0.35, 0.7, mist + 0.3 * smoothstep(pool - mh, pool, p.y));
-  ch = ch * (1.0 - 0.7 * mm) + vec3(0.25 + 0.5 * q10, 0.25 + 0.3 * q15, 0.4 + 0.4 * q16) * mm * 0.4;
-  ${tail(C, 'uv.y', '0.3 + 0.2 * uv.y')}
+  float tall = max(1.0, aspect.y / ${SHORT});
+  vec2 q = vec2(p.x, p.y / mix(1.0, tall, 0.7));
+  float px = fwidth(q.y) + 1e-5;
+  float loud = min(1.0, q29 + 0.4 * q10);
+  float lip = -0.29 + 0.016 * wfN(vec2(q.x * 9.0, 2.0));
+  float ledge = 0.02 + 0.07 * (wfN(vec2(q.x * 7.0 + 4.0, 8.0)) - 0.4);
+  float pool = 0.32;
+
+  // sky, and firs on the edge of the cliff
+  vec3 col = mix(${C('night')}, ${C('blue')}, 0.1 + 0.22 * smoothstep(-0.5, -0.25, q.y));
+  vec2 sc = floor(p * 60.0);
+  float st = wfH(sc);
+  col += ${C('white')} * step(0.975, st) * smoothstep(0.25, 0.0, length(fract(p * 60.0) - 0.5)) * (0.25 + 0.6 * q28 * fract(st * 91.0));
+  float away = smoothstep(0.16, 0.75, abs(q.x - 0.01));
+  float edge = lip - 0.005 - 0.1 * away - 0.03 * wfN(vec2(q.x * 6.0, 5.0)) * smoothstep(0.2, 0.3, abs(q.x));
+  float firs = 0.0;
+  for (int i = 0; i < 2; i++) {
+    float k = float(i);
+    float n = 15.0 + 9.0 * k;
+    float c = floor(q.x * n + 0.37 * k);
+    float u = fract(q.x * n + 0.37 * k) - 0.5;
+    float h = (0.05 + 0.06 * wfH(vec2(c, 7.0 + k))) * smoothstep(0.24, 0.34, abs((c + 0.5 - 0.37 * k) / n));
+    float up = (edge + 0.015 - q.y) / max(h, 1e-3);                 // 0 at the foot .. 1 at the tip
+    float wide = (1.0 - up) * (0.3 + 0.16 * abs(fract(up * 5.0) - 0.5) * 2.0);
+    firs = max(firs, (1.0 - smoothstep(wide - 0.05, wide + 0.05, abs(u))) * step(0.0, up) * step(up, 1.0) * step(0.01, h));
+  }
+  col = mix(col, ${C('ink')} * 0.35, firs);
+
+  // the cliff: rock in blocks, lit from the water
+  float cliff = smoothstep(edge - px, edge + px, q.y);
+  vec2 rk = vec2(q.x * 7.0, q.y * 4.5);
+  float r0 = wfF(rk), r1 = wfF(rk + vec2(0.12 * sign(q.x), -0.16));
+  float lay = q.y * 13.0 + 1.6 * wfN(vec2(q.x * 5.0, 3.0)) + 0.5 * wfN(q * 26.0), row = floor(lay);      // layers of rock, split across
+  float split = q.x * (5.0 + 4.0 * wfH(vec2(row, 1.0))) + wfH(vec2(row, 2.0)) * 9.0 + 0.3 * wfN(q * 22.0 + 7.0);
+  float crack = min(smoothstep(0.0, 0.16, fract(lay)), smoothstep(0.0, 0.05, abs(fract(split) - 0.5)));
+  r0 = mix(r0, wfH(vec2(row, floor(split + 0.5))), 0.4);
+  float face = clamp(0.3 + 2.2 * (r0 - r1) + 0.35 * (1.0 - smoothstep(0.1, 0.4, fract(lay))), 0.0, 1.0);
+  float near = exp(-max(abs(q.x) - 0.2, 0.0) * 4.0);
+  vec3 rock = mix(${C('night')} * 0.6, mix(${C('blue')}, ${C('violet')}, r0) * 0.5, face * (0.18 + 0.6 * near * (0.5 + 0.5 * loud))) * (0.55 + 0.45 * crack);
+  col = mix(col, rock, cliff);
+
+  // the two steps of the water
+  float d1 = max(q.y - lip, 0.0), d2 = max(q.y - ledge, 0.0);
+  float f1 = sqrt(d1) * 1.7, f2 = 0.35 + sqrt(d2) * 1.7;
+  float side = sign(q.x);
+  float w1 = 0.15 + 0.05 * loud + 0.05 * d1 + 0.035 * (wfN(vec2(side * 3.0 + 9.0, (f1 - q13) * 3.0)) - 0.5) + 0.022 * (wfN(vec2(side * 5.3, q.y * 17.0)) - 0.5) + 0.02 * (wfN(vec2(side * 3.7 + 20.0, (f1 - q13) * 9.0)) - 0.5);
+  float w2 = 0.27 + 0.07 * loud + 0.08 * d2 + 0.04 * (wfN(vec2(side * 7.0 + 9.0, (f2 - q13) * 3.0)) - 0.5) + 0.022 * (wfN(vec2(side * 2.3, q.y * 17.0)) - 0.5) + 0.02 * (wfN(vec2(side * 4.7 + 20.0, (f2 - q13) * 9.0)) - 0.5);
+  float b1 = wfBody(q.x, f1, q13), b2 = wfBody(q.x + 3.0, f2, q13);
+  // rocks that stand out of the ledge part the lower step; loud music covers them
+  float part = smoothstep(0.66 + 0.16 * loud, 0.74 + 0.16 * loud, wfN(vec2(q.x * 11.0 + 1.5, 4.0)) + 0.1 * (b2 - 0.5));
+  float in1 = smoothstep(lip - px, lip + px, q.y) * (1.0 - smoothstep(w1 - 0.025, w1, abs(q.x))) * (1.0 - smoothstep(ledge - 0.004, ledge + 0.01, q.y));
+  float in2 = smoothstep(ledge - 0.004, ledge + 0.008, q.y) * (1.0 - smoothstep(w2 - 0.03, w2, abs(q.x))) * (1.0 - smoothstep(pool, pool + 0.008, q.y)) * (1.0 - part);
+  float body = in1 > in2 ? b1 : b2, in12 = max(in1, in2);
+  float age = q11 * 1.7;
+  float surge = (in1 > in2 ? exp(-dot((f1 - age) * 5.0, (f1 - age) * 5.0)) : exp(-dot((f2 + 0.55 - age) * 5.0, (f2 + 0.55 - age) * 5.0))) * exp(-q11 * 0.9);
+  float white = smoothstep(0.36, 0.72, body + 0.14 * surge + 0.05 * loud);
+  vec3 wet = mix(${C('blue')} * 0.45, ${C('cyan')} * 0.75, smoothstep(0.25, 0.55, body));
+  vec3 water = mix(wet, mix(${C('cyan')}, ${C('white')}, 0.88), white * (0.72 + 0.25 * loud + 0.3 * surge));
+  water = mix(water, ${C('magenta')}, smoothstep(0.5, 0.7, wfN(vec2(q.x * 30.0 + 50.0, (f1 - q13) * 1.5))) * (0.1 + 0.25 * q27 + 0.35 * q15) * (1.0 - 0.5 * white));
+  // the smooth, dark bend at each lip, before the water breaks up
+  water = mix(water, mix(${C('blue')}, ${C('cyan')}, 0.55), 0.75 * exp(-d1 * 45.0) * in1);
+  col = mix(col, water, in12 * (0.72 + 0.28 * white));
+  col += ${C('cyan')} * 0.5 * (1.0 - smoothstep(0.0, 0.004 + px, abs(q.y - lip))) * (1.0 - smoothstep(w1 - 0.03, w1, abs(q.x)));
+
+  // foam where the water strikes the ledge
+  float fo = wfF(vec2(q.x * 20.0, (q.y - ledge) * 24.0 + q13 * 1.6));
+  float foam1 = exp(-abs(q.y - ledge + 0.006) * (52.0 - 20.0 * q10)) * (1.0 - smoothstep(w1 - 0.02, w1 + 0.09, abs(q.x)));
+  col = mix(col, mix(${C('cyan')}, ${C('white')}, 0.75), clamp(foam1 * smoothstep(0.22, 0.6, fo + 0.25 * foam1) * 0.95, 0.0, 1.0));
+
+  // the pool: the falls mirrored in it, broken up by rings that run out from their foot
+  float dp = q.y - pool;
+  float inPool = smoothstep(0.0, 0.004, dp);
+  float z = 1.0 / (max(dp, 0.0) + 0.05);
+  float rip = wfN(vec2(q.x * z * 1.6 + 0.37 * z, z * 1.5 + q13 * 1.4)) * 0.6 + wfN(vec2(q.x * z * 4.0 + 7.0, z * 3.5 + q13 * 2.2)) * 0.4;
+  float mx = q.x + (rip - 0.5) * 0.14;
+  float mir = (1.0 - smoothstep(w2 - 0.1, w2 + 0.08, abs(mx))) * exp(-max(dp, 0.0) * 5.5);
+  vec3 pc = mix(${C('night')}, ${C('blue')}, 0.16 + 0.25 * rip * near);
+  pc += mix(${C('blue')}, ${C('cyan')}, rip) * mir * (0.35 + 0.35 * loud) * (0.4 + 1.0 * rip);
+  pc += ${C('white')} * smoothstep(0.7, 0.86, rip) * (0.1 + 0.25 * mir + 0.5 * q16 * near + 0.2 * q28);
+  pc = mix(pc, mix(${C('cyan')}, ${C('white')}, 0.7), exp(-max(dp, 0.0) * 30.0) * smoothstep(0.3, 0.6, rip + 0.25) * (1.0 - smoothstep(w2, w2 + 0.1, abs(q.x))) * 0.85);
+  col = mix(col, pc, inPool);
+
+  // boulders in the pool and at its banks
+  for (int i = 0; i < 7; i++) {
+    float k = float(i);
+    float s = i < 4 ? -1.0 : 1.0;
+    vec2 c = vec2(s * (0.36 + 0.14 * mod(k, 4.0) + 0.05 * wfH(vec2(k, 1.0))), pool + 0.01 + 0.07 * wfH(vec2(k, 2.0)) + 0.025 * mod(k, 4.0));
+    vec2 v = (q - c) / (vec2(0.085, 0.05) * (0.8 + 0.7 * wfH(vec2(k, 3.0))));
+    float e = length(v) + 0.3 * (wfN(q * 22.0 + k * 9.0) - 0.5);
+    float on = (1.0 - smoothstep(0.96, 1.02, e)) * (1.0 - smoothstep(0.35, 0.5, v.y));
+    float lit = clamp(0.25 - 0.55 * v.y - 0.45 * s * v.x, 0.0, 1.0);
+    col = mix(col, mix(${C('night')} * 0.5, mix(${C('blue')}, ${C('cyan')}, 0.3) * 0.55, lit * lit * (0.5 + 0.5 * loud)) * (0.7 + 0.5 * wfN(q * 60.0)), on);
+  }
+
+  // mist: it billows up from the foot of the falls, higher on the kick, and drifts off
+  float mi = wfF(vec2(q.x * 4.5 + 0.25 * q12, q.y * 5.5 + q13 * 0.45));
+  float high = 0.055 + 0.05 * loud + 0.06 * q10;
+  float my = q.y < pool ? exp(-(pool - q.y) / high) : exp(-dp * 16.0);
+  float mist = my * smoothstep(0.2, 0.7, mi + 0.25 * my) * (1.0 - smoothstep(w2 - 0.05, w2 + 0.3, abs(q.x)));
+  vec3 mc = mix(mix(${C('blue')}, ${C('white')}, 0.6), ${C('magenta')}, 0.12 + 0.3 * q15);
+  col = mix(col, mc, clamp(mist * 0.85, 0.0, 0.85));
+
+  // spray: drops thrown up from the foot
+  for (int i = 0; i < 18; i++) {
+    float k = float(i);
+    float ph = q12 * (1.6 + wfH(vec2(k, 11.0))) + wfH(vec2(k, 12.0));
+    float n = floor(ph); ph -= n;
+    vec2 c = vec2((wfH(vec2(k, n)) - 0.5) * 2.0 * w2, pool);
+    c += vec2((wfH(vec2(n, k + 40.0)) - 0.5) * 0.16 * ph, -4.0 * (0.05 + 0.1 * wfH(vec2(n + 5.0, k))) * ph * (1.0 - ph));
+    col += ${C('white')} * smoothstep(0.0045, 0.0015, length(q - c)) * (0.25 + 0.5 * q28 + 0.8 * q16) * (1.0 - ph);
+  }
+  col += ${C('amber')} * q8 * 0.12 * mist;
+  ret = mix(clamp(col, 0.0, 1.0), ${C('white')}, q9);
 }`;
 
   // -- Frost Fern: ice crystals on a dark pane, each a six-armed fern with side branches. A crystal belongs to one
@@ -2433,40 +2539,115 @@ shader_body {
   ${tail(C, 'r * 1.4', '0.5 - r * 0.5')}
 }`;
 
-  // -- Fold Tree: a tree that forks in two at every joint, nine times. The joints take the bands in turn; the
-  //    angle of the forks swings with the music (q13) and the tips light with the hats.
+  // -- Fold Tree: a tree on a hill at night that forks in two at every joint, up to nine times. The plane is folded
+  //    at every joint but the first two, so four branches per level are enough for all 511; each fork has its own angles (eased in away
+  //    from the fold, so the picture has no seams), which keeps the two sides different. It grows with the loudness
+  //    of the track (q1: how many levels stand, the last one part grown). Every kick sends a light from the root out
+  //    to the tips (q11, q14, q17: the age of the last three in seconds) and gives the tree a push (q13). The nearest
+  //    branch alone gives the colour: added up, the many twigs of the crown turned white.
   const f04TreeComp = (C) => `
-float ftSeg(vec2 q) { return length(vec2(q.x, q.y - clamp(q.y, 0.0, 1.0))); }
+${f02Noise('ft')}
+float ftPulse(float s, float age) { float d = (s - age * 3.4) / 0.2; return exp(-min(d * d, 40.0)) * exp(-age * 0.8); }
+// one layer of leaves in the air: x how bright, y its number
+vec2 ftLeaf(vec2 p, float n, float k) {
+  vec2 g = vec2(p.x + 0.03 * sin(p.y * 9.0 + q12 * 1.3 + k * 2.0) - q3 * 0.35, p.y - q3) * n;
+  vec2 c = floor(g);
+  float h = ftH(c + k * 17.0);
+  vec2 l = fract(g) - 0.5 - 0.5 * (vec2(fract(h * 37.0), fract(h * 91.0)) - 0.5);
+  float a = q12 * (1.0 + 2.0 * fract(h * 53.0)) + h * 40.0;
+  l = vec2(l.x * cos(a) - l.y * sin(a), l.x * sin(a) + l.y * cos(a));
+  l.y *= 2.2;
+  return vec2(step(0.84, h) * smoothstep(0.13, 0.06, length(l)), fract(h * 71.0));
+}
 shader_body {
   ${f04P}
-  vec2 q = vec2(p.x, 0.47 - p.y) * 3.1;
-  float scl = 1.0;
-  vec3 best = vec3(9.0);                                                     // nearest branch per band
-  float tip = 9.0;
-  best.x = ftSeg(q);
-  for (int i = 1; i < 9; i++) {
-    float k = float(i);
-    float band = mod(k, 3.0);
-    ${BAND_LVL}
-    q.y -= 1.0;
-    q.x = abs(q.x);
-    float an = 0.42 + 0.16 * sin(q12 + k * 0.7) + q13 * (0.5 + 0.1 * k) + 0.1 * lvl;
-    float ca = cos(an), sa = sin(an);
-    q = vec2(q.x * ca - q.y * sa, q.x * sa + q.y * ca);
-    q *= 1.42;
-    scl *= 1.42;
-    float d = ftSeg(q) / scl;
-    if (band < 0.5) best.x = min(best.x, d); else if (band < 1.5) best.y = min(best.y, d); else best.z = min(best.z, d);
-    if (i == 8) tip = length(q - vec2(0.0, 1.0)) / scl;
+  float tall = max(1.0, aspect.y / ${SHORT});
+  float wide = smoothstep(1.0, 1.35, aspect.x / ${SHORT});
+  float base = 0.41 + 0.2 * (tall - 1.0);
+  float sc = mix(4.5, 3.75, wide);
+  vec2 q = vec2(p.x, base - p.y) * sc;
+  float up = max(q.y, 0.0);
+  q.x -= (0.022 * sin(q12 * 0.9) + 0.012 * sin(q12 * 2.1 + q.y) + 0.05 * q13) * min(up * up, 9.0);      // wind and kicks bend it
+  q += 0.3 * (vec2(ftN(q * 1.3 + 3.0), ftN(q * 1.3 + 11.0)) - 0.5) * smoothstep(0.1, 1.2, up);          // crooked wood
+
+  vec2 q0 = q;
+  float best = 9.0, lev = 0.0, path = 0.0, across = 1.0, tip = 9.0, tid = 0.0;
+  for (int j = 0; j < 4; j++) {                                              // the four limbs, each on its own: folded, they cut each other off where they cross
+    float m = float(j);
+    float sa0 = m < 1.5 ? -1.0 : 1.0, sa1 = mod(m, 2.0) < 0.5 ? -1.0 : 1.0;
+    float scl = 1.0, run = 0.0, id = 1.0;
+    q = q0;
+    for (int i = 0; i < 9; i++) {
+      float k = float(i);
+      float len = clamp(q1 - k, 0.0, 1.0);
+      if (len > 0.0) {
+        float t = clamp(q.y, 0.0, len);
+        float d = length(vec2(q.x, q.y - t)) / scl;
+        float w = max(0.085 * exp(-0.43 * (k + t)) + 0.05 * exp(-up * 9.0), px * sc * 0.55);
+        if (d - w < best) { best = d - w; lev = k + t; path = run + t / scl; across = d / w; }
+        if (k > 3.0) { float e = length(q - vec2(0.0, len)) / scl; if (e < tip) { tip = e; tid = id; } }
+      }
+      q.y -= 1.0;
+      float own = step(k, 1.5);                                                 // the first two forks: the limb says which side
+      float side = own > 0.5 ? (k < 0.5 ? sa0 : sa1) : (q.x < 0.0 ? -1.0 : 1.0);
+      float off = max(own, smoothstep(0.0, 1.2, abs(q.x)));      // eased in over a wide stretch: a narrow one smears the twigs
+      id = id * 2.0 + step(0.0, side);
+      q.x *= side;
+      float an = 0.43 + 0.05 * sin(q12 * 0.7 + k * 0.9) + 0.035 * q13 * side * off + ((k < 1.5 ? 0.46 : 0.26) * (ftH(vec2(id, 3.0)) - 0.5) + 0.06 * side * sin(k * 2.3 + 1.0)) * off;
+      float ca = cos(an), sa = sin(an);
+      q = vec2(q.x * ca - q.y * sa, q.x * sa + q.y * ca) * 1.42;
+      run += 1.0 / scl;
+      scl *= 1.42;
+    }
   }
-  best /= 3.1; tip /= 3.1;
-  vec3 w = vec3(0.004 + 0.004 * q29 + 0.004 * q10, 0.003 + 0.003 * q27 + 0.003 * q15, 0.0022 + 0.003 * q28 + 0.003 * q16);
-  vec3 ch = ((1.0 - smoothstep(w, w + px, best)) + 0.3 * exp(-best * best / (w * w * 24.0)))
-          * vec3(0.4 + 0.8 * q29 + 0.8 * q10, 0.4 + 0.8 * q27 + 0.8 * q15, 0.4 + 0.9 * q28 + 0.8 * q16);
-  float tw = 0.006 + 0.008 * q16 + 0.004 * q28;
-  ch.b += ((1.0 - smoothstep(tw, tw + px, tip)) + 0.4 * exp(-tip * tip / (tw * tw * 6.0))) * (0.3 + 0.8 * q28 + 1.2 * q16);
-  ${STARS('step(p.y, 0.1)', 'star')}
-  ${tail(C, '0.5 - p.y', '0.4 - p.y * 0.5', 'col += ' + C('white') + ' * star * (1.0 - clamp(dot(col, vec3(1.5)), 0.0, 1.0));')}
+
+  // the sky: stars, and light behind the crown that breathes with the lows
+  vec2 mc = vec2(p.x, p.y - base + 0.52);
+  float halo = exp(-dot(mc, mc) * 5.0);
+  vec3 col = mix(${C('night')}, ${C('ink')}, clamp(0.5 + p.y, 0.0, 1.0));
+  col += mix(${C('blue')}, ${C('violet')}, halo) * halo * (0.12 + 0.16 * q29 + 0.1 * q10);
+  ${STARS('1.0', 'star')}
+  col += ${C('white')} * star * (1.0 - 0.7 * halo);
+
+  // the hill, lit from the foot of the tree by every kick
+  float hill = base - 0.012 + 0.16 * p.x * p.x + 0.012 * (ftN(vec2(p.x * 7.0, 2.0)) - 0.5) - 0.01 * ftN(vec2(p.x * 90.0, 5.0));
+  float land = smoothstep(hill - px, hill + px, p.y);
+  vec2 ft = vec2(p.x, (p.y - base) * 2.2);
+  float lit = exp(-length(ft) * 5.0) * (0.2 + 0.3 * q29 + 0.8 * q10);
+  col = mix(col, ${C('night')} * 0.5 + ${C('blue')} * lit * (0.5 + 0.5 * ftN(p * vec2(45.0, 110.0))), land);
+
+  // the wood: from blue at the root over violet and magenta to cyan at the tips
+  float f = lev / 9.0;
+  vec3 wood = mix(${C('blue')}, ${C('violet')}, smoothstep(0.0, 0.25, f));
+  wood = mix(wood, ${C('magenta')}, smoothstep(0.22, 0.5, f));
+  wood = mix(wood, ${C('cyan')}, smoothstep(0.55, 0.95, f));
+  float band = f < 0.3 ? 0.0 : (f < 0.62 ? 1.0 : 2.0);
+  ${BAND_LVL}
+  float pulse = min(1.3, ftPulse(path, q11) + ftPulse(path, q14) + ftPulse(path, q17));
+  float body = 1.0 - smoothstep(-px * sc * 0.5, px * sc * 0.5, best);
+  body *= 1.0 - land;
+  float shade = 0.55 + 0.45 * sqrt(max(0.0, 1.0 - across * across));
+  float glow = exp(-max(best, 0.0) * mix(9.0, 30.0, f)) * (1.0 - land);
+  float on = 0.38 + 0.4 * lvl + 0.25 * env;
+  vec3 hot = mix(wood, ${C('white')}, 0.55);
+  col += wood * glow * (0.1 + 0.14 * lvl) + hot * glow * 0.45 * pulse;
+  col = mix(col, wood * on * shade + hot * pulse * 0.9, body);
+
+  // the leaves on the tips: each hat lights others
+  float th = ftH(vec2(tid, 7.0)), spark = step(0.55, fract(th * 13.0 + q2 * 0.381)) * q16;
+  float tr = 0.012 + 0.01 * th + 0.012 * spark;
+  vec3 leaf = mix(${C('cyan')}, ${C('magenta')}, step(0.6, th));
+  float lf = 1.0 - smoothstep(tr - px * sc * 0.5, tr + px * sc * 0.5, tip);
+  col = mix(col, leaf * (0.45 + 0.4 * q28) + ${C('white')} * spark * 0.8, lf * 0.85);
+  col += leaf * exp(-tip * 26.0) * (0.05 + 0.6 * spark);
+
+  // leaves the wind takes along
+  for (int i = 0; i < 2; i++) {
+    float k = float(i);
+    vec2 l = ftLeaf(p, 9.0 + 5.0 * k, k);
+    col += mix(${C('cyan')}, ${C('magenta')}, step(0.6, l.y)) * l.x * (0.2 + 0.35 * q28 + 0.5 * q16) * (1.0 - 0.4 * k) * (1.0 - land) * smoothstep(-0.5, -0.1, p.y);
+  }
+  ret = mix(col, ${C('white')}, q9);
 }`;
 
   // -- Tumbling Blocks: a wall of cubes seen corner-on. Each of the three faces of a cube shows one band; a wave
@@ -2541,35 +2722,77 @@ shader_body {
   p /= zk;
   float px = (fwidth(p.x) + 1e-5);`;
 
-  // -- Speaker Wall: a wall of speaker cones, large ones for the lows, small ones for the highs. A cone comes out
-  //    with its band and its onsets, and every onset sends a ripple over it (q11, q14, q17).
+  // -- Speaker Wall: a wall of speaker cabinets, large cones for the lows, small ones for the highs (owner,
+  //    2027-01-01: "boring" - it stood still). Its rows slide past each other (q12; every second kick shoves them on)
+  //    and the light wanders round. A cone jumps forward with its band and its onsets; each onset sends a wave out
+  //    of every cone of the band (q11, q14, q17: the time since), over the cone and on across the wall, where it
+  //    lights the holes of the grille and runs through the waves of the neighbours. Every cabinet has a level meter.
   const f05SpeakerComp = (C) => `shader_body {
   ${f05P}
   float px = (fwidth(p.x) + 1e-5) * 2.4;
   vec2 g = p * 2.4 + 0.5;
-  vec2 id = floor(g);
-  vec2 f = fract(g) - 0.5;
-  float band = mod(id.x + 2.0 * id.y + 300.0, 3.0);
-  ${BAND_LVL}
-  float ph = band < 0.5 ? q11 : (band < 1.5 ? q14 : q17);
-  float R = band < 0.5 ? 0.45 : (band < 1.5 ? 0.35 : 0.24);
-  float push = 0.7 * env + 0.3 * lvl;
-  float r = length(f) / (R * (1.0 + 0.06 * push));
-  float body = 1.0 - smoothstep(1.0 - px / R, 1.0, r);
-  float sur = smoothstep(0.82, 0.85, r) * body;
-  float cone = (1.0 - smoothstep(0.82, 0.85, r)) * smoothstep(0.27, 0.3, r);
-  float cap = 1.0 - smoothstep(0.27, 0.3, r);
-  float lgt = 0.5 + 0.5 * dot(normalize(f + 1e-4), vec2(-0.6, -0.8));     // lit from the upper left
-  float ripple = pow(0.5 + 0.5 * sin(r * 24.0 - ph), 4.0) * env;
-  float v = sur * (0.12 + 0.3 * sin((r - 0.82) / 0.18 * 3.14159)) * (0.5 + push)
-          + cone * (0.07 + 0.5 * (1.0 - lgt) * (0.3 + lvl + env) + 0.7 * ripple)
-          + cap * (0.12 + 0.6 * lgt * lgt) * (0.4 + 0.9 * lvl + 1.1 * env)
-          + (1.0 - smoothstep(0.0, 0.03, abs(r - 1.0))) * 0.5 * (0.25 + lvl + env);
-  // four screws in the corners of each panel
-  vec2 sc = abs(f) - 0.44;
-  v += (1.0 - smoothstep(0.018, 0.018 + px, length(sc))) * 0.18;
-  vec3 ch = v * ${BAND3};
-  ${tail(C, '0.5 + f.x', '0.3 + 0.2 * body')}
+  float row0 = floor(g.y);
+  vec3 ch = vec3(0.0), wv = vec3(0.0);
+  float cover = 0.0, solid = 0.0;
+  vec2 ld = vec2(cos(q13), sin(q13));
+  for (int j = -1; j <= 1; j++) {
+    float row = row0 + float(j);
+    float way = mod(row, 2.0) < 0.5 ? 1.0 : -1.0;
+    float gx = g.x + way * q12 * (0.8 + 0.4 * fract(sin(row * 12.9) * 43.7));
+    for (int i = -1; i <= 1; i++) {
+      vec2 id = vec2(floor(gx) + float(i), row);
+      vec2 f = vec2(gx - id.x, g.y - id.y) - 0.5;
+      float band = mod(id.x + 2.0 * row + 3000.0, 3.0);
+      ${BAND_LVL}
+      vec3 bc = ${BAND3};
+      float age = band < 0.5 ? q11 : (band < 1.5 ? q14 : q17);
+      float R = band < 0.5 ? 0.41 : (band < 1.5 ? 0.33 : 0.23);
+      float push = 0.7 * env + 0.3 * lvl;
+      float d = length(f);
+      // the wave: a front and two weaker ones behind it
+      float wr = R * 0.25 + age * 1.9;
+      float fade = exp(-age * 2.6) * (0.5 + 0.7 * lvl);
+      wv += bc * fade * (exp(-dot((d - wr) * 13.0, (d - wr) * 13.0)) + 0.55 * exp(-dot((d - wr + 0.17) * 15.0, (d - wr + 0.17) * 15.0)) + 0.3 * exp(-dot((d - wr + 0.34) * 17.0, (d - wr + 0.34) * 17.0)));
+      if (i == 0 && j == 0) {
+        // the cabinet: a panel with a seam, four screws, a level meter down its left side
+        vec2 a = abs(f);
+        float seam = 1.0 - smoothstep(0.004, 0.004 + px, 0.5 - max(a.x, a.y));
+        float bevel = smoothstep(0.035, 0.0, 0.5 - max(a.x, a.y));
+        ch += vec3(0.05, 0.03, 0.05) * (1.0 - seam) * (0.5 + bevel * (0.8 + 1.2 * dot(normalize(f + 1e-4), -ld)));
+        float scr = length(a - 0.445);
+        ch += bc * (1.0 - smoothstep(0.014, 0.014 + px, scr)) * (0.2 + 0.5 * env);
+        float seg = (0.36 - f.y) / 0.72 * 12.0;
+        float on = step(floor(seg) + 0.5, 12.0 * min(1.0, 0.75 * lvl + 0.5 * env));
+        float led = step(0.0, seg) * step(seg, 12.0) * (1.0 - smoothstep(0.3, 0.3 + px * 16.0, abs(fract(seg) - 0.5))) * (1.0 - smoothstep(0.012, 0.012 + px, abs(f.x + 0.455)));
+        ch += led * (bc * (0.06 + 0.9 * on) + vec3(0.5) * on * step(9.0, seg));
+        // the cone: it comes toward the viewer, so it grows, the dome more than the rim, and leans off the light
+        float r = d / (R * (1.0 + 0.1 * push));
+        vec2 fc = f + ld * 0.03 * push;
+        float rc = length(fc) / (R * (1.0 + 0.55 * push));
+        float body = 1.0 - smoothstep(1.0 - px / R, 1.0, r);
+        float sur = smoothstep(0.8, 0.83, r) * body;
+        float cap = 1.0 - smoothstep(0.27, 0.27 + px / R, rc);
+        float cone = (1.0 - smoothstep(0.8, 0.83, r)) * (1.0 - cap);
+        float lgt = 0.5 + 0.5 * dot(normalize(fc + 1e-4), -ld);
+        float dome = clamp(1.0 - length(fc / (R * (1.0 + 0.55 * push)) / 0.27 + ld * 0.45), 0.0, 1.0);
+        float rib = 0.5 + 0.5 * sin(r * 46.0);
+        float v = sur * (0.14 + 0.34 * sin((r - 0.8) / 0.2 * 3.14159)) * (0.4 + 0.5 * lgt + push)
+                + cone * (0.05 + (0.42 * (1.0 - lgt) + 0.07 * rib) * (0.3 + lvl + env)) * smoothstep(0.1, 0.8, r + 0.3)
+                + cap * (0.14 + 0.25 * lgt + 0.9 * dome) * (0.4 + 0.8 * lvl + 1.0 * env)
+                + (1.0 - smoothstep(0.0, 0.03, abs(r - 1.0))) * 0.45 * (0.3 + lvl + env);
+        ch = mix(ch, v * bc, body);
+        ch += vec3(1.0) * cap * dome * dome * (0.25 + 0.5 * env);
+        solid = body; cover = cap;
+      }
+    }
+  }
+  // the grille between the cones: its holes light where a wave passes
+  vec2 hg = p * 46.0;
+  hg.x += 0.5 * mod(floor(hg.y), 2.0);
+  float hole = 1.0 - smoothstep(0.2, 0.2 + fwidth(p.x) * 60.0, length(fract(hg) - 0.5));
+  ch += (1.0 - solid) * (wv * (0.1 + 1.5 * hole) + hole * vec3(0.03, 0.02, 0.05));
+  ch += solid * (1.0 - cover) * wv * 0.55;
+  ${tail(C, '0.5 + 0.4 * p.y', '0.3 + 0.2 * solid')}
 }`;
 
   // -- Piston Row: a row of cylinders. Each piston belongs to one band; it runs up and down with the phase of its
@@ -3403,35 +3626,47 @@ shader_body {
   ${tail(C, 'rr * 1.5', '0.45 - rr * 0.4')}
 }`;
 
-  // -- Paper Cut: eight sheets of paper lie on each other, each with a wavy hole cut out, smaller from sheet to
-  //    sheet, so that one looks down a shaft. Every sheet belongs to one band: its edge waves with the band and it
-  //    lights with it; each sheet throws a shadow on the next.
+  // -- Scallop Drift (until 1.15.2 "Paper Cut"; owner, 2027-01-01: a new name, keep the shapes, but let them leave
+  //    the one around them, and it must not look like paper). Eight wavy shapes of coloured light, no longer holes in
+  //    stacked sheets: each is clear inside, filled with a glow that gathers at its edge, and where two overlap
+  //    their colours add up. Each roams on a path of its own (q12), the small ones furthest, and the onsets of its
+  //    band throw it aside (q11, q14, q17: sprung) and swell it.
   const f08CutComp = (C) => `
-// how far inside the hole of sheet k (0 = on top): > 0 in the hole
-float pcEdge(vec2 p, float k) {
-  float band = mod(k, 3.0);
-  ${BAND_LVL}
-  vec2 d = p - 0.03 * k * vec2(sin(q12 * 0.5 + k * 0.3), cos(q12 * 0.4));
-  float th = atan(d.y, d.x);
-  float hole = (1.0 - 0.105 * k) * 0.92 * (1.0 + (0.03 + 0.07 * lvl + 0.05 * env) * sin(th * (3.0 + k) + q12 * (mod(k, 2.0) < 0.5 ? 1.5 : -1.5) + k * 1.7));
-  return hole - length(d);
-}
 shader_body {
   ${f08P}
   float px = fwidth(p.x) + 1e-5;
-  float r2 = dot(p, p);
-  vec3 ch = vec3(1.0, 0.6, 0.3) * exp(-r2 / 0.02) * (0.3 + q29 + q10);       // the light at the bottom of the shaft
-  for (int i = 7; i >= 0; i--) {
+  vec2 room = max(aspect.xy / ${SHORT}, vec2(1.0)) * 0.5;                    // half the screen
+  vec3 ch = vec3(0.0);
+  float hot = 0.0;
+  for (int i = 0; i < 8; i++) {
     float k = float(i);
     float band = mod(k, 3.0);
     ${BAND_LVL}
-    float e = pcEdge(p, k);
-    float shd = i > 0 ? 0.35 + 0.65 * smoothstep(0.0, 0.07, pcEdge(p + vec2(0.012, -0.016), k - 1.0)) : 1.0;
-    vec3 c = (shd * (0.16 + 0.6 * lvl + 0.7 * env) + 0.5 * (1.0 - smoothstep(0.0, 0.007, -e)) * (0.3 + lvl + env)) * ${BAND3};
-    ch = mix(ch, c, smoothstep(0.0, px, -e));
+    float kick = band < 0.5 ? q11 : (band < 1.5 ? q14 : q17);
+    float R = (0.52 - 0.052 * k) * (1.0 + 0.1 * lvl + 0.1 * env);
+    float turn = mod(k, 2.0) < 0.5 ? 1.0 : -1.0;
+    vec2 roam = (room - 0.1) * (0.3 + 0.085 * k);
+    vec2 c = roam * vec2(sin(q12 * (0.31 + 0.043 * k) * turn + k * 2.4), cos(q12 * (0.27 + 0.05 * k) + k * 1.7));
+    float dir = k * 2.39996 + q12 * 0.4 * turn;
+    c += kick * (0.12 + 0.02 * k) * vec2(cos(dir), sin(dir));
+    vec2 d = p - c;
+    float th = atan(d.y, d.x), r = length(d);
+    float wave = sin(th * (3.0 + k) + q12 * 1.5 * turn + k * 1.7);
+    float e = R * (1.0 + (0.05 + 0.08 * lvl + 0.07 * env) * wave) - r;       // > 0 inside
+    float in1 = smoothstep(-px, px, e);
+    float rim = exp(-max(e, 0.0) / (0.035 + 0.03 * lvl)) * in1;
+    float line = 1.0 - smoothstep(0.0015, 0.0015 + 2.0 * px, abs(e));
+    float halo = exp(-max(-e, 0.0) / 0.022) * (1.0 - in1);
+    // a second edge inside, like the far side of a bowl
+    float in2 = exp(-dot((e - 0.3 * R) / 0.012, (e - 0.3 * R) / 0.012)) * 0.3;
+    float sheen = pow(0.5 + 0.5 * cos(th - dir - 2.0), 6.0);
+    float lit = 0.3 + 0.7 * lvl + 0.9 * env;
+    ch += ${BAND3} * lit * (in1 * 0.07 + 0.42 * rim + 0.9 * line + 0.26 * halo + in2 + 0.4 * sheen * rim);
+    hot += line * sheen * (0.3 + env);
   }
-  float rr = sqrt(r2);
-  ${tail(C, 'rr * 1.2', '0.5 - rr * 0.4')}
+  ch += vec3(0.8) * hot;
+  float rr = length(p);
+  ${tail(C, '0.5 + p.x', '0.5 - rr * 0.4')}
 }`;
 
   // -- Paper Fan: three pleated fans stand on one pivot below the picture, the low band's outermost. Each opens as
@@ -5048,10 +5283,11 @@ shader_body {
       {
         name: 'AtriHord - Cascade',
         preset: preset(C, {
-          init: 'a.av=0;a.f2t=0;',
+          init: 'a.av=0;a.f2t=0;a.g0=9;',
           frame: [
             'a.av += 0.004; a.q12 = a.av;',
             'a.f2t = (a.f2t + 0.012 + 0.012 * Math.min(1.5, a.energy) + 0.04 * a.ke) % 1024; a.q13 = a.f2t;',
+            'a.g0 = a.kick ? 0 : Math.min(9, a.g0 + 1 / Math.max(20, a.fps || 60)); a.q11 = a.g0;',
           ].join(' '),
           warpSrc: AURORA_WARP, compSrc: f02FallComp,
         }),
@@ -5216,10 +5452,17 @@ shader_body {
       {
         name: 'AtriHord - Fold Tree',
         preset: preset(C, {
-          init: 'a.av=0;a.sw=0;',
+          init: 'a.av=0;a.gr=1;a.g0=9;a.g1=9;a.g2=9;a.sx=0;a.sv=0;a.dr=1;a.hc=0;a.lt=0;',
           frame: [
-            'a.av += 0.006 + 0.006 * a.q27; a.q12 = a.av;',
-            'a.sw += (0.22 * a.ke + 0.1 * a.q29 - a.sw) * 0.15; a.q13 = a.sw;',
+            'a.dt = 1 / Math.max(20, a.fps || 60); a.av = (a.av + a.dt * (0.8 + 0.9 * Math.min(1.5, a.energy))) % 6283.1853; a.q12 = a.av;',
+            'a.ld = (typeof window !== "undefined" && window.__visLoud != null) ? window.__visLoud : Math.max(0, Math.min(1, a.energy * 0.75));',
+            // five levels stand in a quiet stretch, all nine when it is loud; it grows faster than it draws back
+            'a.wt = 5 + 4 * Math.min(1, a.ld * 1.25); a.gr += Math.max(-1.1 * a.dt, Math.min(2.6 * a.dt, a.wt - a.gr)); a.q1 = a.gr;',
+            'a.g0 += a.dt; a.g1 += a.dt; a.g2 += a.dt; if (a.kick) { a.g2 = a.g1; a.g1 = a.g0; a.g0 = 0; a.dr = -a.dr; }',
+            'a.q11 = Math.min(9, a.g0); a.q14 = Math.min(9, a.g1); a.q17 = Math.min(9, a.g2);',
+            // the push of a kick: a damped spring, from the other side every time
+            'a.sv += (a.kick ? 5 * a.dr : 0) - a.dt * (30 * a.sx + 3.5 * a.sv); a.sx += a.sv * a.dt; a.q13 = a.sx;',
+            'a.hc = (a.hc + a.hat) % 64; a.q2 = a.hc; a.lt = (a.lt + a.dt * (0.035 + 0.05 * Math.min(1.5, a.energy))) % 512; a.q3 = a.lt;',
           ].join(' '),
           warpSrc: AURORA_WARP, compSrc: f04TreeComp,
         }),
@@ -5252,10 +5495,12 @@ shader_body {
       {
         name: 'AtriHord - Speaker Wall',
         preset: preset(C, {
-          init: 'a.z1=0;a.z2=0;a.z3=0;',
+          init: 'a.g1=9;a.g2=9;a.g3=9;a.sl=0;a.tg=0;a.li=4;',
           frame: [
-            'a.z1 = (a.z1 + 0.04 + 0.7 * a.ke) % 6283.1853; a.z2 = (a.z2 + 0.04 + 0.7 * a.se) % 6283.1853; a.z3 = (a.z3 + 0.05 + 0.7 * a.he) % 6283.1853;',
-            'a.q11 = a.z1; a.q14 = a.z2; a.q17 = a.z3;',
+            'a.gd = 1 / Math.max(20, a.fps || 60); a.g1 = a.kick ? 0 : Math.min(9, a.g1 + a.gd); a.g2 = a.snare ? 0 : Math.min(9, a.g2 + a.gd); a.g3 = a.hat ? 0 : Math.min(9, a.g3 + a.gd);',
+            'a.tg += a.gd * (0.05 + 0.06 * a.energy) + (a.kick && a.kicks % 2 === 0 ? 0.33 : 0); a.sl += (a.tg - a.sl) * Math.min(1, 7 * a.gd); if (a.sl > 3000) { a.sl = 0; a.tg = 0; }',
+            'a.li = (a.li + a.gd * (0.25 + 0.3 * a.q27)) % 6.2831853;',
+            'a.q11 = a.g1; a.q14 = a.g2; a.q17 = a.g3; a.q12 = a.sl; a.q13 = a.li;',
           ].join(' '),
           warpSrc: AURORA_WARP, compSrc: f05SpeakerComp,
         }),
@@ -5526,10 +5771,14 @@ shader_body {
         }),
       },
       {
-        name: 'AtriHord - Paper Cut',
+        name: 'AtriHord - Scallop Drift',
         preset: preset(C, {
-          init: 'a.av=0;',
-          frame: 'a.av += 0.004 + 0.005 * Math.min(1.5, a.energy) + 0.02 * a.ke + 0.01 * a.se; a.q12 = a.av;',
+          init: 'a.av=0;a.x1=0;a.x2=0;a.x3=0;a.v1=0;a.v2=0;a.v3=0;',
+          frame: [
+            'a.gd = 1 / Math.max(30, a.fps || 60); a.av += a.gd * (0.5 + 0.5 * Math.min(1.5, a.energy)) + 0.02 * a.ke + 0.01 * a.se; a.q12 = a.av;',
+            'a.v1 += 7 * a.kick - (46 * a.x1 + 5.5 * a.v1) * a.gd; a.x1 += a.v1 * a.gd; a.v2 += 7 * a.snare - (46 * a.x2 + 5.5 * a.v2) * a.gd; a.x2 += a.v2 * a.gd; a.v3 += 5 * a.hat - (46 * a.x3 + 5.5 * a.v3) * a.gd; a.x3 += a.v3 * a.gd;',
+            'a.q11 = a.x1; a.q14 = a.x2; a.q17 = a.x3;',
+          ].join(' '),
           warpSrc: AURORA_WARP, compSrc: f08CutComp,
         }),
       },
@@ -5921,7 +6170,7 @@ shader_body {
     "Bounce Line": '2026-12-13 12:17',
     "Bubble Tubes": '2026-12-21 19:00',
     "Cable Bridge": '2026-12-21 19:00',
-    "Cascade": '2026-12-13 12:17',
+    "Cascade": '2027-01-01 20:54',
     "Caustic Pool": '2026-12-13 12:17',
     "Chevron Drift": '2026-12-13 12:17',
     "Chop Slices": '2026-12-21 23:13',
@@ -5948,7 +6197,7 @@ shader_body {
     "Firefly Meadow": '2026-12-13 12:17',
     "Flare Chain": '2026-12-13 12:17',
     "Fog Lanterns": '2026-12-13 12:17',
-    "Fold Tree": '2026-12-13 12:17',
+    "Fold Tree": '2027-01-02 16:00',
     "Frame Fall": '2026-12-24 13:28',
     "Frost Fern": '2026-12-13 12:17',
     "Glass Tide": '2026-12-12 14:34',
@@ -5977,7 +6226,7 @@ shader_body {
     "Neon Sign": '2026-12-13 12:25',
     "Night Skyline": '2026-12-21 22:25',
     "Orbit Garden": '2026-12-13 11:45',
-    "Paper Cut": '2026-12-13 12:17',
+    "Scallop Drift": '2027-01-01 20:54',
     "Paper Fan": '2026-12-13 12:17',
     "Paper Folds": '2026-12-13 12:17',
     "Patchwork": '2026-12-13 12:17',
@@ -6012,7 +6261,7 @@ shader_body {
     "Slat Light": '2026-12-13 12:17',
     "Snow Flurry": '2026-12-13 12:17',
     "Soap Film": '2026-12-13 12:17',
-    "Speaker Wall": '2026-12-13 12:17',
+    "Speaker Wall": '2027-01-01 20:54',
     "Spiral Lathe": '2026-12-21 22:25',
     "Stage Rig": '2026-12-24 13:37',
     "Stairwell": '2026-12-21 22:25',

@@ -581,45 +581,158 @@ shader_body {
   ${STAR_TAIL(C, 'uv.x', '0.3')}
 }`;
 
-  // -- Airlock: the two halves of a door in a ship's wall, with teeth that close into each other. The low end
-  //    opens it (q30: how far), the kick tugs at it; behind it lie the stars and the rim of a planet. The wheel on
-  //    each half turns on by a notch with every snare (q14, the eased count), a beacon on either side of the frame
-  //    sweeps with the hats (q17), and lights run toward the door along the floor with the mids (q11).
-  const airlockComp = (C) => `shader_body {
+  // -- Airlock: the two halves of a door in a ship's wall, with teeth that close into each other (owner,
+  //    2027-01-01: more going on outside and inside; closed while the music is quiet, open once it has grown loud).
+  //    The door follows the loudness of the track (window.__visLoud, see audioFeatures in strands.js; q1), not the
+  //    band levels, which are measured against the last seconds and so hardly fall in a quiet stretch: loud for about
+  //    a second opens it, quiet for a second and a half shuts it (q30: how far it is open). The row of lamps above it
+  //    shows the loudness climbing. While it moves, steam blows from the frame (q2).
+  //    Outside: a sun that circles (q12) and changes the light on the planet and the moon, towns on the night side, a
+  //    station with a turning ring, ships that cross (q13) and now and then a freighter close by with lit windows.
+  //    Inside: someone waiting at the door who nods with the kick, suits in their niches, screens with the bands. The
+  //    wheel on each half turns on by a notch with every snare (q14), a beacon on either side of the frame sweeps with
+  //    the hats (q17), and lights run toward the door along the floor with the mids (q11).
+  const airlockComp = (C) => `
+${H2('alH')}
+float alN(vec2 x) { vec2 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(alH(i), alH(i + vec2(1.0, 0.0)), f.x), mix(alH(i + vec2(0.0, 1.0)), alH(i + vec2(1.0, 1.0)), f.x), f.y); }
+float alBox(vec2 v, vec2 b, float r) { vec2 q = abs(v) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
+float alCap(vec2 v, vec2 a, vec2 b, float r) { vec2 pa = v - a, ba = b - a; return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0)) - r; }
+// a space suit 1 high, its middle at 0: < 0 inside; nod moves the helmet
+float alSuit(vec2 v, float nod) {
+  vec2 m = vec2(abs(v.x), v.y);
+  float s = length(v - vec2(0.0, -0.37 + nod)) - 0.125;
+  s = min(s, alBox(v - vec2(0.0, -0.1), vec2(0.135, 0.18), 0.06));
+  s = min(s, alBox(v - vec2(0.0, -0.13), vec2(0.18, 0.13), 0.03));
+  s = min(s, alCap(m, vec2(0.16, -0.2), vec2(0.215, 0.1), 0.05));
+  return min(s, alCap(m, vec2(0.07, 0.06), vec2(0.085, 0.45), 0.058));
+}
+// a small ship flying to the right: x hull, y engine and its trail
+vec2 alShip(vec2 v, float s, float soft) {
+  v /= s;
+  float b = min(alBox(v, vec2(1.0, 0.16), 0.15), alBox(v + vec2(0.45, 0.0), vec2(0.3, 0.42), 0.05));
+  float tr = exp(-v.y * v.y * 40.0 / (1.0 + max(-v.x - 1.0, 0.0) * 0.3)) * exp(-max(-v.x - 1.0, 0.0) * 0.28) * step(v.x, -1.0);
+  return vec2(1.0 - smoothstep(0.0, soft / s, b), tr);
+}
+shader_body {
   ${P}
   float hw = 0.5 * aspect.x / ${SHORT}, hh = 0.5 * aspect.y / ${SHORT};
   float dw = min(0.6 * hw, 0.5), dh = min(0.62 * hh, 0.42);                  // half the door
   vec2 d = p - vec2(0.0, -0.12 * hh);
   float fb = max(abs(d.x) - dw, abs(d.y) - dh);                              // the opening in the wall: < 0 inside
-  float o = q30 * dw * 0.92;
+  float o = q30 * dw * 0.94;
   float zig = 0.03 * clamp((abs(fract(d.y / (0.5 * dh) + 0.25) - 0.5) - 0.25) * 7.0, -1.0, 1.0);
   float dl = d.x + o - zig, dr = o + zig - d.x;                              // < 0 inside the left / the right half
   float dm = min(dl, dr);
-  // what lies outside: the planet below, its air, the stars
-  float pl = length(d - vec2(0.25 * dw, 0.2 * dh + 1.2)) - 1.1;
-  vec3 ch = vec3(exp(-max(pl, 0.0) / 0.05) * (0.1 + 0.4 * q29) + exp(-d.x * d.x / 0.1) * (0.04 + 0.15 * q29), 0.0, exp(-abs(pl) / 0.006) * (0.3 + 0.5 * q28));
-  ${STARS('step(0.0, pl)', 'star')}
-  // the door: the light on its teeth, two ribs, the wheels
+  vec3 ch = vec3(0.0);
+  float clear = 1.0;                                                         // 0 where something hides the stars
+  vec2 sun = vec2(1.25 * dw * sin(q12), -0.25 * dh + 0.75 * dh * cos(q12 * 0.7 + 1.0));
+  float day = clamp(0.5 - sun.y / dh * 0.6, 0.0, 1.0);
+
+  if (q30 > 0.005 && dm > -0.01 && fb < 0.01) {
+    // the sun and its light in the air
+    float sl = length(d - sun);
+    vec3 sunc = vec3(1.0, 0.75, 0.7) * (exp(-sl * sl / 0.0012) * 2.2 + exp(-sl / 0.07) * (0.35 + 0.5 * q10) + exp(-sl / 0.25) * 0.1);
+    sunc += vec3(0.5, 0.3, 0.6) * exp(-abs(d.y - sun.y) / 0.003) * exp(-abs(d.x - sun.x) / 0.16) * (0.3 + 0.6 * q10);
+    ch += sunc;
+    // the moon, lit from the side the sun is on
+    vec2 mc = vec2(-0.62 * dw + 0.3 * dw * sin(q12 * 0.6 + 2.0), -0.52 * dh + 0.1 * dh * cos(q12 * 0.6));
+    vec2 mv = (d - mc) / (0.17 * dh + 0.02);
+    float m2 = dot(mv, mv);
+    float mon = 1.0 - smoothstep(0.96, 1.04, m2);
+    vec3 mn = vec3(mv, sqrt(max(1.0 - m2, 0.0)));
+    float ml = clamp(dot(mn, normalize(vec3(sun - mc, 0.16))), 0.0, 1.0);
+    ch = mix(ch, vec3(0.55, 0.28, 0.42) * ml * (0.55 + 0.6 * alN(mv * 4.0 + 9.0)) + 0.02, mon);
+    clear *= 1.0 - mon;
+    // the station: a ring seen from the side, turning round its hub, its windows lit by the mids
+    vec2 tv = d - vec2(0.5 * dw + 0.12 * dw * sin(q12 * 0.45), -0.3 * dh + 0.06 * dh * sin(q12 * 0.8));
+    float ca = cos(0.35), sa = sin(0.35);
+    tv = vec2(tv.x * ca + tv.y * sa, tv.y * ca - tv.x * sa) / (0.3 * dh);
+    vec2 el = vec2(tv.x, tv.y / 0.34);
+    float er0 = length(el), ew = fwidth(er0) + 1e-4;
+    float ta = atan(el.y, el.x) + q12 * 4.0;
+    float ringb = 1.0 - smoothstep(0.1, 0.1 + ew, abs(er0 - 0.9));
+    float spk = (1.0 - smoothstep(0.05, 0.05 + ew, er0 * abs(sin(mod(ta, 1.5708) - 0.7854)))) * step(er0, 0.9);
+    float hub = 1.0 - smoothstep(0.0, 0.04, alBox(tv, vec2(0.1, 0.62), 0.05));
+    float stn = max(max(ringb, spk * 0.8), hub);
+    float win = ringb * step(0.45, fract(ta * 7.0)) * (1.0 - smoothstep(0.03, 0.06, abs(er0 - 0.9)));
+    ch = mix(ch, vec3(0.14, 0.07, 0.1) * (0.5 + day) + vec3(0.0, 1.0, 0.25) * win * (0.3 + 0.9 * q27 + 0.6 * q15)
+                 + vec3(0.0, 0.0, 1.2) * (1.0 - smoothstep(0.0, 0.09, abs(length(tv) - 0.0) - 0.02)) * (0.3 + q16), stn);
+    clear *= 1.0 - stn;
+    // the planet: its light side toward the sun, clouds drifting, towns on the night side
+    vec2 pc = vec2(0.25 * dw, 0.34 * dh + 1.2 + 0.03 * sin(q12 * 0.5));
+    vec2 pv = (d - pc) / 1.1;
+    float pr = length(pv);
+    float pin = 1.0 - smoothstep(1.0, 1.0 + px / 1.1, pr);
+    vec3 n = vec3(pv, sqrt(max(1.0 - pr * pr, 0.0)));
+    float lit = smoothstep(-0.12, 0.5, dot(n, normalize(vec3(sun - vec2(0.0, 0.25), 0.25 * cos(q12)))));
+    vec2 sp1 = vec2(atan(n.x, n.z + 0.35) * 3.0 + q12 * 0.25, n.y * 9.0);
+    float land = alN(sp1 * 1.8) * 0.6 + alN(sp1 * 4.3 + 5.0) * 0.4;
+    float cl = smoothstep(0.5, 0.75, alN(sp1 * vec2(2.2, 5.0) + vec2(q12 * 0.3, 3.0)) * 0.6 + alN(sp1 * vec2(6.0, 11.0)) * 0.4);
+    vec2 tg = sp1 * 26.0;
+    float town = step(0.8, alH(floor(tg))) * smoothstep(0.35, 0.1, length(fract(tg) - 0.5)) * smoothstep(0.52, 0.6, land) * (1.0 - lit);
+    vec3 pcol = mix(vec3(0.5, 0.02, 0.1), vec3(0.3, 0.3, 0.12), smoothstep(0.48, 0.56, land)) * (0.05 + 0.6 * lit) + vec3(0.5, 0.3, 0.45) * cl * (0.03 + 0.7 * lit);
+    pcol += vec3(0.7, 0.5, 0.2) * town * (0.5 + q28 + q16);
+    ch = mix(ch, pcol, pin);
+    float air = exp(-abs(pr - 1.0) * 1.1 / 0.012);
+    float toSun = exp(-dot(d.x - sun.x, d.x - sun.x) / 0.12);
+    ch += vec3(0.25, 0.1, 0.9) * (air * (0.2 + 0.6 * lit + 0.4 * q28) + exp(-max(pr - 1.0, 0.0) * 1.1 / 0.05) * (1.0 - pin) * 0.16) + vec3(1.0, 0.7, 0.2) * air * toSun * day * 0.5;
+    clear *= 1.0 - pin;
+    // ships: three cross far off, each in its own time
+    for (int i = 0; i < 3; i++) {
+      float k = float(i), way = i == 1 ? -1.0 : 1.0;
+      float run = q13 * (0.8 + 0.27 * k) + 0.37 * k, leg = floor(run), x = fract(run) * 2.0 - 1.0;
+      vec2 c = vec2(way * x * (dw + 0.3), dh * (-0.62 + 0.85 * alH(vec2(leg, k + 3.0))) - 0.05 * x * x);
+      float size = 0.012 + 0.012 * alH(vec2(leg, k + 8.0));
+      vec2 sv = d - c; sv.x *= way;
+      vec2 sb = alShip(sv, size, px * 1.5);
+      ch = mix(ch, vec3(0.3, 0.16, 0.24) * (0.5 + day), sb.x);
+      ch += (i == 0 ? vec3(1.0, 0.2, 0.1) : (i == 1 ? vec3(0.1, 1.0, 0.2) : vec3(0.1, 0.1, 1.0))) * sb.y * (0.5 + 0.5 * (i == 0 ? q29 + q10 : (i == 1 ? q27 + q15 : q28 + q16)));
+      clear *= 1.0 - sb.x;
+    }
+    // the freighter: close, long and dark, rows of windows
+    float fr = fract(q13 * 0.31 + 0.55) * 2.0 - 1.0;
+    vec2 fv = (d - vec2(-fr * (dw + 1.5) * 1.3, 0.12 * dh)) / 0.9;
+    float hull = min(alBox(fv, vec2(0.62, 0.05), 0.03), min(alBox(fv - vec2(0.44, -0.05), vec2(0.1, 0.06), 0.015), alBox(fv - vec2(-0.05, 0.05), vec2(0.34, 0.025), 0.01)));
+    float fin = 1.0 - smoothstep(0.0, px, hull);
+    vec2 wg = fv * vec2(70.0, 55.0);
+    float wn = step(0.35, alH(floor(wg) + 3.0)) * step(0.25, fract(wg.x)) * step(0.35, fract(wg.y)) * step(hull, -0.012) * step(abs(fract(fv.y * 18.0) - 0.5), 0.3);
+    vec3 fcol = vec3(0.05, 0.02, 0.04) * (1.0 + 2.0 * day) + vec3(0.5, 0.35, 0.3) * exp(min(hull, 0.0) / 0.004) * (0.2 + 0.5 * day);
+    fcol += vec3(0.25, 0.9, 0.3) * wn * (0.2 + 0.5 * q27 + 0.8 * q15 * step(0.5, alH(floor(wg) + 21.0)));
+    ch = mix(ch, fcol, fin);
+    vec2 fe = fv - vec2(0.618, 0.0);
+    ch += vec3(1.1, 0.4, 0.3) * exp(-fe.y * fe.y / 0.0006) * exp(-max(fe.x, 0.0) / 0.12) * step(0.0, fe.x) * (0.4 + 0.5 * q29 + 0.6 * q10);
+    clear *= 1.0 - fin;
+  }
+  ${STARS('clear', 'star')}
+
+  // the door: the light on its teeth, two ribs, the wheels; shut, the seam glows with the kick
   float door = 1.0 - smoothstep(0.0, px, dm);
-  vec3 dcol = vec3((1.0 - smoothstep(0.003, 0.003 + px, abs(dm) * 0.8)) * (0.35 + 0.9 * q29 + 0.6 * q10) + exp(dm / 0.04) * (0.05 + 0.3 * q29 + 0.25 * q10), 0.0, 0.0);
+  vec3 dcol = vec3(0.07, 0.035, 0.05) * (0.7 + 0.5 * alN(vec2(d.x * 3.0, d.y * 60.0)));
+  dcol += vec3((1.0 - smoothstep(0.003, 0.003 + px, abs(dm) * 0.8)) * (0.35 + 0.9 * q29 + 0.6 * q10) + exp(min(dm, 0.0) / 0.04) * (0.05 + 0.3 * q29 + 0.25 * q10), 0.0, 0.0);
   dcol += (1.0 - smoothstep(0.0015, 0.0015 + px, abs(abs(d.y) - 0.72 * dh))) * (0.05 + 0.1 * vec3(q29, q27, q28));
   float side = dl < dr ? -1.0 : 1.0;
   vec2 e = d - vec2(side * (0.5 * dw + o), 0.0);
   float er = length(e), rw = 0.34 * min(dw, dh);
-  float spoke = er * abs(sin(mod(atan(e.y, e.x) + side * q14 * 0.5236, 1.0472) - 0.5236));
+  float spoke = er * abs(sin(mod(atan(e.y, e.x) + side * (q14 * 0.5236 + q30 * 4.0), 1.0472) - 0.5236));
   float wheel = max(max(1.0 - smoothstep(0.003, 0.003 + px, abs(er - rw)), 1.0 - smoothstep(0.003, 0.003 + px, abs(er - 0.28 * rw))),
                     (1.0 - smoothstep(0.0025, 0.0025 + px, spoke)) * step(0.28 * rw, er) * step(er, rw));
   dcol.g += wheel * (0.2 + 0.7 * q27 + 0.5 * q15);
   ch = mix(ch, dcol, door);
-  // the wall around it: the light of the open door on it, the beacons; below, the floor with its two rails
-  float fy = dh + 0.04;
-  vec3 wall = vec3(exp(-max(fb, 0.0) / 0.15) * (0.02 + 0.1 * q29) * q30, 0.0, 0.0);
+
+  // the wall around it: plates, the light of the open door on it, the beacons; below, the floor with its two rails
+  float fy = dh + 0.04, out1 = q30 * (0.5 + 0.5 * day);
+  float room = hw - dw - 0.05;                                               // the wall beside the door
+  vec2 pl2 = abs(fract(vec2(d.x * 4.0, d.y * 5.0 + 0.5)) - 0.5);
+  float plate = 1.0 - smoothstep(0.012, 0.012 + 5.0 * px, 0.5 - max(pl2.x, pl2.y));
+  vec3 wall = vec3(0.045, 0.02, 0.035) * (1.0 - 0.7 * plate) + vec3(exp(-max(fb, 0.0) / 0.15) * (0.03 + 0.1 * q29) * out1, 0.0, 0.0);
+  float sx = sign(d.x);
   if (d.y > fy) {
     float t = clamp((d.y - fy) / (1.12 * hh - fy), 0.0, 1.0);
     float spill = o + 0.03 + t * (0.3 + 0.8 * o);
     float rail = 1.0 - smoothstep(0.002, 0.002 + px, abs(abs(d.x) - (dw + 0.04 + 0.4 * t)) * 0.9);
-    wall = vec3(exp(-d.x * d.x / (spill * spill)) * (1.0 - 0.6 * t) * (0.06 + 0.5 * q29 + 0.3 * q10) * (0.25 + 0.75 * q30),
-                rail * (0.12 + 0.5 * q27 * (0.4 + 0.6 * pow(0.5 + 0.5 * cos(${TAU} * (t * 1.5 + q11)), 3.0))), 0.0);
+    wall = vec3(0.03, 0.012, 0.025) + vec3(exp(-d.x * d.x / (spill * spill)) * (1.0 - 0.6 * t) * (0.06 + 0.5 * q29 + 0.3 * q10) * (0.12 + 0.88 * out1),
+                rail * (0.12 + 0.5 * q27 * (0.4 + 0.6 * pow(0.5 + 0.5 * cos(${TAU} * (t * 1.5 + q11)), 3.0))), exp(-d.x * d.x / (spill * spill)) * 0.14 * out1);
   } else {
     for (int i = 0; i < 2; i++) {
       float sd = i == 0 ? -1.0 : 1.0;
@@ -628,11 +741,69 @@ shader_body {
       wall.b += exp(-bl * bl / 0.0002) * (0.5 + q28 + q16)
               + pow(0.5 + 0.5 * cos(atan(b.y, b.x) - sd * q17), 6.0) * exp(-bl / 0.2) * (0.1 + 0.5 * q28 + 0.5 * q16);
     }
+    // beside the door: a niche with a suit in it, and a screen above
+    float nh = min(0.44, 2.0 * room), nx = dw + 0.05 + 0.5 * room;
+    vec2 nv = vec2(d.x - sx * nx, d.y - (fy - 0.5 * nh - 0.01));
+    float nic = alBox(nv, vec2(min(0.5 * room - 0.015, 0.27 * nh + 0.02), 0.5 * nh), 0.03);
+    float nin = 1.0 - smoothstep(0.0, px, nic);
+    vec3 nc = vec3(0.16, 0.05, 0.3) * exp(-(nv.y + 0.5 * nh) / 0.14) * (0.35 + 0.5 * q28 + 0.3 * q16);
+    vec2 uv1 = nv / nh / 0.94;
+    float su = alSuit(uv1, 0.0);
+    float sin1 = 1.0 - smoothstep(0.0, px / nh, su);
+    nc = mix(nc, vec3(0.12, 0.07, 0.11) * (1.2 - uv1.y) + vec3(0.25, 0.1, 0.4) * exp(min(su, 0.0) / 0.03) * 0.5, sin1);
+    float vis1 = 1.0 - smoothstep(0.0, 2.0 * px / nh, alBox(uv1 - vec2(-0.012 * sx, -0.37), vec2(0.085, 0.06), 0.05));
+    nc = mix(nc, vec3(0.3 * q29 + 0.5 * out1 * (0.4 + uv1.x * -sx * 4.0), 0.0, 0.35 + 0.5 * q28) * (0.4 + 0.6 * smoothstep(-0.44, -0.3, uv1.y)), vis1);
+    wall = mix(wall, nc, nin);
+    wall += vec3(0.08, 0.05, 0.25) * (1.0 - smoothstep(0.002, 0.002 + px, abs(nic))) * (0.6 + q28);
+    // the screen: the three bands as bars on the left, a running line on the right
+    vec2 zv = vec2(d.x - sx * nx, d.y - (fy - nh - 0.085));
+    vec2 zs = vec2(min(0.5 * room - 0.015, 0.13), 0.05);
+    float scr = alBox(zv, zs, 0.01);
+    if (scr < 0.01 && fy - nh - 0.14 > -hh) {
+      vec2 zu = zv / zs;                                                     // -1..1
+      vec3 zc = vec3(0.02, 0.01, 0.05);
+      if (sx < 0.0) {
+        float bi = floor((zu.x + 1.0) * 6.0), band = floor(bi / 4.0);
+        ${BAND_LVL}
+        float top = (0.35 + 0.65 * alN(vec2(bi * 3.7, q11 * 40.0))) * min(1.0, 0.1 + 0.75 * lvl + 0.35 * env);
+        zc += ${BAND3} * step(0.5 - 0.5 * zu.y, top) * step(0.18, fract((zu.x + 1.0) * 6.0)) * step(0.2, fract(zu.y * 5.0)) * 0.8;
+      } else {
+        float y = 0.7 * (alN(vec2(zu.x * 5.0 - q11 * 30.0, 1.0)) - 0.5) * (0.4 + 1.8 * q27) + 0.25 * q15 * sin(zu.x * 30.0);
+        zc.g += exp(-abs(zu.y - y) / 0.07) * (0.5 + 0.6 * q27);
+        zc.b += 0.12 * step(0.94, fract(zu.x * 3.0)) + 0.12 * step(0.9, fract(zu.y * 2.0));
+      }
+      wall = mix(wall, zc, 1.0 - smoothstep(0.0, px, scr));
+      wall.b += 0.35 * (1.0 - smoothstep(0.0015, 0.0015 + px, abs(scr)));
+    }
   }
   wall.g += max(1.0 - smoothstep(0.003, 0.003 + px, abs(fb)), 1.0 - smoothstep(0.002, 0.002 + px, abs(fb - 0.04))) * (0.18 + 0.5 * q27 + 0.3 * q15);
+  // the row of lamps in the lintel: how loud it is, from the middle out
+  float lu = d.x / (0.62 * dw) * 9.0, li = floor(abs(lu) + 0.0);
+  float lamp = (1.0 - smoothstep(0.0, px * 1.5, alBox(vec2((fract(abs(lu)) - 0.5) * 0.62 * dw / 9.0, d.y + dh + 0.02), vec2(0.0195 * dw, 0.0055), 0.003))) * step(abs(lu), 9.0);
+  wall += lamp * (mix(vec3(0.1, 1.0, 0.1), vec3(0.1, 0.1, 1.2), q30) * step(li + 0.5, q1 * 9.0) * (0.7 + 0.6 * q10) + 0.05);
   float inside = 1.0 - smoothstep(0.0, px, fb);
   ch = mix(wall, ch, inside);
   star *= inside * (1.0 - door);
+
+  // steam from the frame while the door moves
+  float from = dw - abs(d.x), sy = abs(abs(d.y) - 0.55 * dh);
+  float puff = q2 * step(-0.02, from) * exp(-max(from, 0.0) / 0.16) * exp(-dot(sy / (0.02 + 0.45 * max(from, 0.0)), sy / (0.02 + 0.45 * max(from, 0.0)))) * (0.35 + 0.9 * alN(vec2(from * 16.0 - time * 7.0, d.y * 26.0)));
+  float low1 = q2 * exp(-abs(d.y - fy) / 0.045) * exp(-d.x * d.x / (dw * dw)) * alN(vec2(abs(d.x) * 9.0 - time * 1.6, d.y * 22.0 + time));
+  ch += vec3(0.5, 0.25, 0.5) * (puff + 0.9 * low1);
+  star *= 1.0 - clamp(puff, 0.0, 1.0);
+
+  // the one who waits: a dark figure in front, its edge lit by what comes in
+  float ah = min(0.4, 0.95 * dh + 0.1);
+  vec2 av = (d - vec2(-0.3 * dw, fy + 0.085 - 0.5 * ah)) / ah;
+  av.x += 0.012 * sin(q12 * 3.0) * (0.5 - av.y);
+  float as1 = alSuit(av, 0.018 * q10);
+  float ain = 1.0 - smoothstep(0.0, px / ah, as1);
+  vec3 ac = vec3(0.03, 0.015, 0.03) + vec3(0.6, 0.15, 0.55) * exp(min(as1, 0.0) / 0.014) * (0.12 + 0.8 * out1 + 0.25 * q10);
+  ac += vec3(0.0, 0.9, 0.3) * (1.0 - smoothstep(0.0, 2.0 * px / ah, alBox(av - vec2(0.0, -0.17), vec2(0.07, 0.012), 0.008))) * (0.3 + 0.7 * q27 + 0.5 * q15);
+  float foot = exp(-dot((d.y - fy - 0.085) / 0.012, (d.y - fy - 0.085) / 0.012)) * exp(-dot((d.x + 0.3 * dw) / (0.17 * ah), (d.x + 0.3 * dw) / (0.17 * ah)));
+  ch *= 1.0 - 0.7 * foot * (1.0 - ain);
+  ch = mix(ch, ac, ain);
+  star *= 1.0 - ain;
   ${STAR_TAIL(C, 'uv.x', '0.35')}
 }`;
 
@@ -958,8 +1129,19 @@ shader_body {
         'a.g1 = (a.g1 + 0.0004 + 0.0008 * a.q29 + 0.004 * a.ke) % 64; a.g2 = (a.g2 + 0.0008 + 0.0014 * a.q27 + 0.005 * a.se) % 64; a.g3 = (a.g3 + 0.0018 + 0.003 * a.q28 + 0.006 * a.he) % 64;',
         'a.q11 = a.g1; a.q14 = a.g2; a.q17 = a.g3;',
       ]),
-      scene('Airlock', airlockComp, 'a.op=0.05;a.t2=0;a.g2=0;a.g3=0;a.gm=0;', [
-        'a.op += (Math.min(1, 0.05 + 0.85 * a.q29 + 0.3 * a.ke) - a.op) * 0.07; a.q30 = a.op;',
+      scene('Airlock', airlockComp, 'a.op=-1;a.want=0;a.up=0;a.dn=0;a.mv=0;a.pz=0;a.t2=0;a.g2=0;a.g3=0;a.gm=0;a.av=Math.random()*60;a.tr=Math.random()*40;', [
+        DT,
+        // the loudness of the track, 0..1; without it (a page that does not measure it) the energy has to do
+        'a.ld = (typeof window !== "undefined" && window.__visLoud != null) ? window.__visLoud : Math.max(0, Math.min(1, a.energy * 0.75));',
+        'if (a.op < 0) { a.want = a.ld > 0.55 ? 1 : 0; a.op = a.want; a.pz = a.want; }',
+        'a.up = a.ld > 0.62 ? a.up + a.dt : 0; a.dn = a.ld < 0.45 ? a.dn + a.dt : 0;',
+        'if (a.up > 1) a.want = 1; if (a.dn > 1.5) a.want = 0;',
+        // it opens in 1.6 s and shuts in 2.4 s, starting and ending softly
+        'a.old = a.op; a.op = a.want > a.op ? Math.min(1, a.op + a.dt / 1.6) : Math.max(a.want, a.op - a.dt / 2.4);',
+        'a.pz = a.op * a.op * (3 - 2 * a.op); a.q30 = Math.max(0, a.pz * (0.93 + 0.07 * a.ke));',
+        'a.mv += ((a.op !== a.old ? 1 : 0) - a.mv) * Math.min(1, a.dt * (a.op !== a.old ? 9 : 1.6)); a.q2 = a.mv; a.q1 = a.ld;',
+        'a.av = (a.av + a.dt * (0.1 + 0.1 * Math.min(1.5, a.energy))) % 6283.1853; a.q12 = a.av;',
+        'a.tr = (a.tr + a.dt * (0.05 + 0.05 * Math.min(1.5, a.energy)) + 0.002 * a.ke) % 4096; a.q13 = a.tr;',
         'a.t2 += a.snare; if (a.t2 > 4096) { a.t2 -= 4096; a.g2 -= 4096; } a.g2 += (a.t2 - a.g2) * 0.15; a.q14 = a.g2;',
         'a.g3 = (a.g3 + 0.015 + 0.03 * a.q28 + 0.2 * a.he) % 6283.1853; a.q17 = a.g3;',
         'a.gm = (a.gm + 0.003 + 0.006 * a.q27 + 0.03 * a.se) % 64; a.q11 = a.gm;',
@@ -1019,7 +1201,7 @@ shader_body {
     'Afterburner': '2026-12-24 15:40',
     'Flight Deck': '2026-12-24 15:40',
     'Convoy': '2026-12-24 15:40',
-    'Airlock': '2026-12-24 15:40',
+    'Airlock': '2027-01-01 20:58',
     'Wormhole Transit': '2026-12-24 15:40',
     'Wormhole Mouth': '2026-12-24 15:40',
     'Low Orbit': '2026-12-24 15:40',

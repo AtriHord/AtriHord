@@ -464,7 +464,11 @@
     }
     const dt = lastT ? Math.min(0.1, (t - lastT) / 1000) : 0.016;
     lastT = t;
-    if (feat && conductor) conductor.update(t / 1000, feat(t / 1000, dt));
+    if (feat && conductor) {
+      const f = feat(t / 1000, dt);
+      window.__visLoud = f.loud;     // for scenes that follow the loud and quiet parts of a track (Airlock)
+      conductor.update(t / 1000, f);
+    }
     try { vis.render(); } catch (e) { console.warn('visualizer render', e); }
     countFps(t);
     // a slow machine: after 3 s under 40 fps (or under 70 % of a lower FPS limit), render at three quarters of the size once

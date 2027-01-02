@@ -18,11 +18,6 @@
       p.comp = must(p.comp, 'vec3(0.7, 0.5, 0.1)', 'vec3(0.16, 0.38, 1.0)');
       p.comp = must(p.comp, 'vec3(0.7, 0.5, 1.0)', 'vec3(1.0, 0.32, 0.78)');
     },
-    // orange and blue -> violet-magenta with cyan highlights (the colour ramp at the end of its comp shader)
-    'fishbrain + flexi - stitchcraft': (p) => {
-      p.comp = must(p.comp, 'vec3(4.0, 2.8, 0.0)', 'vec3(3.2, 0.4, 3.6)');
-      p.comp = must(p.comp, 'vec3(-0.3, 0.2, 0.6)', 'vec3(-0.2, 0.55, 0.6)');
-    },
     // a particle pond that never read the audio: the bass kicks the particles (its "shock"), the pond breathes with
     // the bass and the brightness pulses with the beat
     'Flexi - alien fish pond': (p) => {
@@ -32,17 +27,6 @@
       // the cells are drawn by the first shape: they swell on the kick
       const cells = (p.shapes || [])[0];
       if (cells) cells.frame_eqs_str += 'a.rad*=.8+.35*Math.min(2,a.bass);';
-    },
-    // overreactive: the dot count was 4^(bass+mid+treb) of the instant level (dozens to 1024 from frame to frame) and
-    // two shapes took a new random transparency from the level every frame (a strobe). Now the smoothed level, a
-    // gentler dot count and a faint steady transparency that follows the level.
-    'suksma - water cooled red uranium vs dotes - freeenergynow.net': (p) => {
-      p.frame_eqs_str = must(p.frame_eqs_str, 'a.vol3=.3*(a.bass+a.mid+a.treb);', 'a.vol3=.3*(a.bass_att+a.mid_att+a.treb_att);');
-      const sh = p.shapes || [];
-      sh[0].frame_eqs_str = must(sh[0].frame_eqs_str, 'pow(4,a.bass+a.treb+a.mid)', 'pow(3,.75*(a.bass_att+a.treb_att+a.mid_att))');
-      for (const s of sh.slice(1, 3)) s.frame_eqs_str = must(s.frame_eqs_str, 'div(Math.floor(randint(Math.floor(a.q30))),5)', 'div(a.q30,40)');
-      // the camera and colour drift ran at a speed proportional to loudness: half as fast now
-      p.frame_eqs_str = must(p.frame_eqs_str, 'a.vol=.03*(', 'a.vol=.015*(');
     },
     // the 3D dot spiral only turned a little faster with louder music: now the spiral swells with the bass, spins on
     // a kick, and the feedback behind it zooms on the kick and turns with the highs

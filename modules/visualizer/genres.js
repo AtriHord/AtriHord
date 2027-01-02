@@ -22,8 +22,6 @@
       scenes: [
         "$$$ Royal - Mashup (197)",
         "444",
-        "fishbrain + flexi - stitchcraft",
-        "suksma - water cooled red uranium vs dotes - freeenergynow.net",
         "ORB - Fire and Fumes 2"] },
     dubstep: { label: "Dubstep", slow: false,   // dubstep, halftime, riddim, future bass
       scenes: [
@@ -400,7 +398,7 @@
     'Paper Folds':       'pop electro folk',
     'Patchwork':         'folk pop hiphop',
     'Cross Stitch':      'folk techno pop',
-    'Paper Cut':         'dubstep cinematic psy',
+    'Scallop Drift':     'dubstep cinematic psy',
     'Paper Fan':         'pop folk trance',
     'Dot Matrix':        'electro synthwave hiphop',
     'Radar Sweep':       'industrial techno synthwave',

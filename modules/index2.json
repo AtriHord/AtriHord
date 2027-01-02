@@ -1,6 +1,6 @@
 {
  "format": 2,
- "generated": "2026-12-31T18:00:47Z",
+ "generated": "2027-01-02T17:23:13Z",
  "modules": {
   "downloads": {
    "description": "Fetches videos, music and pictures from links into the library: YouTube and YouTube Music playlists, Twitter / X, Pixiv, Instagram, Bluesky and others. Has a queue per site and keeps yt-dlp and gallery-dl up to date.",
@@ -702,7 +702,7 @@
    ]
   },
   "visualizer": {
-   "description": "Full-screen music visualizer for the music page: the AtriHord scene set and 127 curated MilkDrop presets (Butterchurn), chosen by the genre of the track (16 genre groups).",
+   "description": "Full-screen music visualizer for the music page: the AtriHord scene set and 124 curated MilkDrop presets (Butterchurn), chosen by the genre of the track (16 genre groups).",
    "files": [
     "module.json",
     "module.js",
@@ -724,34 +724,34 @@
    "sha256": {
     "conductor.js": "c11d0bba7504821c93ea8a74325e096fe625b1d201251459051a7066dabd05b3",
     "design.js": "831d7c846069433231a3a5e2e708f1e4c82f9c62a04fe5654a01bb395b7cd401",
-    "genres.js": "95dcf3b1ec2f3773123678d4d43220d537d190cdddad146bef2319324296bf9d",
-    "module.js": "9d49c79a8b5296379c685a78b53898e58459b1551416bc54baadd75a3fcacb71",
-    "module.json": "b9841f820be03b7a789e1a44ecf709745eea7853ad776129f8c581b38d6ccf1b",
-    "preset-tweaks.js": "1532e832291c8f9c4a76a751a61420d704531514a9ee09fd5407ea0edbcf2bf2",
+    "genres.js": "5bb71b2eeab00ef5c9e6da5c909c4bd0fed3ac9383f77ec3ad8651be15a93f7e",
+    "module.js": "c3ee4535fc011e6d1be069b652b77fee38f1c3c80968cdbda2acdf1e5d87faf9",
+    "module.json": "697a22ca9e397bb6d67173b25042f600b339a35e86d8b46b5eddde05f5649be2",
+    "preset-tweaks.js": "8a3e18f01b71857a277e015087bd6bf9a6d96e0eb7ddfe0cb1f56fc5accc4be5",
     "presets-curated.js": "673278816744091da1f094526e8e223d4e644cea8375fe921318c17243588f79",
-    "presets-genres.js": "91006a4dfecde28cbac15eddaf77d2990dd992cf450e154cec497b7416333207",
-    "scenes-2.js": "b9d692db7e7b9d1b14a386662f723489ce3609ec7408b6055aa1b7c8a1260410",
-    "scenes.js": "abb4aa74a327b22be699acccb21ed466a8a33c2a34140eef7816896325faebec",
-    "strands.js": "ccb712e128e28018d37038523eb8a3e4b8f5d0695e245bcc51941d9a0f2f4b01",
+    "presets-genres.js": "08cfd52515b09a085f3d2a55aa986a2581f117c81f219282bf3a05402f82c814",
+    "scenes-2.js": "61e8c1e6fd216450498607bbc35ab12f651c94771557a0578a8acd0d32992721",
+    "scenes.js": "439459c691d82f589b2d51da13c9bb1f23f33ce7a70a99767c2e4eef97877746",
+    "strands.js": "8173c2997a777c6f96f3be376fa929c38d9463398906bf4e92f3f3c285015c51",
     "vendor/butterchurn.min.js": "4e67421bc18d48fac4a6ff4e69e2778f770737fbdd4e323438da154085b4818d",
-    "visualizer.js": "2a31f40bc3a27beba422642bd39f5d920db5f35d1440a31f3535f6d39efc89e7"
+    "visualizer.js": "50ac2715e0db314f29858757780bebae852e761818cd0372e7276a84e32be556"
    },
    "sizes": {
     "conductor.js": 4292,
     "design.js": 5808,
-    "genres.js": 29116,
+    "genres.js": 28999,
     "module.js": 1631,
     "module.json": 581,
-    "preset-tweaks.js": 15899,
+    "preset-tweaks.js": 14566,
     "presets-curated.js": 62122,
-    "presets-genres.js": 842432,
-    "scenes-2.js": 64262,
-    "scenes.js": 322365,
-    "strands.js": 29258,
+    "presets-genres.js": 826601,
+    "scenes-2.js": 77565,
+    "scenes.js": 339657,
+    "strands.js": 29968,
     "vendor/butterchurn.min.js": 192520,
-    "visualizer.js": 32673
+    "visualizer.js": 32815
    },
-   "version": "1.15.0"
+   "version": "1.15.4"
   },
   "vr": {
    "description": "Look at the library, single pictures and videos, the watch site and shared previews in a WebXR headset.",
