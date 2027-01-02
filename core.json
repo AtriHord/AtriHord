@@ -1,5 +1,5 @@
 {
- "commit": "8bd9c2deb44b657a3578f90ca3ad864098950fd0",
+ "commit": "fe7eecc10c75d3f4c0e782cdcbbebd262528d005",
  "files": {
   ".gitattributes": {
    "exec": false,
@@ -58,7 +58,7 @@
   },
   "VERSION": {
    "exec": false,
-   "sha256": "c808fbaccc0ce69f91e3a684328fc872f2212b4233fbd81c40a076e8032e1236",
+   "sha256": "c21698334b1e2308b8556ac1d10402342b8d3e837f65fa1c431eb23392824b1d",
    "size": 7
   },
   "WHAT_BELONGS_WHERE.md": {
@@ -313,22 +313,22 @@
   },
   "modules/index.json": {
    "exec": false,
-   "sha256": "8af70e26640f44968a4c5a24bfff27aa2a8411b84a6e63b29b6c8275918afa27",
+   "sha256": "dbb533226a4df3adae8f268906e3b22514a8c02a27539d253d11d07dfb42db6a",
    "size": 2237
   },
   "modules/index.json.sig": {
    "exec": false,
-   "sha256": "ce02d8674d765b27dc12315d846b9c5c6b4492b963e7ef852129efab3aa5abb2",
+   "sha256": "0b1d724de1439293281477b8e9e871ca198ee4c00808bc097f94b4baca3a0e60",
    "size": 89
   },
   "modules/index2.json": {
    "exec": false,
-   "sha256": "e95f06e869da7580684c2ca6f32deeb00378e3195ff4c76561339af441b9899d",
+   "sha256": "0c56d4d7c2a1eba8ae47eba38226620fa0927c8edefb28f1bee5bb32f825fe25",
    "size": 35643
   },
   "modules/index2.json.sig": {
    "exec": false,
-   "sha256": "211da0d0ff2b1f1273b01665f4b5bdcd53c896e99084a37807959e78dced433b",
+   "sha256": "b34e719bdd16026ed618fb3d3be2a8583e3a3206ad617915b22d4c0ee810e528",
    "size": 89
   },
   "modules/interp/interp.js": {
@@ -828,23 +828,23 @@
   },
   "modules/visualizer/genres.js": {
    "exec": false,
-   "sha256": "95dcf3b1ec2f3773123678d4d43220d537d190cdddad146bef2319324296bf9d",
-   "size": 29116
+   "sha256": "5bb71b2eeab00ef5c9e6da5c909c4bd0fed3ac9383f77ec3ad8651be15a93f7e",
+   "size": 28999
   },
   "modules/visualizer/module.js": {
    "exec": false,
-   "sha256": "9d49c79a8b5296379c685a78b53898e58459b1551416bc54baadd75a3fcacb71",
+   "sha256": "c3ee4535fc011e6d1be069b652b77fee38f1c3c80968cdbda2acdf1e5d87faf9",
    "size": 1631
   },
   "modules/visualizer/module.json": {
    "exec": false,
-   "sha256": "b9841f820be03b7a789e1a44ecf709745eea7853ad776129f8c581b38d6ccf1b",
+   "sha256": "697a22ca9e397bb6d67173b25042f600b339a35e86d8b46b5eddde05f5649be2",
    "size": 581
   },
   "modules/visualizer/preset-tweaks.js": {
    "exec": false,
-   "sha256": "1532e832291c8f9c4a76a751a61420d704531514a9ee09fd5407ea0edbcf2bf2",
-   "size": 15899
+   "sha256": "8a3e18f01b71857a277e015087bd6bf9a6d96e0eb7ddfe0cb1f56fc5accc4be5",
+   "size": 14566
   },
   "modules/visualizer/presets-curated.js": {
    "exec": false,
@@ -853,23 +853,23 @@
   },
   "modules/visualizer/presets-genres.js": {
    "exec": false,
-   "sha256": "91006a4dfecde28cbac15eddaf77d2990dd992cf450e154cec497b7416333207",
-   "size": 842432
+   "sha256": "08cfd52515b09a085f3d2a55aa986a2581f117c81f219282bf3a05402f82c814",
+   "size": 826601
   },
   "modules/visualizer/scenes-2.js": {
    "exec": false,
-   "sha256": "b9d692db7e7b9d1b14a386662f723489ce3609ec7408b6055aa1b7c8a1260410",
-   "size": 64262
+   "sha256": "61e8c1e6fd216450498607bbc35ab12f651c94771557a0578a8acd0d32992721",
+   "size": 77565
   },
   "modules/visualizer/scenes.js": {
    "exec": false,
-   "sha256": "abb4aa74a327b22be699acccb21ed466a8a33c2a34140eef7816896325faebec",
-   "size": 322365
+   "sha256": "439459c691d82f589b2d51da13c9bb1f23f33ce7a70a99767c2e4eef97877746",
+   "size": 339657
   },
   "modules/visualizer/strands.js": {
    "exec": false,
-   "sha256": "ccb712e128e28018d37038523eb8a3e4b8f5d0695e245bcc51941d9a0f2f4b01",
-   "size": 29258
+   "sha256": "8173c2997a777c6f96f3be376fa929c38d9463398906bf4e92f3f3c285015c51",
+   "size": 29968
   },
   "modules/visualizer/vendor/butterchurn.min.js": {
    "exec": false,
@@ -878,8 +878,8 @@
   },
   "modules/visualizer/visualizer.js": {
    "exec": false,
-   "sha256": "2a31f40bc3a27beba422642bd39f5d920db5f35d1440a31f3535f6d39efc89e7",
-   "size": 32673
+   "sha256": "50ac2715e0db314f29858757780bebae852e761818cd0372e7276a84e32be556",
+   "size": 32815
   },
   "modules/vr/app.js": {
    "exec": false,
@@ -2493,7 +2493,7 @@
   }
  },
  "format": 1,
- "generated": "2026-12-31T18:01:15Z",
+ "generated": "2027-01-02T17:52:50Z",
  "system": [
   {
    "command": null,
@@ -2508,5 +2508,5 @@
    "package": "git"
   }
  ],
- "version": "1.2.12"
+ "version": "1.2.13"
 }
